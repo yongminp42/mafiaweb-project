@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="kr.or.mafia.mafiagame.dao.UserMapper">
+
+    <resultMap id="userResultMap" type="kr.or.mafia.mafiagame.domain.User">
+        <id property="userId" column="user_id"/>
+        <result property="userName" column="user_name"/>
+        <result property="email" column="email"/>
+        <result property="password" column="password"/>
+        <result property="user_level" column="user_level"/>
+        <result property="bio" column="bio"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <insert id="insert"
+            parameterType="kr.or.mafia.mafiagame.domain.User"
+            useGeneratedKeys="true"
+            keyProperty="userId">
+        INSERT INTO `user` (
+            email,
+            password,
+            user_name,
+            user_level,
+            bio
+        )
+        VALUES (
+            #{email},
+            #{password},
+            #{userName},
+            #{user_level},
+            #{bio}
+        )
+    </insert>
+
+    <insert id="insertStats">
+        INSERT INTO user_stats (user_id)
+        VALUES (#{userId})
+    </insert>
+
+    <insert id="insertGameCompletion">
+        INSERT INTO game_completion (game_id, room_id, winner_faction)
+        VALUES (#{gameId}, #{roomId}, #{winnerFaction})
+    </insert>
+
+    <select id="gameCompletionExists" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM game_completion
+            WHERE game_id = #{gameId}
+        )
+    </select>
+
+    <update id="incrementGameStats">
+        UPDATE user_stats
+        SET
+            total_games = total_games + 1,
+            wins = wins + #{wins},
+            losses = losses + #{losses},
+            rating = rating + #{experience}
+        WHERE user_id = #{userId}
+    </update>
+
+    <select id="findById" resultMap="userResultMap">
+        SELECT
+            user_id,
+            email,
+            password,
+            user_name,
+            user_level,
+            bio,
+            created_at
+        FROM `user`
+        WHERE user_id = #{userId}
+    </select>
+
+    <select id="findByEmail" resultMap="userResultMap">
+        SELECT
+            user_id,
+            email,
+            password,
+            user_name,
+            user_level,
+            bio,
+            created_at
+        FROM `user`
+        WHERE email = #{email}
+    </select>
+
+    <select id="findStatsByUserId" resultType="kr.or.mafia.mafiagame.domain.UserStats">
+        SELECT total_games, wins, losses, rating AS experience
+        FROM user_stats
+        WHERE user_id = #{userId}
+    </select>
+
+    <select id="existsByEmail" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM `user`
+            WHERE email = #{email}
+        )
+    </select>
+
+    <select id="existsByNickname" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM `user`
+            WHERE user_name = #{nickname}
+        )
+    </select>
+
+    <update id="updateNickname">
+        UPDATE `user`
+        SET user_name = #{nickname}
+        WHERE user_id = #{userId}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM `user`
+        WHERE user_id = #{userId}
+    </delete>
+
+</mapper>

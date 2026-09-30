@@ -1,0 +1,76 @@
+### Gradle caches and build outputs ###
+HELP.md
+.gradle/
+.gradle-codex/
+.gradle-test/
+/build/
+!/build/
+/build/*
+!/build/libs/
+/build/libs/*
+!/build/libs/*.jar
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+bin/
+!**/src/main/**/bin/
+!**/src/test/**/bin/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### VS Code ###
+.vscode/
+
+### Local environment and generated files ###
+.docx_work/
+.env
+.env.*
+!.env.example
+*.env
+application-local.properties
+application-local.yml
+application-local.yaml
+*.log
+.DS_Store
+Thumbs.db
+
+### Node.js test dependencies ###
+node_modules/
+.npm-cache/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+test-results/
+
+### Temporary and generated documents ###
+tmp/
+output/
+report_kr.md
+
+### Generated scheduler test artifacts ###
+/docs/optimization-backups/phase-scheduler-2026-09-28/measurement-evidence/classes/
+/docs/optimization-backups/phase-scheduler-2026-09-28/measurement-evidence/gradle-test-report/
+/docs/optimization-backups/phase-scheduler-2026-09-28/measurement-evidence/junit-xml/

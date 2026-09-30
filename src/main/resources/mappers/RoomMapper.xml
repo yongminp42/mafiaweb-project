@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="kr.or.mafia.mafiagame.dao.RoomMapper">
+    <select id="findAll" resultType="kr.or.mafia.mafiagame.dto.RoomSummary">
+        SELECT
+            gr.room_id AS room_id,
+            gr.host_user_id AS host_user_id,
+            gr.title AS title,
+            host.user_name AS host_name,
+            0 AS current_players,
+            gr.max_players AS max_players,
+            gr.status AS status,
+            CASE
+                WHEN gr.room_password IS NOT NULL AND gr.room_password != '' THEN TRUE
+                ELSE FALSE
+            END AS locked
+        FROM game_room gr
+        JOIN `user` host ON host.user_id = gr.host_user_id
+        ORDER BY
+            CASE WHEN gr.status = 'WAITING' THEN 0 ELSE 1 END,
+            gr.created_time DESC
+    </select>
+
+    <select id="findById" resultType="kr.or.mafia.mafiagame.dto.RoomSummary">
+        SELECT
+            gr.room_id AS room_id,
+            gr.host_user_id AS host_user_id,
+            gr.title AS title,
+            host.user_name AS host_name,
+            0 AS current_players,
+            gr.max_players AS max_players,
+            gr.status AS status,
+            CASE
+                WHEN gr.room_password IS NOT NULL AND gr.room_password != '' THEN TRUE
+                ELSE FALSE
+            END AS locked
+        FROM game_room gr
+        JOIN `user` host ON host.user_id = gr.host_user_id
+        WHERE gr.room_id = #{roomId}
+    </select>
+
+    <select id="findMemberNames" resultType="string">
+        SELECT u.user_name
+        FROM room_members rm
+        JOIN `user` u ON u.user_id = rm.user_id
+        WHERE rm.room_id = #{roomId}
+        ORDER BY rm.joined_time, rm.user_id
+    </select>
+
+    <select id="findPasswordHash" resultType="string">
+        SELECT room_password
+        FROM game_room
+        WHERE room_id = #{roomId}
+    </select>
+
+    <insert id="insert" parameterType="kr.or.mafia.mafiagame.domain.Room"
+            useGeneratedKeys="true" keyProperty="roomId">
+        INSERT INTO game_room (host_user_id, title, room_password, max_players, status)
+        VALUES (#{hostUserId}, #{title}, #{roomPassword}, #{maxPlayers}, #{status})
+    </insert>
+
+    <insert id="insertMember">
+        INSERT INTO room_members (room_id, user_id, is_ready)
+        VALUES (#{roomId}, #{userId}, FALSE)
+    </insert>
+
+    <update id="updateHostUserId">
+        UPDATE game_room
+        SET host_user_id = #{hostUserId}
+        WHERE room_id = #{roomId}
+    </update>
+
+    <update id="updateSettings">
+        UPDATE game_room
+        SET max_players = #{maxPlayers},
+            room_password = #{roomPassword}
+        WHERE room_id = #{roomId}
+          AND status = 'WAITING'
+    </update>
+
+    <update id="updateStatus">
+        UPDATE game_room
+        SET status = #{status}
+        WHERE room_id = #{roomId}
+          AND status = 'WAITING'
+    </update>
+
+    <update id="resetStatusToWaiting">
+        UPDATE game_room
+        SET status = 'WAITING'
+        WHERE room_id = #{roomId}
+          AND status = 'PLAYING'
+    </update>
+
+    <update id="resetInterruptedGamesToWaiting">
+        UPDATE game_room
+        SET status = 'WAITING'
+        WHERE status = 'PLAYING'
+    </update>
+
+    <delete id="deleteMembersByRoomId">
+        DELETE FROM room_members
+        WHERE room_id = #{roomId}
+    </delete>
+
+    <delete id="deleteById">
+        DELETE FROM game_room
+        WHERE room_id = #{roomId}
+    </delete>
+</mapper>
