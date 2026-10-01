@@ -78,11 +78,11 @@ if ([string]::IsNullOrWhiteSpace($e2eProfile)) {
     Write-Host ''
     Write-Host 'Select the QA scenario to run:' -ForegroundColor Cyan
     Write-Host '  1) Smoke      - Java/JS tests, one 4-player core flow, and one room-layout/profile UI flow.'
-    Write-Host '                    Checks the centered room layout, reachable action row, 300px game area, equal columns, and user statistics/level.'
+    Write-Host '                    Checks the centered room layout, reachable action row, integrated game-room state, aligned desktop columns, mobile chat-first order, and user statistics/level.'
     Write-Host '                    Uses short server phases; skips replay, resilience, and chat-scroll.'
     Write-Host '                    Estimated time: about 5-10 minutes; best for a quick daily check.'
     Write-Host '  2) Regression - 4/6/8-player core flows, replay for 4 players, room-layout/profile, and chat-scroll.'
-    Write-Host '                    Checks the centered room layout, reachable action row, 300px game area, equal columns, and user statistics/level.'
+    Write-Host '                    Checks the centered room layout, reachable action row, integrated game-room state, aligned desktop columns, mobile chat-first order, and user statistics/level.'
     Write-Host '                    Uses short server phases and 30 browser messages; skips 6-player resilience.'
     Write-Host '                    Estimated time: about 15-25 minutes; recommended before a normal merge.'
     Write-Host '  3) Full       - 4/5/6/7/8-player flows, replay for every count, resilience/deadline cases,'
@@ -186,14 +186,14 @@ Configuration rules:
 - The Playwright configuration also rejects a missing `E2E_PROFILE`; running Playwright directly is not a way to skip profile selection.
 - Reset `$e2eProfile` to `$null` for every new QA request unless the user explicitly named the profile in that request; never carry a profile forward from an earlier QA run.
 - A previous PASS, FAIL, BLOCKED, or cancelled QA result does not satisfy profile selection for the next request.
-- Smoke runs `PLAYER_COUNTS=4`, skips replay and the two six-player resilience cases, and skips chat-scroll. Its shared tests cover nickname uniqueness and role composition for all supported capacities; its 4-player browser run verifies the solo-Mafia notice. The room UI uses the `centered` layout mode.
-- Regression runs `PLAYER_COUNTS=4,6,8`, replays only the 4-player room, and runs chat-scroll with 30 messages. Its shared tests cover the same nickname and role-composition rules; the 8-player browser run verifies that Mafia teammates are disclosed privately. The room UI uses the `centered` layout mode.
-- Full runs `PLAYER_COUNTS=4,5,6,7,8`, replays every room, includes both six-player resilience cases, and preserves production phase timing. Its shared tests cover the same rules, with browser checks across every role-count boundary and the 8-player help panel. The room UI uses the `centered` layout mode.
+- Smoke runs `PLAYER_COUNTS=4`, skips replay and the two six-player resilience cases, and skips chat-scroll. Its shared Java/JavaScript checks cover active-game role memos and splitter behavior; the room-layout browser case covers readiness/alive labels, channel context, mobile chat-first order, the in-game role/status card, and pointer resizing. The 4-player browser run verifies the solo-Mafia notice. The room UI uses the `centered` layout mode.
+- Regression runs `PLAYER_COUNTS=4,6,8`, replays only the 4-player room, and runs chat-scroll with 30 messages. It runs the same shared memo/splitter and room-status/responsive-card checks as Smoke, saves mobile room screenshots, and verifies the 8-player browser flow discloses Mafia teammates privately. The room UI uses the `centered` layout mode.
+- Full runs `PLAYER_COUNTS=4,5,6,7,8`, replays every room, includes both six-player resilience cases, and preserves production phase timing. It runs the same shared memo/splitter and room-status/responsive-card checks, saves mobile room evidence, and covers every role-count boundary and the 8-player help panel. The room UI uses the `centered` layout mode.
 - Use the profile defaults for `$playerCounts`, `$uiCapacity`, and `$roomLayoutMode` unless a narrower explicit override is required for a targeted investigation. Before the confirmation prompt, the script rejects empty, repeated, malformed, or out-of-profile player counts, rejects UI capacities outside 4–8, and requires the current `centered` room layout; a complete Full QA run requires all five counts. These checks happen before the database probe, build, or server startup.
 - `$e2eRunId` is generated as `qa-yyyyMMdd-HHmmss-fff` when omitted. Explicit IDs must start with a letter or digit, contain only letters/digits/`_`/`-`, and be at most 22 characters. This leaves room for the longest Full-profile `th6-`/`gr6-` scenario prefix and keeps every generated signup nickname within the 30-character application limit. Invalid IDs are rejected before the confirmation prompt, DB probe, build, or server startup.
 - Leave `$onlineBaseline = $null` unless the existing online-user count is known and intentionally fixed. The first core scenario measures the baseline before its other test accounts sign in; set an explicit non-negative integer only when a shared-server count is externally verified.
 - Smoke and Regression set `MAFIAGAME_PHASE_PROFILE=short` (3 seconds per non-terminal phase). Full sets `MAFIAGAME_PHASE_PROFILE=production` and is the only profile that judges 15/60/20/20/20/35-second timings.
-- Every profile sets `ROOM_LAYOUT_MODE=centered`. The room-layout test checks that the ready/start action row stays within the full left column and can be scrolled into view when the compact participant card overflows; it does not require the action row to fit inside the participant card boundary.
+- Every profile sets `ROOM_LAYOUT_MODE=centered`. The room-layout test checks that the ready/start action row stays within the full left column and can be scrolled into view when the compact participant card overflows; it does not require the action row to fit inside the participant card boundary. Desktop column heights align while the resizable divider permits different widths. At 390px, chat precedes the participant/game column and the participant card keeps the in-game nickname and status/memo layout within the viewport.
 - Playwright uses `trace: retain-on-failure` for Smoke/Regression and `trace: on` for Full. Core and UI invocations use separate `core/` and `ui/` output folders under `output/test_output/YYYY-MM-DD/playwright-<E2E_RUN_ID>/` so the UI run cannot erase core traces.
 - Use a new `E2E_RUN_ID` for every execution.
 - Use the same `E2E_RUN_ID` for the core and UI regression suites so their accounts and rooms can be cleaned up together.
@@ -201,7 +201,7 @@ Configuration rules:
 - Always report the requested and effective worker counts.
 - Do not inspect or assert font sizes. Chat UI checks are limited to functionality, overflow/scroll behavior, and whether visible channel labels are clipped.
 - Frontend design checks must use the actual game-room detail route `/rooms/{roomId}` and its server-rendered template. The lobby route `/rooms` is not sufficient evidence for room UI changes.
-- For the current room UI, verify the fixed `게임 목록으로` button remains visible in both normal and `body.night-phase` backgrounds without switching its own colors by phase.
+- For the current room UI, verify the `.room-leave` link labelled `나가기` remains visible in normal and `body.night-phase` backgrounds, with readable theme-appropriate colors and the `/rooms` destination.
 - Verify `PUBLIC`, `MAFIA`, and `DEAD` message bubbles have distinct channel classes and visible visual treatment. Verify that the page-only `NIGHT` background is gray, transitions through `background-color`, and returns to the normal light background after `DAY_DISCUSSION` or `FINISHED`.
 - Verify the removed friend-invite control is absent. The room host sees `방 설정` after the help button, while non-host participants do not see the control. Verify the settings modal exposes only 4–8 player capacities, password enable/change/remove controls, and preserves host access after a reload. After each successful save, the modal stays open and shows `방 설정이 저장되었습니다.` in its lower-left footer.
 - Verify a capacity below the live participant count is disabled in the browser, shows the capacity warning, disables save, and is rejected again by the server if a stale or forged request is submitted. Verify a presence update that changes capacity or lock state reaches every participant screen.
@@ -661,8 +661,9 @@ server. Record both probe results. Do not remove the gate or reduce the Playwrig
 worker count: `--workers=1` still creates a worker process and does not bypass
 `EPERM`.
 
-The project currently uses `jdbc:mariadb://localhost:23306/mafiaweb`. A failed
-database probe is an environment `BLOCKED` result, not an application `PASS`. The
+The repository default is `jdbc:mariadb://localhost:23306/mafiaweb`; an explicit
+`SPRING_DATASOURCE_URL` overrides it. A failed database probe is an environment
+`BLOCKED` result, not an application `PASS`. The
 preflight resolves the effective JDBC URL, then uses the MariaDB command-line client
 for a read-only `SELECT 1`; it does not rely on `Test-NetConnection` alone. On a
 loopback endpoint, use `--protocol=tcp --skip-ssl` because the local MariaDB client
@@ -672,7 +673,7 @@ temporary `MYSQL_PWD` environment variable, restored in `finally`, and must neve
 written to command arguments, logs, screenshots, or reports. Do not start, stop,
 restart, reinstall, or reconfigure the existing MariaDB service as QA remediation.
 
-Current-workstation diagnosis (2026-09-28): TCP and the MariaDB greeting were
+Previous workstation observation (2026-09-28): TCP and the MariaDB greeting were
 reachable on port 23306, but a direct client query without `--skip-ssl` returned
 error 2026. Repeating the same `SELECT 1` against `localhost:23306/mafiaweb` with
 `--protocol=tcp --skip-ssl` succeeded. This isolates the failure to the local CLI's
@@ -726,9 +727,9 @@ Collect and report:
 - Restart recovery: `MapperIntegrationTest.interruptedGameRecoveryResetsOnlyRoomsThatArePlaying` and `RoomPresenceServiceTest.resetsInterruptedPlayingRoomsWhenApplicationBecomesReady`; report that persisted `PLAYING` rooms reset while `WAITING` rooms remain unchanged
 - Mafia parity termination: `RoomGameServiceTest.endsOneMafiaOneDoctorGameAtParityBeforeTheNightCanRepeat`
 - Updated role table and opening phase: `RoomGameServiceTest.assignsExactRoleCountsAtTheSupportedPlayerBoundaries`, `RoomGameServiceTest.confirmsRolesPrivatelyAndStartsTheFirstNightWhenEveryLivingPlayerConfirms`, and `RoomGameServiceTest.startsTheFirstNightWhenTheRoleConfirmationTimerExpiresInRealTime`; `RoomGameRules.assignRoles` shuffles player IDs before assigning the fixed composition, so the test compares the exact role multiset without assuming a fixed player-to-role mapping. The Playwright core case also observes `ROLE_ASSIGNMENT → NIGHT → DAY_DISCUSSION`.
-- v0.5.1-alpha signup nickname uniqueness: `SignupServiceTest.rejectsInvalidInputsDuplicateEmailAndDuplicateNickname` checks an already-used nickname message, `SignupServiceTest.classifiesNicknameUniquenessRaceAsDuplicateNickname` and `SignupServiceTest.classifiesEmailUniquenessRaceAsDuplicateEmail` cover the post-insert unique-constraint race, and `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames` checks both the mapper lookup and database constraint. All three profiles run these Gradle tests; the shared room-layout browser case also attempts signup with an existing nickname and a new email.
-- v0.5.1-alpha help role composition: `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity` and `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers` cover exact 4–8 composition data in every profile. The shared room-layout browser case checks the current capacity, changes it from 5 to 6 in Smoke/Regression, confirms the update reaches a guest, and checks the new composition; Full checks the 8-player composition at maximum capacity.
-- v0.5.1-alpha private Mafia teammate identity: `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden` checks the 7-player private assignment and public-role secrecy; `chat renders a role received through the private role queue` checks Mafia, Spy, and solo-Mafia UI states. Core Playwright checks every Mafia participant at the selected player counts, including the solo case at 4 and teammate names at 7/8; non-Mafia roles must not show the panel.
+- Signup nickname uniqueness: `SignupServiceTest.rejectsInvalidInputsDuplicateEmailAndDuplicateNickname` checks an already-used nickname message, `SignupServiceTest.classifiesNicknameUniquenessRaceAsDuplicateNickname` and `SignupServiceTest.classifiesEmailUniquenessRaceAsDuplicateEmail` cover the post-insert unique-constraint race, and `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames` checks both the mapper lookup and database constraint. All three profiles run these Gradle tests; the shared room-layout browser case also attempts signup with an existing nickname and a new email.
+- Help role composition: `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity` and `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers` cover exact 4–8 composition data in every profile. The shared room-layout browser case checks the current capacity, changes it from 5 to 6 in Smoke/Regression, confirms the update reaches a guest, and checks the new composition; Full checks the 8-player composition at maximum capacity.
+- Private Mafia teammate identity: `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden` checks the 7-player private assignment and public-role secrecy; `chat renders a role received through the private role queue` checks Mafia, Spy, and solo-Mafia UI states. Core Playwright checks every Mafia participant at the selected player counts, including the solo case at 4 and teammate names at 7/8; non-Mafia roles must not show the panel.
 - Spy parity: `RoomGameRulesTest.uncontactedLivingSpyDoesNotTurnMafiaMinorityIntoParityVictory`, `RoomGameRulesTest.contactedLivingSpyCountsTowardMafiaParityVictory`, and `RoomGameServiceTest.countsOnlyAContactedSpyTowardTheMafiaParityThreshold`.
 - Settings-save feedback: `RoomControllerTest.savingRoomSettingsFlashesTheSuccessMessageForTheModal` and `test/e2e/room-layout.spec.js` verify modal feedback after password set, change, and removal.
 - Reconnect grace: `RoomPresenceServiceTest.cancelsGameDepartureWhenThePlayerReconnectsWithinTheGracePeriod`, `RoomGameServiceTest.removesAQueuedNightActionWhenAPlayerLeavesAfterReconnectGrace`, and the Full-profile browser deadline/reconnect scenario cover reconnect, expiry, and pending-action handling.
@@ -771,7 +772,7 @@ Verify and report:
 - Lobby and participant synchronization
 - Optimized lobby room-card flow: a missing live room is fetched from `/rooms/{roomId}/card`, inserted with its latest count, kept consistent with the active search/filter/order, and discarded if its count reaches zero or navigation begins before the response arrives
 - Room settings visibility, modal controls, capacity validation, password protection, host reconnect, and live capacity/lock synchronization
-- Room-layout/profile UI: removed settings strip and friend-invite control, help/host-only room-settings ordering, centered room layout with a reachable action row, 300px waiting and started game panels, equal desktop columns, mobile stacking, `user_stats` profile totals, and the default experience-based `Lv. 1` with `1000 XP`
+- Room-layout/profile UI: removed settings strip and friend-invite control, help/host-only room-settings ordering, centered room layout with a reachable action row, integrated participant/game state without a standalone waiting placeholder, aligned desktop column heights, mobile chat-first order, room readiness/alive status, channel context, mobile role/status card layout, `user_stats` profile totals, and the default experience-based `Lv. 1` with `1000 XP`
 - Experience-based level boundaries and default experience fallback in the shared Java test suite
 - Patch-note modal opens on the first lobby visit and exposes the `오늘 하루 그만보기` checkbox and `닫기` button
 - Patch-note modal shows the current Gradle version (`v0.1.0-beta`) with an empty content area; the detail button opens a second modal with the same version and an empty content area
@@ -780,6 +781,7 @@ Verify and report:
 - Ready state handling
 - Game phase UI rendering
 - Role-confirmation phase UI and confirmation request
+- Role details modal opens for the private assignment and closes after a successful confirmation or phase transition
 - Final-defense phase UI and nominee-only public chat permission
 - Private role rendering
 - Private Mafia teammate rendering: only a Mafia role displays other Mafia nicknames; a solo Mafia sees the no-teammate notice; Spy and citizen roles do not display this information
@@ -787,7 +789,12 @@ Verify and report:
 - Police investigation result rendering
 - Faction-first investigation rendering: `마피아팀`/`시민팀` labels and separate exact-role output for Spy/Medium
 - Game result rendering
-- Participant death-state rendering: when a game state marks a player as `alive: false`, the matching card receives `.participant-dead`, shows `사망`, and living cards remain unchanged
+- Participant death-state rendering: when a game state marks a player as `alive: false`, the matching card receives `.participant-dead`, shows `사망` (or `방장 · 사망` for the host), and living cards remain unchanged
+- Waiting/game status rendering: the shared room UI test verifies the ready count and per-player ready badges synchronize, the waiting host is labeled `방장 · 대기 중` without a life-state label, and game start hides the ready summary while showing living count and `방장 · 생존`
+- Channel context rendering: the chat header stays `채팅`; the context row identifies the selected public/mafia/dead channel and reports `대화 중` or `읽기 전용` as phase and player permissions change
+- Participant-card interactions: clicking a legal game target updates the existing target selector; throughout an active game, alive or eliminated participants can create/update private role memos for other participants. Memos use the current room/user key; cards reserved for the current vote/night action keep their action-selection behavior, and memo entry closes when the game finishes
+- Responsive game-room cards: at 390px, nickname text spans the available first-row width, life status sits beside the memo badge, desktop keeps its normal grid rows, and the document has no horizontal overflow
+- Mobile game-room order: the chat column appears above the participant/game column at 390px; Regression and Full save a server-rendered mobile screenshot from the shared room-layout scenario
 - Channel rendering: incoming public, mafia, and dead messages receive `.channel-public`, `.channel-mafia`, and `.channel-dead` respectively
 - System message rendering: incoming `SYSTEM` messages receive `.system` and `.channel-system`, display the `게임 안내` sender, and remain text-only
 - Phase guidance rendering: the room chat displays one public system message for role confirmation, day discussion, nomination, final defense, execution vote, night, and game completion
@@ -1078,7 +1085,7 @@ $requiredScenarioFragments = @(
     'MVP 4', 'MVP 5', 'MVP 6', 'MVP 7', 'MVP 8',
     'closing a waiting-room tab changes six players to the five-player role threshold',
     'browser deadline, reconnect grace, and expired night action',
-    'role slot is visible before game and chat scrolls without growing the page',
+    'waiting room omits the standalone game panel and chat scrolls without growing the page',
     "waiting and started room layout ($uiCapacity players)"
 )
 foreach ($scenario in $requiredScenarioFragments) {
@@ -1233,7 +1240,7 @@ The effective inventory depends on the selected profile. Smoke has one core case
 one room-layout/profile UI case. Regression has 4/6/8 core cases, a 4-player replay,
 chat-scroll, and room-layout/profile. Full has five core cases, two six-player resilience
 cases, chat-scroll, and the 8-player room-layout/profile case. Each profile runs the same
-centered room layout, reachable action-row, 300px panel, column-alignment, profile-stat,
+centered room layout, reachable action-row, integrated game-room state, column-alignment, profile-stat,
 and default user-level assertions. A case outside the selected profile is intentionally
 `NOT RUN`, not a failure.
 
@@ -1260,7 +1267,7 @@ Verify:
 - Unique account creation
 - Unique room creation
 - The host-only room settings button follows help; the removed friend-invite control is absent, and non-host browsers do not render room settings
-- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the game-info panel is 300px tall, the participant/game column and chat column have matching top and bottom edges, and the started game panel keeps the 300px height; on mobile, verify the game panel remains at least 300px tall and the chat stacks below it.
+- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the waiting ready summary and per-player badges, that the host has no alive label before game start, and that game start shows the alive summary and `방장 · 생존`. Before start and during role assignment, the separate game-action panel remains hidden; the private role modal carries the role-confirmation UI. Verify the chat header/context and the read-only role-assignment notice, desktop columns' matching top and bottom edges, and the resizable divider. At 390px, verify chat appears above the participant column, the nickname has the expanded first-row width, the life-status badge shares a row with the role memo only on mobile, and the page has no horizontal overflow. Regression and Full save waiting and in-game mobile screenshots.
 - Verify a newly registered account starts with `1000 XP` and `Lv. 1` in the user menu and profile; the profile shows `total_games`, `wins`, `losses`, and XP. Java tests cover experience boundaries at 1,000/1,999 (level 1), 2,000/2,999 (level 2), and 3,000 (level 3), plus the default experience when a stats row is absent. The completed-game Java test verifies a win adds 500 XP, a loss adds 100 XP, and duplicate completion does not award XP twice; core E2E verifies the updated profile after a completed game and replay. These checks run in every profile through the shared Java suite and selected core/UI E2E cases.
 - Room settings modal exposes capacities 4–8 and password enable/change/remove controls; successful create/change/remove saves reopen the modal with the exact success message in its footer
 - A capacity lower than the live participant count is disabled, shows a warning, and disables save; a forged/stale server request is rejected
@@ -1298,9 +1305,9 @@ Verify:
 - Execution candidate vote prevention
 - Game result rendering
 - Winning faction, role, and alive/dead status rendering
-- Participant death-state rendering: after execution or a night-state update, the affected participant card has the grey/red visual treatment and visible `사망` status; living participant cards do not receive the death style
-- Actual game-room navigation control: `/rooms/{roomId}` shows a visible `.room-back-link` button with `/rooms` as its destination and `게임 목록으로` as its label
-- Back-link contrast: the button's color, background, and border remain the same when `body.night-phase` is toggled, while the page background changes to gray and later restores to the normal light color
+- Participant death-state rendering: after execution or a night-state update, the affected participant card has the applicable day/night dead-state palette and visible `사망` status (`방장 · 사망` for the host); living participant cards do not receive the death style or a duplicate pseudo-element label
+- Actual game-room navigation control: `/rooms/{roomId}` shows a visible `.room-leave` link with `/rooms` as its destination and `나가기` as its label
+- Leave-link contrast: the link remains legible in both normal and `NIGHT` themes; the night palette uses a dark surface and light text while the page background changes to gray and later restores to the normal light color
 - Background transition: the game-room body exposes a `background-color` transition in both directions; capture normal, night, and restored screenshots and the requested transition video
 - Channel bubble visual treatment: mafia bubbles use a dark gray background with a light gray border and light red text; dead bubbles combine light gray and light red background treatment with a red border
 - Phase system-message flow: every actual phase transition publishes one `SYSTEM` message to the room topic; the message includes the transition result and the phase-specific Mafia-game instructions, without revealing private role or investigation data
@@ -1343,8 +1350,8 @@ Verify:
 - The chat input is at least 40px high in the browser
 - `마피아 채널` is fully visible without clipping in the selector
 - Full chat-scroll: 210 submissions retain only the latest 200 rendered messages; Regression uses 30 submissions to verify the browser scroll path without the 210-message stress cost
-- The waiting-room `GAME` placeholder is visible before start and the started role panel is visible after start
-- The 8-player role panel reaches the lower game-card edge and the `역할 확인 완료` button remains at the role panel bottom
+- The waiting room has no standalone `GAME` placeholder or visible game-action panel; after start, the private role modal is visible for confirmation
+- The private role modal shows the assigned role and confirmation control without publishing the role in the game state
 
 The selected profile maps to the following executable scope. The nickname and
 composition service/database/browser checks are common gates across all profiles;
@@ -1352,9 +1359,9 @@ core-game Mafia teammate checks follow the listed player counts.
 
 | Profile | Core E2E | UI E2E | Timing/evidence policy |
 |---|---|---|---|
-| Smoke | 4 players; no replay; no resilience; confirms the solo-Mafia notice | room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; centered action row, 300px game panel, and user stats/level | short phases; retain trace on failure; core gameplay WEBM required; no routine UI video/screenshots |
-| Regression | 4/6/8 players; replay only 4; 8-player case confirms private Mafia teammate names | chat-scroll at 30 messages and room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; centered action row, 300px game panel, and user stats/level | short phases; retain trace on failure; core gameplay WEBM and screenshots required; additional scenario videos off |
-| Full | 4/5/6/7/8 players; replay every count; both six-player resilience cases; private teammate checks at 7/8 | chat-scroll at 210 messages and room-layout/profile at 8 players; duplicate-nickname rejection; maximum-capacity role-help counts; centered action row, 300px game panel, and user stats/level | production phases; core and additional scenario videos/screenshots; continuous desktop progress capture required |
+| Smoke | 4 players; no replay; no resilience; confirms the solo-Mafia notice | room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement | short phases; retain trace on failure; core gameplay WEBM required; no routine UI video/screenshots |
+| Regression | 4/6/8 players; replay only 4; 8-player case confirms private Mafia teammate names | chat-scroll at 30 messages and room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement with screenshots | short phases; retain trace on failure; core gameplay WEBM and screenshots required; additional scenario videos off |
+| Full | 4/5/6/7/8 players; replay every count; both six-player resilience cases; private teammate checks at 7/8 | chat-scroll at 210 messages and room-layout/profile at 8 players; duplicate-nickname rejection; maximum-capacity role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement with screenshots | production phases; core and additional scenario videos/screenshots; continuous desktop progress capture required |
 
 Full QA must map to the following executable cases:
 
@@ -1372,8 +1379,8 @@ Full QA's UI regression inventory must also map to these executable cases:
 
 | Case | Playwright test | Required result |
 |---|---|---|
-| Chat input and overflow | `role slot is visible before game and chat scrolls without growing the page` | Input height is at least 40px; 210 submissions render only the latest 200 messages; the message list scrolls internally; document height stays stable; screenshot and video are saved under the current `E2E_RUN_ID` |
-| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; waiting and started game panels are 300px tall; desktop participant/game and chat columns share top and bottom edges; mobile retains a 300px game panel with chat below; capacity and password controls stay functional; existing role-panel alignment and normal/night/restored backgrounds remain correct; normal/night/restored screenshots and transition video are saved under the current `E2E_RUN_ID` |
+| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | Input height is at least 40px; 210 submissions render only the latest 200 messages; the message list scrolls internally; document height stays stable; screenshot and video are saved under the current `E2E_RUN_ID` |
+| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges while the divider remains resizable; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
 
 The normal cases are generated from `PLAYER_COUNTS`. The two extended cases are
 registered only when both the Full profile and player count `6` are active. Their
@@ -1668,7 +1675,7 @@ Validate the following:
 20. Immediate result display after victory
 21. Winning faction display
 22. Personal role display in the result
-23. Alive/dead status display, including the dead participant card's grey/red distinction and visible `사망` label
+23. Alive/dead status display, including the dead participant card's day/night palette and visible `사망` label (`방장 · 사망` when the host dies); the status badge is the only death label
 24. Return to `WAITING`
 25. Ready state reset
 26. Replay in the same room
@@ -1680,8 +1687,8 @@ Validate the following:
 32. No role/investigation disclosure on death
 33. Full role reveal after game completion
 34. Server-time deadline handling and duplicate-request idempotency
-35. Actual game-room `게임 목록으로` button visibility and `/rooms` navigation target
-36. Fixed back-link contrast in both normal and `NIGHT` page backgrounds
+35. Actual game-room `나가기` link visibility and `/rooms` navigation target
+36. Legible leave-link contrast in both normal and `NIGHT` page backgrounds
 37. Public, mafia, and dead bubble channel classes and visual distinction
 38. System phase-message type, public delivery, one-message-per-transition behavior, and phase-specific guidance
 39. Gray `NIGHT` page background, `background-color` transition, and restoration after `DAY_DISCUSSION` or `FINISHED`
@@ -1706,6 +1713,13 @@ Validate the following:
 57. Signup rejects a nickname already in use, returns the nickname-specific message, and remains correct when concurrent signups race at the database unique constraint; mapper lookup and the unique index agree
 58. The room-help modal lists the exact role counts for the current 4–8 player capacity and refreshes when a saved capacity update reaches participants; actual role assignment still follows the number of players who start the game
 59. Each Mafia receives the other Mafia nicknames only through their private role assignment; solo Mafia sees the no-teammate notice, Spy and citizens do not see the panel, and public game state continues to hide roles
+60. Before game start, the room shows the correct ready count and each participant's ready state; the host is labeled `방장 · 대기 중` and does not show an alive/dead state
+61. After game start, the ready summary is hidden and the server's alive count and participant life labels appear, including the host's combined `방장 · 생존`/`방장 · 사망` label
+62. The chat header remains `채팅`, its context identifies the active channel, and its status/permission notice follows connection, phase, and participant permissions
+63. Participant cards update the existing target selector when selected; throughout an active game, alive or eliminated players can create/update private memos for other participants, including dead players. Vote/night action targets retain their target-selection behavior; memo entry closes at `FINISHED` and saved values remain room/user scoped
+64. At 390px, chat precedes the participant/game column, nickname text spans the available first row, and the in-game life-status badge sits beside the memo; desktop keeps its regular card rows and neither layout overflows horizontally
+65. The game-room splitter supports bounded pointer and keyboard resizing, persists its width per room, and is inactive in stacked mobile layout
+66. During `ROLE_ASSIGNMENT`, the private role modal appears when the role arrives and closes after confirmation or phase transition
 
 ### 4.1 Extended Boundary and Resilience Checks
 
@@ -1786,12 +1800,18 @@ Automated evidence for these checks:
 - `test/js/room-list.test.js` covers insertion, active filtering/search, a zero-count response arriving before the fetched card, and no full-card scan for count-only snapshots with one batched refresh for removals.
 - The shared `RoomControllerTest` and `RoomPresenceServiceTest` coverage runs in Smoke, Regression, and Full; the room-list contract runs in the JavaScript suite used by all three profiles.
 
-#### v0.5.1-alpha feature contracts
+#### Signup, role composition, and private-role contracts
 
 - Signup normalizes the nickname before checking `UserMapper.existsByNickname`; Flyway migration `V2__unique_user_name.sql` adds the unique `user_name` constraint as the final guard if two signup requests pass the precheck concurrently. A constraint race is rechecked and reported as the matching nickname/email validation message.
 - `RoomGameRules.roleCountsForPlayerCount` exposes the same exact role table used by game assignment. `RoomController.roomDetail` provides the 4–8 table to `rooms/detail.html`; opening the help modal selects the group matching the latest room capacity.
 - `RoomGameService` includes teammate nicknames only in a Mafia player's private `/queue/game-role` assignment. Spy/citizen assignments carry no teammate list, a solo Mafia gets an empty list, and public `RoomGameState` continues to omit roles.
 - `chat.js` creates teammate list items with text content, hides the panel for non-Mafia roles, and displays the solo-Mafia message when the private list is empty.
+
+#### Game-room client state and responsive layout
+
+- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. It also checks room-scoped keyboard-resize bounds/persistence and mobile keyboard behavior, readiness/alive summaries, host life-status labels, and channel context across waiting, role-assignment, discussion, Mafia, and eliminated-player states. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
+- `test/e2e/room-layout.spec.js` runs in every profile and verifies participant ready badges, the pre-start host label, channel context and role-assignment read-only state, host alive status, role modal visibility, responsive nickname/status/memo placement, chat-first order, hidden mobile splitter, pointer-resize lower/upper bounds and persistence, and horizontal overflow at 390px. Regression and Full save mobile waiting and role-assignment screenshots.
+- `test/e2e/mafia-mvp.spec.js` verifies that role details open at assignment, disappear after confirmation, can be reopened from the player's own card to verify private Mafia teammate names, and that death styling/labels match the host or non-host participant and the active night palette. Replay confirms each player's role as soon as that player's modal appears to fit the short phase. It snapshots the next `NIGHT` and `DAY_DISCUSSION` occurrence indexes before actions because action and reconnect broadcasts can repeat phase states.
 
 Automated evidence, run in all three profiles through Gradle and the shared JavaScript suite, includes `SignupServiceTest`, `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames`, `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity`, `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers`, `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden`, and `chat renders a role received through the private role queue`. The shared browser UI case checks duplicate signup and capacity-matched help; core E2E checks the solo and teammate displays for its active counts.
 
@@ -1815,8 +1835,8 @@ When source inspection is used to explain a result, inspect these contracts dire
 - `chat.js`: the host start button is disabled below four participants, and the current presence snapshot drives the displayed participant count and readiness state.
 - `ChatService`/`RoomGameService`: public, Mafia, and dead-channel permissions are checked from the authoritative alive/role/phase state; a Spy is added to Mafia chat only after a successful Mafia investigation, a Medium may use dead chat while alive, and dead players cannot use Mafia chat.
 - `RoomGameService.snapshot`: roles are null before `FINISHED` and included for all players only after game completion.
-- `src/main/resources/templates/rooms/detail.html`: the game-room back control is a button-styled `.room-back-link` targeting `/rooms`.
-- `src/main/resources/static/css/app.css`: `.room-back-link` uses a fixed high-contrast palette; `body.night-phase` changes only the page background and `body` transitions `background-color` in both directions.
+- `src/main/resources/templates/rooms/detail.html`: the game-room leave control is a `.room-leave` link labelled `나가기` and targeting `/rooms`.
+- `src/main/resources/static/css/room-detail.css`: the `.room-leave` link receives the appropriate `.btn-outline-secondary` palette for the `NIGHT` theme; `body.night-phase` changes the page background and `body` transitions `background-color` in both directions. The `.room-back-link` rule in `app.css` is not used by the current room template.
 - `RoomGameService.broadcastPhaseSystemMessage`/`phaseSystemMessage`: a real phase transition publishes one public `SYSTEM` chat message containing the transition result and role-appropriate instructions; state synchronization must not publish a duplicate.
 - `ChatMessage.system`: phase system messages use the `SYSTEM` type, public channel, and `게임 안내` sender; the Spy contact system message uses the same `SYSTEM` type in the private Mafia channel.
 - `src/main/resources/static/js/chat.js`: `getMessageChannel` and `appendMessage` assign the public, mafia, dead, and system channel classes; system messages render as text-only guidance; game-phase rendering toggles `.night-phase`.
@@ -2089,7 +2109,7 @@ The MVP validation table and the per-scenario results must explicitly report:
 - `FINAL_DEFENSE`: a unique nominee enters the 20-second phase, only the nominee can use public chat, non-nominees are rejected, and a nominee departure skips execution and advances to night.
 - Measured server-side phase durations: approximately 15 seconds for role assignment, 60 seconds for day discussion, 20 seconds for nomination, 20 seconds for final defense, 20 seconds for execution, and 35 seconds for night.
 - Restart recovery, Mafia parity, anonymous lobby throttling/coalescing, game-start ordering/rollback, and the F-18–F-24 feature checks: report validation items 46–59 with their Java, Playwright, JavaScript, or external evidence, and distinguish the `MapperIntegrationTest` database result from service and controller unit tests.
-- Current v0.5.1-alpha checks: report duplicate nickname behavior and database uniqueness (item 57), role compositions for all 4–8 capacities and live capacity synchronization (item 58), and private Mafia teammate names/role secrecy (item 59). Use shared Java/JavaScript results plus the profile-specific Playwright cases; mark only unselected player-count scenarios `NOT RUN`.
+- Current coverage: report duplicate nickname behavior and database uniqueness (item 57), role compositions for all 4–8 capacities and live capacity synchronization (item 58), and private Mafia teammate names/role secrecy (item 59). Use shared Java/JavaScript results plus the profile-specific Playwright cases; mark only unselected player-count scenarios `NOT RUN`.
 - Optimization regressions: report the eleven `RoomPresenceServiceTest` methods, mapper metadata behavior, controller card route/404 behavior, and room-list insertion/filter/race/no-rescan/batched-removal checks as shared Java/JavaScript evidence for the selected profile; never infer that the separate performance-benchmark numbers were rerun from these functional regressions.
 
 For every result, include:

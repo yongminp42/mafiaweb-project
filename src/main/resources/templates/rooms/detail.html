@@ -6,11 +6,12 @@
   <title>게임방 | MAFIAGAME</title>
   <link rel="stylesheet" href="/webjars/bootstrap/5.3.8/dist/css/bootstrap.min.css">
   <link rel="stylesheet" th:href="@{/css/app.css}">
+  <link rel="stylesheet" th:href="@{/css/room-detail.css}">
 </head>
 <body
     class="bg-light"
     th:attr="data-room-id=${roomId},data-nickname=${nickname},data-user-id=${userId},data-capacity=${room.capacity},data-is-host=${isHost},data-settings-error=${roomSettingsError != null},data-settings-success=${roomSettingsSuccess != null}">
-<main class="container-xl py-3 py-lg-4">
+<main class="container-xl py-3 py-lg-4 room-workspace">
   <header>
     <nav class="navbar py-2" aria-label="주 메뉴">
       <a class="navbar-brand brand d-inline-flex align-items-center gap-2" href="/rooms">
@@ -23,233 +24,142 @@
     </nav>
   </header>
 
-  <a class="btn btn-sm btn-outline-secondary room-back-link d-inline-flex align-items-center gap-1 mb-3" href="/rooms">
-    <span aria-hidden="true">←</span>
-    <span>게임 목록으로</span>
-  </a>
-
-  <section class="app-room-header rounded-4 p-3 p-lg-3 d-flex align-items-center justify-content-between gap-4">
+  <section class="room-identity">
     <div>
-      <p class="eyebrow mb-2">ROOM <span th:text="${roomId}">01</span></p>
-      <div class="d-flex flex-wrap align-items-center gap-2">
+      <p class="room-meta">ROOM <span th:text="${roomId}">01</span> · <span th:text="${room.description}">초보 환영</span></p>
+      <div class="room-title-row">
         <span id="roomLockIndicator" class="lock" th:classappend="${room.locked} ? '' : 'd-none'">▣</span>
-        <h1 class="h3 fw-bold mb-0" th:text="${room.title}">달빛 아래의 마피아</h1>
-        <span id="roomStatus" class="badge rounded-pill bg-success-subtle text-success-emphasis"
-              th:classappend="${room.status == 'PLAYING'} ? ' bg-secondary-subtle text-secondary-emphasis' : ''"
-              th:text="${room.status == 'PLAYING'} ? '게임 중' : '대기 중'">대기 중</span>
+        <h1 class="fw-bold mb-0" th:text="${room.title}">달빛 아래의 마피아</h1>
+        <a class="btn btn-sm btn-outline-secondary room-leave" href="/rooms">나가기</a>
       </div>
-      <p class="room-description text-white-50 mb-0 mt-2" th:text="${room.description}">초보 환영 · 빠른 진행</p>
-    </div>
-    <div class="text-end text-white-50 d-none d-sm-block">
-      <div class="fs-4">
-        <b id="roomPlayerCount" class="text-white" th:text="${room.players}">6</b>
-        /
-        <em id="roomCapacity" class="fst-normal" th:text="${room.capacity}">8</em>
-      </div>
-      <small>참가 중</small>
     </div>
   </section>
+  <div class="room-status-line" aria-live="polite">
+    <strong id="gamePhaseTitle">대기 중</strong>
+    <span id="roomStatus" class="visually-hidden" th:text="${room.status == 'PLAYING'} ? '게임 중' : '대기 중'">대기 중</span>
+    <span>참가 <b id="roomPlayerCount" th:text="${room.players}">0</b>/<span id="roomCapacity" th:text="${room.capacity}">8</span>명</span>
+    <span id="roomAliveSummary" hidden></span>
+    <span id="roomReadySummary">준비 상태 확인 중</span>
+    <strong id="gameTimer" class="room-timer">--</strong>
+  </div>
 
-  <section class="row g-4 mt-2 mb-4 room-content-layout">
-    <section class="col-lg-8 room-left-column" aria-labelledby="players-title">
-      <div class="card border-0 shadow-sm rounded-4 participant-panel">
-        <div class="card-body p-4">
-          <div class="d-flex align-items-center justify-content-between">
-            <div>
-              <p class="eyebrow text-coral mb-1">PLAYERS</p>
-              <h2 id="players-title" class="h5 mb-0">
-                참가자
-                <span id="roomMemberCount" class="text-coral" th:text="${room.players}">6</span>명
-              </h2>
-            </div>
-            <div class="d-flex gap-2">
-              <button
-                  class="btn btn-sm btn-outline-secondary"
-                  id="gameHelpButton"
-                  type="button"
-                  data-bs-toggle="modal"
-                  data-bs-target="#gameHelpModal">
-                도움말
-              </button>
-              <button
-                  class="btn btn-sm btn-outline-dark"
-                  id="roomSettingsButton"
-                  type="button"
-                  data-bs-toggle="modal"
-                  data-bs-target="#roomSettingsModal"
-                  th:if="${isHost}">
-                방 설정
-              </button>
-            </div>
+  <section class="room-workspace-layout" id="roomLayout" aria-label="게임방">
+    <section class="room-left-column" aria-labelledby="players-title">
+      <section class="room-panel participant-panel" aria-label="참가자와 게임 진행">
+        <header class="room-panel-head">
+          <div class="participant-heading d-flex align-items-center gap-2">
+
+            <h2 id="players-title" class="h6 mb-0">참가자 <span id="roomMemberCount" class="text-coral" th:text="${room.players}">6</span>명</h2>
+
           </div>
+          <div class="room-panel-tools">
+            <button class="btn btn-sm btn-outline-secondary" id="gameHelpButton" type="button"
+                    data-bs-toggle="modal" data-bs-target="#gameHelpModal">도움말</button>
+            <button class="btn btn-sm btn-outline-dark" id="roomSettingsButton" type="button"
+                    data-bs-toggle="modal" data-bs-target="#roomSettingsModal" th:if="${isHost}">방 설정</button>
+          </div>
+        </header>
 
-          <div class="row row-cols-2 row-cols-md-4 g-3 my-3" id="memberGrid">
-            <th:block th:if="${livePresence != null}">
-              <article class="col member" th:each="participant : ${livePresence.participants}"
-                       th:classappend="${participant.host} ? ' host' : ''">
-                <div class="avatar" th:classappend="${participant.host} ? ' a1' : ''"
-                     th:text="${#strings.substring(participant.nickname, 0, 1)}">민</div>
-                <b th:text="${participant.nickname}">민수</b>
-                <small th:text="${participant.host ? '방장' : (participant.ready ? '준비 완료' : '대기 중')}">방장</small>
-              </article>
-            </th:block>
-            <th:block th:unless="${livePresence != null}">
-              <article class="col member" th:each="member, stat : ${members}"
-                       th:classappend="${stat.index == 0} ? ' host' : ''">
-                <div class="avatar" th:classappend="${stat.index == 0} ? ' a1' : ''"
-                     th:text="${#strings.substring(member, 0, 1)}">민</div>
-                <b th:text="${member}">민수</b>
-                <small class="fallback-role" th:text="${stat.index == 0} ? '방장' : '유저'">방장</small>
-              </article>
-            </th:block>
-            <article class="col member empty-seat" th:if="${room.players < room.capacity}"
-                     th:each="slot : ${#numbers.sequence(room.players + 1, room.capacity)}">
-              <div class="avatar">+</div><b>빈 자리</b>
+        <div class="phase-guide">
+          <p id="gameMessage" class="phase-message">전원 준비 후 방장이 게임을 시작합니다.</p>
+          <p id="phaseNextNotice" class="phase-message mt-1" hidden>토론이 끝나면 지목 투표가 시작됩니다.</p>
+          <p id="finalDefenseNotice" class="alert alert-info small mb-0" hidden></p>
+        </div>
+
+        <div class="players" id="memberGrid" aria-label="참가자 목록">
+          <th:block th:if="${livePresence != null}">
+            <article class="member" th:each="participant : ${livePresence.participants}"
+                     th:classappend="${participant.host} ? ' host' : ''">
+              <div class="avatar" th:classappend="${participant.host} ? ' a1' : ''"
+                   th:text="${#strings.substring(participant.nickname, 0, 1)}">민</div>
+              <b th:text="${participant.nickname}">민수</b>
+              <small th:text="${participant.host ? '방장' : (participant.ready ? '준비 완료' : '대기 중')}">방장</small>
             </article>
-          </div>
+          </th:block>
+          <th:block th:unless="${livePresence != null}">
+            <article class="member" th:each="member, stat : ${members}"
+                     th:classappend="${stat.index == 0} ? ' host' : ''">
+              <div class="avatar" th:classappend="${stat.index == 0} ? ' a1' : ''"
+                   th:text="${#strings.substring(member, 0, 1)}">민</div>
+              <b th:text="${member}">민수</b>
+              <small class="fallback-role" th:text="${stat.index == 0} ? '방장' : '유저'">방장</small>
+            </article>
+          </th:block>
+          <article class="member empty-seat" th:if="${room.players < room.capacity}"
+                   th:each="slot : ${#numbers.sequence(room.players + 1, room.capacity)}">
+            <div class="avatar">+</div><b>빈 자리</b>
+          </article>
+        </div>
 
-          <div class="room-actions" id="roomActions">
-            <button class="ready btn btn-coral w-100 py-2 fw-bold" id="ready" type="button">준비 완료</button>
-            <button
-                class="start-game btn btn-dark w-100 py-2 fw-bold"
-                id="startGame"
-                type="button"
-                hidden>
-              게임 시작
-            </button>
-          </div>
-          <p class="ready-note text-center text-secondary small mt-2 mb-0">모든 참가자가 준비되면 게임이 시작됩니다.</p>
-          <p class="start-game-note text-center text-secondary small mt-1 mb-0" id="startGameNotice" hidden></p>
+        <div class="room-actions" id="roomActions">
+          <button class="btn btn-coral ready" id="ready" type="button">준비 완료</button>
+          <button class="btn btn-dark start-game" id="startGame" type="button" hidden>게임 시작</button>
         </div>
-      </div>
-      <div id="gamePanelHost">
-        <div id="gamePanelPlaceholder" class="card border-0 shadow-sm rounded-4" aria-label="GAME 영역">
-          <div class="game-panel-placeholder-body">
-            <p class="eyebrow text-coral mb-0">GAME</p>
+        <p class="ready-note text-secondary small mb-0">모든 참가자가 준비되면 게임이 시작됩니다.</p>
+        <p class="start-game-note text-secondary small mb-0" id="startGameNotice" hidden></p>
+
+        <section class="game-panel" id="gamePanel" hidden aria-label="게임 행동">
+          <div id="gameResultPanel" class="alert alert-success game-result" hidden>
+            <div><span class="small fw-semibold d-block">게임 결과</span><strong id="gameWinnerLabel"></strong></div>
+            <div><span>내 역할: <strong id="gameResultRoleLabel">-</strong></span><span>생존 여부: <strong id="gameResultAliveLabel">-</strong></span></div>
+            <small id="gameResultNotice">같은 게임방에서 다시 준비할 수 있습니다.</small>
+            <div id="gameRoleRevealPanel" class="w-100" hidden><div class="small fw-semibold">게임 종료 직업 공개</div><ul id="gameRoleRevealList"></ul></div>
           </div>
-        </div>
-      </div>
+          <div id="gameActions" class="game-actions" hidden>
+            <div id="nominationAction" hidden>
+              <label class="visually-hidden" for="nominationTarget">지목할 참가자</label>
+              <select class="visually-hidden" id="nominationTarget" aria-label="지목할 참가자"><option value="">참가자를 선택하세요</option></select>
+              <button class="btn btn-coral" id="submitNomination" type="button" disabled>지목 투표</button>
+            </div>
+            <div id="executionAction" hidden>
+              <p class="small fw-bold mb-2">지목된 참가자를 처형할까요?</p>
+              <div class="d-flex gap-2"><button class="btn btn-coral flex-fill" id="executePlayer" type="button">처형</button><button class="btn btn-outline-secondary flex-fill" id="sparePlayer" type="button">살려두기</button></div>
+            </div>
+            <div id="nightAction" hidden>
+              <label class="visually-hidden" id="nightActionTitle" for="nightTarget">밤 행동 대상</label>
+              <select class="visually-hidden" id="nightTarget" aria-label="밤 행동 대상"><option value="">참가자를 선택하세요</option></select>
+              <button class="btn btn-dark" id="submitNightAction" type="button" disabled>밤 행동 제출</button>
+            </div>
+          </div>
+          <div id="nightResultPanel" class="alert alert-info small mt-3 mb-0" hidden>
+            <strong id="nightResultTitle">경찰 조사 결과</strong><span id="nightResultFactionLabel" class="d-block fw-semibold mt-1"></span>
+            <span id="nightResultLabel" class="d-block" hidden></span><span id="nightResultMafiaList" class="d-block mt-1" hidden></span>
+          </div>
+          <p id="gameActionStatus" class="game-action-status" hidden></p>
+        </section>
+      </section>
     </section>
 
-    <aside class="col-lg-4 room-chat-column" aria-label="대기방 채팅">
-      <div class="chat-panel card border-0 shadow-sm rounded-4 overflow-hidden w-100">
-        <div class="card-header bg-white d-flex align-items-center gap-2 py-3">
-          <i id="chatStatusDot"></i>
-          <b>대기방 채팅</b>
+    <div id="roomSplitter" class="room-splitter" role="separator" aria-label="참가자와 채팅 영역 너비 조절"
+         aria-orientation="vertical" aria-valuemin="38" aria-valuemax="68" aria-valuenow="48" tabindex="0"></div>
+
+    <aside class="room-chat-column" aria-label="게임방 채팅">
+      <div class="chat-panel card overflow-hidden w-100">
+        <div class="card-header d-flex align-items-center gap-2 py-3">
+          <i id="chatStatusDot"></i><b id="chatChannelHeading">채팅</b>
           <small class="text-secondary ms-auto" id="chatConnectionStatus">연결 중</small>
         </div>
-        <div class="messages card-body p-3" id="messages" aria-live="polite">
-          <p class="notice alert alert-light text-center small" id="chatNotice">채팅 서버에 연결 중입니다.</p>
+        <div class="chat-channel-context" id="chatChannelContext" aria-live="polite">
+          <span id="chatChannelContextName">전체 채널</span>
+          <span aria-hidden="true">·</span>
+          <span id="chatChannelContextStatus">연결 중</span>
         </div>
-        <form class="chat-input card-footer bg-white border-top p-3" id="chatForm">
-          <div class="input-group input-group-sm chat-composer">
-            <label class="small text-secondary" for="chatChannel">채널</label>
+        <div class="messages card-body p-3" id="messages" aria-live="polite"><p class="notice alert alert-light text-center small" id="chatNotice">채팅 서버에 연결 중입니다.</p></div>
+        <form class="chat-input card-footer border-top p-3" id="chatForm">
+          <div class="chat-composer">
+            <label class="visually-hidden" for="chatChannel">채팅 채널</label>
             <select class="form-select form-select-sm" id="chatChannel" aria-label="채팅 채널">
-              <option value="PUBLIC">전체 채널</option>
-              <option value="MAFIA" hidden disabled>마피아 채널</option>
-              <option value="DEAD" hidden disabled>사망자 채널</option>
+              <option value="PUBLIC">전체 채널</option><option value="MAFIA" hidden disabled>마피아 채널</option><option value="DEAD" hidden disabled>사망자 채널</option>
             </select>
-            <input class="form-control" name="content" maxlength="300" placeholder="메시지 입력"
-                   aria-label="채팅 메시지" autocomplete="off">
-            <button class="btn btn-coral" type="submit" aria-label="메시지 보내기">➤</button>
+            <input class="form-control" name="content" maxlength="300" placeholder="메시지 입력" aria-label="채팅 메시지" autocomplete="off">
+            <button class="btn btn-coral" type="submit" aria-label="메시지 보내기">전송</button>
           </div>
+          <p id="chatPermissionNotice" class="small text-secondary mb-0 mt-2" role="status" hidden></p>
         </form>
       </div>
     </aside>
   </section>
 
-  <section
-      class="game-panel card border-0 shadow-sm rounded-4"
-      id="gamePanel"
-      hidden
-      aria-labelledby="gamePhaseTitle">
-    <div class="card-body p-4">
-      <div class="d-flex align-items-center justify-content-between gap-3">
-        <div>
-          <p class="eyebrow text-coral mb-1">GAME</p>
-          <h2 id="gamePhaseTitle" class="h5 mb-0">게임 준비 중</h2>
-        </div>
-        <div class="text-end">
-          <small class="text-secondary d-block">남은 시간</small>
-          <strong id="gameTimer" class="fs-5">--</strong>
-        </div>
-      </div>
-      <p id="gameMessage" class="text-secondary small mt-3 mb-3">게임이 시작되면 현재 페이즈가 표시됩니다.</p>
-
-      <div
-          id="gameResultPanel"
-          class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3"
-          hidden>
-        <div>
-          <span class="small fw-semibold d-block">게임 결과</span>
-          <strong id="gameWinnerLabel" class="fs-5"></strong>
-        </div>
-        <div class="text-end">
-          <div class="small">내 역할: <strong id="gameResultRoleLabel">-</strong></div>
-          <div class="small">생존 여부: <strong id="gameResultAliveLabel">-</strong></div>
-          <small id="gameResultNotice" class="d-block mt-1">같은 게임방에서 다시 준비할 수 있습니다.</small>
-        </div>
-        <div id="gameRoleRevealPanel" class="w-100 mt-3" hidden>
-          <div class="small fw-semibold mb-1">게임 종료 직업 공개</div>
-          <ul id="gameRoleRevealList" class="small mb-0 ps-3"></ul>
-        </div>
-      </div>
-
-      <div id="gameRolePanel" class="alert alert-warning mb-3" hidden>
-        <div class="d-flex align-items-center justify-content-between gap-3">
-          <span class="small fw-semibold">내 역할</span>
-          <strong id="gameRoleLabel" class="fs-5"></strong>
-        </div>
-        <div id="mafiaTeammatesPanel" class="mt-3 rounded-3 border border-danger-subtle bg-white p-2" hidden>
-          <div class="small fw-semibold text-danger-emphasis mb-1">함께하는 마피아</div>
-          <ul id="mafiaTeammatesList" class="small mb-0 ps-3"></ul>
-          <p id="noMafiaTeammatesNotice" class="small text-secondary mb-0" hidden>
-            이번 게임에서 본인 외 다른 마피아는 없습니다.
-          </p>
-        </div>
-        <button id="confirmGameRole" class="btn btn-dark btn-sm mt-2" type="button" hidden>역할 확인 완료</button>
-      </div>
-
-      <p id="finalDefenseNotice" class="alert alert-info small mb-3" hidden></p>
-
-      <div id="gameActions" hidden>
-        <div id="nominationAction" hidden>
-          <label class="form-label small fw-bold" for="nominationTarget">지목할 참가자</label>
-          <div class="d-flex flex-column flex-sm-row gap-2">
-            <select class="form-select" id="nominationTarget" aria-label="지목할 참가자">
-              <option value="">참가자를 선택하세요</option>
-            </select>
-            <button class="btn btn-coral text-nowrap" id="submitNomination" type="button">지목 투표</button>
-          </div>
-        </div>
-
-        <div id="executionAction" hidden>
-          <p class="small fw-bold mb-2">지목된 참가자를 처형할까요?</p>
-          <div class="d-flex gap-2">
-            <button class="btn btn-coral flex-fill" id="executePlayer" type="button">처형</button>
-            <button class="btn btn-outline-secondary flex-fill" id="sparePlayer" type="button">살려두기</button>
-          </div>
-        </div>
-
-        <div id="nightAction" hidden>
-          <label class="form-label small fw-bold" id="nightActionTitle" for="nightTarget">밤 행동 대상</label>
-          <div class="d-flex flex-column flex-sm-row gap-2">
-            <select class="form-select" id="nightTarget" aria-label="밤 행동 대상">
-              <option value="">참가자를 선택하세요</option>
-            </select>
-            <button class="btn btn-dark text-nowrap" id="submitNightAction" type="button">밤 행동 제출</button>
-          </div>
-        </div>
-      </div>
-      <div id="nightResultPanel" class="alert alert-info small mt-3 mb-0" hidden>
-        <strong id="nightResultTitle">경찰 조사 결과</strong>
-        <span id="nightResultFactionLabel" class="d-block fw-semibold mt-1"></span>
-        <span id="nightResultLabel" class="d-block" hidden></span>
-        <span id="nightResultMafiaList" class="d-block mt-1" hidden></span>
-      </div>
-      <p id="gameActionStatus" class="text-secondary small mt-3 mb-0"></p>
-    </div>
-  </section>
 </main>
 
 <div th:if="${isHost}" class="modal fade" id="roomSettingsModal" tabindex="-1"
@@ -443,19 +353,50 @@
   </div>
 </div>
 
+<div class="modal fade" id="gameRoleModal" tabindex="-1" aria-labelledby="gameRoleModalTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm"><div class="modal-content">
+    <div class="modal-header"><h2 id="gameRoleModalTitle" class="modal-title fs-5">내 역할</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
+    <div class="modal-body"><div id="gameRolePanel" class="alert alert-warning game-role" hidden>
+            <div class="d-flex align-items-center justify-content-between gap-3"><span class="small fw-semibold">내 역할</span><strong id="gameRoleLabel"></strong></div>
+            <div id="mafiaTeammatesPanel" class="mt-3 rounded-3 border border-danger-subtle bg-white p-2" hidden>
+              <div class="small fw-semibold text-danger-emphasis mb-1">함께하는 마피아</div><ul id="mafiaTeammatesList"></ul>
+              <p id="noMafiaTeammatesNotice" hidden>이번 게임에서 본인 외 다른 마피아는 없습니다.</p>
+            </div>
+            <button id="confirmGameRole" class="btn btn-dark btn-sm mt-2" type="button" hidden>역할 확인 완료</button>
+          </div></div>
+  </div></div>
+</div>
+
+<div class="modal fade" id="playerMemoModal" tabindex="-1" aria-labelledby="playerMemoModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <form class="modal-content" id="playerMemoForm">
+      <div class="modal-header">
+        <div><p class="eyebrow text-coral mb-1">PRIVATE NOTE</p><h2 class="modal-title fs-5" id="playerMemoModalLabel">직업 메모</h2></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-secondary">이 메모는 이 브라우저에만 저장되어 다른 참가자에게 보이지 않습니다.</p>
+        <label class="form-label small fw-semibold" for="playerMemoRole">추정 직업</label>
+        <select class="form-select" id="playerMemoRole">
+          <option value="">미정 · 메모 없음</option>
+          <option value="CITIZEN">시민</option><option value="MAFIA">마피아</option><option value="SPY">스파이</option>
+          <option value="POLICE">경찰</option><option value="DOCTOR">의사</option><option value="SOLDIER">군인</option><option value="MEDIUM">영매사</option>
+        </select>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">취소</button>
+        <button type="submit" class="btn btn-coral" id="playerMemoSave">메모 저장</button></div>
+    </form>
+  </div>
+</div>
+
 <div class="toast position-fixed bottom-0 start-50 translate-middle-x mb-4 text-bg-dark border-0" id="toast"
      role="status" aria-live="polite" aria-atomic="true"></div>
 
 <script src="/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 <script th:src="@{/js/user-level.js}"></script>
 <script th:src="@{/js/stomp-client.js}"></script>
+<script th:src="@{/js/room-detail.js}"></script>
 <script>
-  const gamePanelHost = document.querySelector('#gamePanelHost');
-  const gamePanel = document.querySelector('#gamePanel');
-  if (gamePanelHost && gamePanel) {
-    gamePanelHost.append(gamePanel);
-  }
-
   const settingsModal = document.querySelector('#roomSettingsModal');
   const gameHelpModal = document.querySelector('#gameHelpModal');
   const gameHelpCompositionCapacity = document.querySelector('#gameHelpCompositionCapacity');

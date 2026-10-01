@@ -121,6 +121,35 @@
 - 프리뷰 이미지는 작업 결과로 출력하고, 저장한 경우 파일 경로를 최종 응답에 남긴다. 브라우저 캡처는 시각 검증이며, Playwright E2E 테스트 실행은 별도 사용자 요청이 있을 때만 한다.
 - 테스트·브라우저 검증·프리뷰에서 생성한 산출물은 저장소 루트의 `output/test_output/YYYY-MM-DD/<테스트명>/` 아래에 저장한다. 날짜는 현재 날짜를 `YYYY-MM-DD` 형식으로 사용하고, `<테스트명>`은 산출물의 목적을 식별할 수 있는 짧은 kebab-case 폴더명으로 정한다. 산출물을 저장소 루트나 `output/test_output`의 바로 아래에 두지 않는다.
 
+### 브라우저 UI 연결이 없을 때 캡처
+
+- CUA 등 브라우저 UI 연결을 사용할 수 없으면, 프로젝트에 설치된 `playwright` 패키지와 설치된 Chrome을 이용해 캡처 전용 스크립트를 실행한다. 이 절차는 브라우저를 띄워 실제 서버 페이지를 렌더링하고 이미지로 저장하는 용도이며 `playwright test`나 E2E 테스트를 실행하지 않는다.
+- 서버를 실행하고 캡처할 실제 라우트를 `PREVIEW_URL`에 지정한다. 아래 PowerShell 예제의 테스트명과 URL은 작업에 맞게 바꾸고, 로그인 보호 라우트는 로컬 테스트 계정 또는 저장소 밖에 둔 인증 상태를 사용한다. 계정 비밀번호·토큰·인증 상태 파일을 명령 기록이나 저장소에 남기지 않는다.
+
+  ```powershell
+  $testName = 'room-detail-preview'
+  $outputDir = Join-Path (Get-Location) "output/test_output/$(Get-Date -Format 'yyyy-MM-dd')/$testName"
+  New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+  $env:PREVIEW_URL = 'http://localhost:8080/rooms'
+  $env:SCREENSHOT_PATH = Join-Path $outputDir 'preview.png'
+  @'
+  import { chromium } from 'playwright';
+  const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(process.env.PREVIEW_URL, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    await page.screenshot({ path: process.env.SCREENSHOT_PATH, fullPage: true });
+    console.log(`Screenshot saved: ${process.env.SCREENSHOT_PATH}`);
+  } finally {
+    await browser.close();
+  }
+  '@ | node --input-type=module
+  if ($LASTEXITCODE -ne 0) { throw 'Browser screenshot capture failed.' }
+  ```
+
+- 캡처 후 생성된 PNG를 열어 실제 페이지가 렌더링됐는지 확인하고, 최종 응답에 파일 경로를 남긴다. Chrome 실행이 불가능하면 설치된 Edge를 확인하고 `channel: 'chrome'`을 `channel: 'msedge'`로 바꿔 다시 캡처한다.
+
 ## 검증
 
 - Java 또는 JavaScript를 수정한 경우 관련 Gradle 테스트나 빌드 명령을 실행한다.

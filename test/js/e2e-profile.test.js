@@ -178,10 +178,47 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(roomLayoutSpec, /expect\(nickname\.length\)\.toBeLessThanOrEqual\(30\)/);
   assert.match(roomLayoutSpec, /expectRoleComposition\(host, capacity\)/);
   assert.match(roomLayoutSpec, /expectRoleComposition\(host, updatedCapacity\)/);
+  assert.match(roomLayoutSpec, /host\.locator\('#gamePanel'\)\)\.toBeHidden\(\)/);
+  assert.match(chatScrollSpec, /waiting room omits the standalone game panel/);
+  assert.match(runbook, /no standalone `GAME` placeholder or visible game-action panel/);
+  assert.match(runbook, /waiting room omits the standalone game panel and chat scrolls without growing the page/);
+  assert.match(roomLayoutSpec, /host\.locator\('\.room-leave'\)/);
+  assert.match(runbook, /\.room-leave` link with `\/rooms` as its destination and `나가기`/);
+  assert.match(roomLayoutSpec, /#roomReadySummary/);
+  assert.match(roomLayoutSpec, /#chatChannelContextStatus/);
+  assert.match(roomLayoutSpec, /#roomSplitter'\)\)\.toBeHidden\(\)/);
+  assert.match(roomLayoutSpec, /data-life-status="alive"/);
+  assert.match(roomLayoutSpec, /mobilePositions\.chatY\)\.toBeLessThan\(mobilePositions\.leftY\)/);
+  assert.match(roomLayoutSpec, /nameGridColumn\)\.toBe\('2 \/ -1'\)/);
+  assert.match(roomLayoutSpec, /statusMemoTopDifference\)\.toBeLessThanOrEqual\(2\)/);
+  assert.match(roomLayoutSpec, /statusMemoTopDifference\)\.toBeGreaterThan\(2\)/);
+  assert.match(roomLayoutSpec, /mobile-role-assignment-status/);
+  assert.match(roomLayoutSpec, /async function dragRoomSplitter\(/);
+  assert.match(roomLayoutSpec, /splitter\.scrollIntoViewIfNeeded\(\)/);
+  assert.match(roomLayoutSpec, /splitter\.hover\(\)/);
+  assert.match(roomLayoutSpec, /page\.mouse\.move\(/);
+  assert.match(roomLayoutSpec, /resizedSplitWidth\)\.toBe\(68\)/);
+  assert.match(roomLayoutSpec, /minSplitWidth\)\.toBe\(38\)/);
+  assert.match(coreSpec, /const roleModal = page\.locator\('#gameRoleModal'\)/);
+  assert.match(coreSpec, /await expect\(roleModal\)\.toBeHidden\(\)/);
+  assert.match(coreSpec, /const ownRoleCard = page\.locator\('#memberGrid \.member\.is-role-details'\)/);
+  assert.match(coreSpec, /await ownRoleCard\.click\(\)/);
+  assert.match(coreSpec, /const postExecutionNightOccurrence = traces\[0\]\.gameStates\s*\.filter\(state => state\.phase === 'NIGHT'\)\s*\.length/);
+  assert.match(coreSpec, /const nextDayDiscussionOccurrence = traces\[0\]\.gameStates\s*\.filter\(state => state\.phase === 'DAY_DISCUSSION'\)\s*\.length/);
+  assert.match(coreSpec, /roleModalsReady = Promise\.all\(pages\.map\(async page =>/);
+  assert.match(coreSpec, /const secondRoleModalsReady = Promise\.all\(pages\.map\(async page =>[\s\S]*?await confirmRoleForPage\(page\)/);
+  assert.match(coreSpec, /roleSystemMessageReady = waitForSystemMessage\(traces/);
+  assert.match(coreSpec, /deadCardStyle\.decorativeBadgeContent\)\.toBe\('none'\)/);
   assert.match(coreSpec, /#mafiaTeammatesPanel/);
   assert.match(coreSpec, /#noMafiaTeammatesNotice/);
+  assert.match(runbook, /role details open at assignment, disappear after confirmation, can be reopened from the player's own card/);
   assert.match(coreSpec, /dayState\.players\.every\(player => player\.role == null\)/);
   assert.match(chatClientTests, /chat renders a role received through the private role queue/);
+  assert.match(chatClientTests, /player cards select game targets and allow private role memos throughout active games/);
+  assert.match(runbook, /private role memos during role assignment, day discussion, final defense, and night/);
+  assert.match(chatClientTests, /chatChannelContextName'\)\.textContent, '마피아 채널'/);
+  assert.match(chatClientTests, /room summaries and chat context reflect waiting, play, and eliminated states/);
+  assert.match(chatClientTests, /room detail splitter ignores keyboard resizing in stacked mobile layout/);
   for (const requiredTest of [
     'rejectsInvalidInputsDuplicateEmailAndDuplicateNickname',
     'classifiesNicknameUniquenessRaceAsDuplicateNickname',
@@ -199,6 +236,13 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(runbook, /57\. Signup rejects a nickname already in use/);
   assert.match(runbook, /58\. The room-help modal lists the exact role counts/);
   assert.match(runbook, /59\. Each Mafia receives the other Mafia nicknames only through their private role assignment/);
+  assert.match(runbook, /60\. Before game start, the room shows the correct ready count/);
+  assert.match(runbook, /61\. After game start, the ready summary is hidden/);
+  assert.match(runbook, /62\. The chat header remains `채팅`/);
+  assert.match(runbook, /63\. Participant cards update the existing target selector/);
+  assert.match(runbook, /64\. At 390px, chat precedes the participant\/game column/);
+  assert.match(runbook, /65\. The game-room splitter supports bounded pointer and keyboard resizing/);
+  assert.match(runbook, /66\. During `ROLE_ASSIGNMENT`, the private role modal appears/);
   assert.doesNotMatch(runbook, /rating-derived|friend-invite, help, and host-only room settings buttons appear in order/);
   assert.doesNotMatch(runbook, /does not execute game MVP items 1[–-]54/);
   assert.match(chatScrollSpec, /test\.skip\(!PROFILE_CONFIG\.runChatScroll/);
@@ -208,9 +252,9 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(chatScrollSpec, /assertE2ENickname/);
   assert.match(roomLayoutSpec, /assertE2ENickname/);
   for (const scopeRow of [
-    '| Smoke | 4 players; no replay; no resilience; confirms the solo-Mafia notice | room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; centered action row, 300px game panel, and user stats/level',
-    '| Regression | 4/6/8 players; replay only 4; 8-player case confirms private Mafia teammate names | chat-scroll at 30 messages and room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; centered action row, 300px game panel, and user stats/level',
-    '| Full | 4/5/6/7/8 players; replay every count; both six-player resilience cases; private teammate checks at 7/8 | chat-scroll at 210 messages and room-layout/profile at 8 players; duplicate-nickname rejection; maximum-capacity role-help counts; centered action row, 300px game panel, and user stats/level'
+    '| Smoke | 4 players; no replay; no resilience; confirms the solo-Mafia notice | room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement',
+    '| Regression | 4/6/8 players; replay only 4; 8-player case confirms private Mafia teammate names | chat-scroll at 30 messages and room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement with screenshots',
+    '| Full | 4/5/6/7/8 players; replay every count; both six-player resilience cases; private teammate checks at 7/8 | chat-scroll at 210 messages and room-layout/profile at 8 players; duplicate-nickname rejection; maximum-capacity role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement with screenshots'
   ]) {
     assert.ok(runbook.includes(scopeRow), `QA profile scope must include: ${scopeRow}`);
   }
@@ -388,25 +432,27 @@ test('Full QA startup prevents PowerShell policy and capture-gate silent skips',
     new URL('../../docs/QA_scripts/MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md', import.meta.url),
     'utf8'
   );
-  const launcherStart = runbook.indexOf('#### PowerShell startup gate');
-  const recorderStart = runbook.indexOf('### Full QA progress recording (required)');
+  const recordingSectionStart = runbook.indexOf('### Playwright gameplay WEBM evidence (required for all profiles)');
+  const launcherStart = runbook.indexOf('For Full, perform profile selection, preflight, tests, cleanup, and report preparation');
   const environmentStart = runbook.indexOf('\n## 0. Environment Preflight');
   const javaStart = runbook.indexOf('## 1. Java Tests');
   const permissionGuideStart = runbook.indexOf('#### Permission boundary handling');
-  assert.notEqual(launcherStart, -1, 'QA runbook must explain the PowerShell 5.1 launch gate.');
+  assert.notEqual(launcherStart, -1, 'QA runbook must explain the Full-profile PowerShell launch gate.');
+  assert.notEqual(recordingSectionStart, -1, 'QA runbook must define the required gameplay and Full-profile recording evidence.');
   assert.notEqual(permissionGuideStart, -1, 'QA runbook must explain sandbox permission recovery.');
-  assert.ok(recorderStart < environmentStart, 'Full recording must start before environment preflight.');
+  assert.ok(recordingSectionStart < environmentStart, 'Recording instructions must precede environment preflight.');
+  assert.ok(launcherStart < environmentStart, 'Full capture must start before environment preflight.');
   assert.ok(environmentStart < javaStart, 'Environment gates must precede Java tests.');
 
-  const permissionGuide = runbook.slice(permissionGuideStart, launcherStart);
+  const permissionGuide = runbook.slice(permissionGuideStart, recordingSectionStart);
   assert.match(permissionGuide, /Node `child_process\.fork` returns `EPERM`/);
   assert.match(permissionGuide, /sandbox_permissions: "require_escalated"/);
   assert.match(permissionGuide, /Win32 error 5 \/ `Access is denied`/);
-  assert.match(permissionGuide, /before the MariaDB probe or any test command/);
-  assert.match(permissionGuide, /Do not change machine-level\s+desktop-capture permissions/);
+  assert.match(permissionGuide, /Do not change Windows ACLs, persistent PowerShell execution policy/);
+  assert.match(permissionGuide, /Do not change\s+machine-level capture permissions/);
 
   const startupGate = runbook.slice(launcherStart, environmentStart);
-  const captureMarkerIndex = runbook.indexOf('[QA_PROGRESS] Recording started before preflight:');
+  const captureMarkerIndex = runbook.indexOf('[QA_PROGRESS] Full desktop recording started before preflight:');
   const databaseProbeIndex = runbook.indexOf("'SELECT 1;'");
   assert.notEqual(databaseProbeIndex, -1, 'The DB preflight must run an authenticated SELECT 1.');
   const javaCommandIndex = runbook.indexOf('.\\gradlew.bat test --no-daemon --rerun-tasks -x jsTest');
@@ -417,18 +463,15 @@ test('Full QA startup prevents PowerShell policy and capture-gate silent skips',
     'The dedicated QA console must remain open so startup errors stay visible.');
   assert.match(startupGate, /-WindowStyle Maximized/);
   assert.match(startupGate, /MainWindowHandle -eq 0/);
-  assert.match(startupGate, /Do not use `Set-ExecutionPolicy`/);
-  assert.match(startupGate, /Do not call `Get-ExecutionPolicy` as a startup gate/);
-  assert.match(startupGate, /`'-ExecutionPolicy',[\s\S]*'RemoteSigned'[\s\S]*before `'-File'`/);
-  assert.match(startupGate, /Do not depend on `\$Host\.UI\.RawUI\.WindowState`/);
-  assert.match(startupGate, /save that\s+file as UTF-8 with BOM/);
+  assert.match(startupGate, /Do not change a persistent\s+execution policy or use `Bypass`/);
+  assert.match(startupGate, /save it as UTF-8 with BOM/);
   assert.match(startupGate, /MainWindowTitle/);
   assert.match(startupGate, /Test-Path -LiteralPath \$progressVideoPath/);
   assert.match(startupGate, /Length -gt 0/);
   assert.match(startupGate, /\$ffmpegBin = \$env:FFMPEG_BIN/);
   assert.match(startupGate, /Join-Path \$ffmpegBin 'ffprobe\.exe'/);
   assert.match(startupGate, /PATH or FFMPEG_BIN/);
-  assert.match(startupGate, /save the preflight-blocked\s+report and stop before DB checks or test commands/);
+  assert.match(startupGate, /Full QA startup is BLOCKED before DB\/tests/);
   const captureToolGateStart = runbook.indexOf('if (-not $ffmpegCommand -or -not $ffprobeCommand)');
   const recorderStartInfo = runbook.indexOf('$ffmpegStartInfo = [System.Diagnostics.ProcessStartInfo]::new()');
   assert.ok(captureToolGateStart !== -1 && captureToolGateStart < recorderStartInfo,
@@ -443,7 +486,7 @@ test('Full QA startup prevents PowerShell policy and capture-gate silent skips',
   assert.match(blockedReport, /Java 테스트: NOT RUN/);
   assert.match(blockedReport, /JavaScript 테스트: NOT RUN/);
   assert.match(blockedReport, /Playwright\/서버\/계정 정리: NOT RUN/);
-  assert.match(captureToolGate, /throw 'Full QA progress recording is BLOCKED/);
+  assert.match(captureToolGate, /throw 'Full QA progress capture is BLOCKED/);
   assert.ok(captureMarkerIndex !== -1 && captureMarkerIndex < databaseProbeIndex,
     'Full desktop recording must be confirmed before the MariaDB probe.');
   assert.ok(databaseProbeIndex < javaCommandIndex && databaseProbeIndex < javaScriptCommandIndex,

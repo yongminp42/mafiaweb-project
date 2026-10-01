@@ -14,7 +14,7 @@ const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080';
 const PASSWORD = process.env.E2E_PASSWORD || 'MafiaTest2026!';
 const RUN_ID = E2E_RUN_ID;
 
-test('role slot is visible before game and chat scrolls without growing the page', async ({ browser }) => {
+test('waiting room omits the standalone game panel and chat scrolls without growing the page', async ({ browser }) => {
   test.skip(!PROFILE_CONFIG.runChatScroll, 'chat-scroll runs in Regression and Full QA only.');
 
   const artifactDirectory = resolveTestOutputDirectory('chat-scroll-test', RUN_ID);
@@ -60,8 +60,7 @@ test('role slot is visible before game and chat scrolls without growing the page
       .locator('button[type="submit"]').click();
     await expect(page).toHaveURL(/\/rooms\/\d+$/);
 
-    await expect(page.locator('#gamePanelPlaceholder')).toBeVisible();
-    await expect(page.locator('#gamePanelPlaceholder')).toHaveText('GAME');
+    await expect(page.locator('#gamePanel')).toBeHidden();
     await expect(page.locator('#gameRolePanel')).toBeHidden();
     await expect(page.locator('#gameRoleLabel')).toBeEmpty();
     const input = page.locator('#chatForm input[name="content"]');
