@@ -51,6 +51,20 @@ async function captureScreenshot(page, name, fullPage = true) {
   });
 }
 
+async function dragRoomSplitter(page, splitter, deltaX) {
+  await splitter.scrollIntoViewIfNeeded();
+  await splitter.hover();
+  const bounds = await splitter.boundingBox();
+  if (!bounds) {
+    throw new Error('The room splitter has no visible bounding box.');
+  }
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  await page.mouse.down();
+  await page.mouse.move(centerX + deltaX, centerY, { steps: 4 });
+  await page.mouse.up();
+}
+
 async function closeFirstVisitPatchNotes(page) {
   const modal = page.locator('#patchNotesModal');
   await expect(modal).toBeVisible({ timeout: 5_000 });
@@ -148,10 +162,19 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     }
     await expect(host.locator('#roomMemberCount')).toHaveText(String(capacity));
     await expect(host.locator('#memberGrid .member')).toHaveCount(capacity);
-    await expect(host.locator('#gamePanelPlaceholder')).toBeVisible();
-    await expect(host.locator('#gamePanelPlaceholder')).toHaveText('GAME');
+    await expect(host.locator('#gamePanel')).toBeHidden();
     await expect(host.locator('.room-settings')).toHaveCount(0);
     await expect(host.locator('#gameRolePanel')).toBeHidden();
+    await expect(host.locator('#roomReadySummary')).toHaveText(`준비 0/${capacity}명`);
+    await expect(host.locator('#roomAliveSummary')).toBeHidden();
+    await expect(host.locator('#chatChannelHeading')).toHaveText('채팅');
+    await expect(host.locator('#chatChannelContextName')).toHaveText('전체 채널');
+    await expect(host.locator('#chatChannelContextStatus')).toHaveText('대화 중');
+    await expect(host.locator('#roomSplitter')).toBeVisible();
+    await expect(host.locator('#memberGrid .member.host small')).toHaveText('방장 · 대기 중');
+    await expect(host.locator('#memberGrid .member.host small')).not.toContainText('생존');
+    await expect(host.locator('#memberGrid .member:not(.empty-seat).participant-ready'))
+      .toHaveCount(0);
 
     await expect(host.locator('#invite')).toHaveCount(0);
     await expect(host.locator('#gameHelpButton')).toBeVisible();
@@ -225,13 +248,13 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       await expectRoleComposition(host, updatedCapacity);
     }
 
-    const backLink = host.locator('.room-back-link');
-    await expect(backLink).toBeVisible();
-    await expect(backLink).toHaveAttribute('href', '/rooms');
-    await expect(backLink).toContainText('게임 목록으로');
+    const leaveLink = host.locator('.room-leave');
+    await expect(leaveLink).toBeVisible();
+    await expect(leaveLink).toHaveAttribute('href', '/rooms');
+    await expect(leaveLink).toContainText('나가기');
     const dayVisual = await host.evaluate(() => {
-      const link = document.querySelector('.room-back-link');
-      if (!link) throw new Error('The room back link is missing.');
+      const link = document.querySelector('.room-leave');
+      if (!link) throw new Error('The room leave link is missing.');
       const linkStyle = getComputedStyle(link);
       const bodyStyle = getComputedStyle(document.body);
       return {
@@ -249,11 +272,12 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     });
     expect(dayVisual.body.transitionProperty).toContain('background-color');
     expect(dayVisual.body.transitionDuration).toContain('0.8s');
+    expect(dayVisual.link.color).not.toBe(dayVisual.link.backgroundColor);
 
     await host.evaluate(() => document.body.classList.add('night-phase'));
     await host.waitForTimeout(900);
     const nightVisual = await host.evaluate(() => {
-      const linkStyle = getComputedStyle(document.querySelector('.room-back-link'));
+      const linkStyle = getComputedStyle(document.querySelector('.room-leave'));
       return {
         link: {
           color: linkStyle.color,
@@ -264,15 +288,16 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       };
     });
     expect(nightVisual.bodyBackgroundColor).not.toBe(dayVisual.body.backgroundColor);
-    expect(nightVisual.link).toEqual(dayVisual.link);
-    await captureScreenshot(host, 'night-background-and-back-link');
+    expect(nightVisual.link.color).not.toBe(nightVisual.link.backgroundColor);
+    expect(nightVisual.link.color).not.toBe(dayVisual.link.color);
+    await captureScreenshot(host, 'night-background-and-leave-link');
 
     await host.evaluate(() => document.body.classList.remove('night-phase'));
     await host.waitForTimeout(900);
     await expect.poll(
       () => host.evaluate(() => getComputedStyle(document.body).backgroundColor)
     ).toBe(dayVisual.body.backgroundColor);
-    await captureScreenshot(host, 'restored-background-and-back-link');
+    await captureScreenshot(host, 'restored-background-and-leave-link');
     await expect(host.locator('#startGame')).toBeVisible();
     await expect(pages[1].locator('#startGame')).toBeHidden();
     const hostButtonPositions = await host.evaluate(() => {
@@ -297,21 +322,15 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     expect(hostButtonPositions.readyBottom).toBeLessThanOrEqual(waitingActionBoundary + 1);
     const waitingPositions = await host.evaluate(() => {
       const participants = document.querySelector('.participant-panel').getBoundingClientRect();
-      const placeholder = document.querySelector('#gamePanelPlaceholder').getBoundingClientRect();
       const left = document.querySelector('.room-left-column').getBoundingClientRect();
       const right = document.querySelector('.room-chat-column').getBoundingClientRect();
       return {
         participants: { x: participants.x, y: participants.y, width: participants.width, bottom: participants.bottom },
-        placeholder: { x: placeholder.x, y: placeholder.y, width: placeholder.width, height: placeholder.height, bottom: placeholder.bottom },
-        columns: { leftY: left.y, leftBottom: left.bottom, leftHeight: left.height, rightY: right.y, rightBottom: right.bottom, rightHeight: right.height }
+        columns: { leftX: left.x, leftWidth: left.width, leftY: left.y, leftBottom: left.bottom, leftHeight: left.height, rightY: right.y, rightBottom: right.bottom, rightHeight: right.height }
       };
     });
-    expect(waitingPositions.placeholder.x).toBe(waitingPositions.participants.x);
-    expect(waitingPositions.placeholder.width).toBe(waitingPositions.participants.width);
-    expect(waitingPositions.placeholder.y).toBeGreaterThan(waitingPositions.participants.bottom);
-    expect(Math.abs(waitingPositions.placeholder.height - 300)).toBeLessThanOrEqual(1);
-    expect(Math.abs(waitingPositions.placeholder.bottom - waitingPositions.columns.leftBottom))
-      .toBeLessThanOrEqual(1);
+    expect(waitingPositions.participants.x).toBe(waitingPositions.columns.leftX);
+    expect(waitingPositions.participants.width).toBe(waitingPositions.columns.leftWidth);
     expect(Math.abs(waitingPositions.columns.leftY - waitingPositions.columns.rightY))
       .toBeLessThanOrEqual(1);
     expect(Math.abs(waitingPositions.columns.leftBottom - waitingPositions.columns.rightBottom))
@@ -320,14 +339,22 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await captureScreenshot(host, 'waiting-room');
 
     await host.setViewportSize({ width: 390, height: 844 });
+    await expect(host.locator('#roomSplitter')).toBeHidden();
     const mobilePositions = await host.evaluate(() => {
-      const game = document.querySelector('#gamePanelPlaceholder').getBoundingClientRect();
       const left = document.querySelector('.room-left-column').getBoundingClientRect();
       const chat = document.querySelector('.room-chat-column').getBoundingClientRect();
-      return { gameHeight: game.height, leftBottom: left.bottom, chatY: chat.y };
+      return {
+        gamePanelHidden: document.querySelector('#gamePanel').hidden,
+        leftY: left.y,
+        chatY: chat.y,
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth
+      };
     });
-    expect(mobilePositions.gameHeight).toBeGreaterThanOrEqual(300);
-    expect(mobilePositions.chatY).toBeGreaterThanOrEqual(mobilePositions.leftBottom);
+    expect(mobilePositions.gamePanelHidden).toBeTruthy();
+    expect(mobilePositions.chatY).toBeLessThan(mobilePositions.leftY);
+    expect(mobilePositions.documentWidth).toBeLessThanOrEqual(mobilePositions.viewportWidth);
+    await captureScreenshot(host, 'mobile-waiting-room');
     await host.setViewportSize({ width: 1440, height: 1000 });
 
     await Promise.all(pages.map(async page => {
@@ -338,15 +365,27 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       await ready.click();
     }));
     await expect(host.locator('#startGame')).toBeEnabled();
+    await expect(host.locator('#roomReadySummary')).toHaveText(`준비 ${capacity}/${capacity}명`);
+    await expect(host.locator('#memberGrid .member:not(.empty-seat).participant-ready'))
+      .toHaveCount(capacity);
+    await expect(host.locator('#memberGrid .member:not(.empty-seat) small'))
+      .toHaveText(Array(capacity).fill(/준비 완료/));
     await host.locator('#startGame').click();
-    await expect(host.locator('#gamePanel')).toBeVisible();
-    await expect(host.locator('#gamePanelPlaceholder')).toBeHidden();
+    await expect(host.locator('#gamePanel')).toBeHidden();
+    await expect(host.locator('#gameRoleModal')).toBeVisible();
     await expect(host.locator('#gameRolePanel')).toBeVisible();
     await expect(host.locator('#gameRoleLabel')).not.toBeEmpty();
     await expect(host.locator('#gameActionStatus')).toBeHidden();
     await expect(host.locator('#confirmGameRole')).toBeVisible();
     await expect(host.locator('#confirmGameRole')).toBeEnabled();
     await expect(host.locator('#confirmGameRole')).toHaveText('역할 확인 완료');
+    await expect(host.locator('#roomReadySummary')).toBeHidden();
+    await expect(host.locator('#roomAliveSummary')).toHaveText(`생존 ${capacity}명`);
+    await expect(host.locator('#memberGrid .member.host small[data-life-status="alive"]'))
+      .toHaveText('방장 · 생존');
+    await expect(host.locator('#chatChannelContextStatus')).toHaveText('읽기 전용');
+    await expect(host.locator('#chatPermissionNotice'))
+      .toHaveText('역할 확인 중에는 채팅을 보낼 수 없습니다.');
     await captureScreenshot(host, 'started-room');
 
     const positions = await host.evaluate(() => {
@@ -356,10 +395,6 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       };
       return {
         participants: rectangle('.participant-panel'),
-        ready: rectangle('#ready'),
-        role: rectangle('#gameRolePanel'),
-        confirmRole: rectangle('#confirmGameRole'),
-        game: rectangle('#gamePanel'),
         leftColumn: rectangle('.room-left-column'),
         rightColumn: rectangle('.room-chat-column')
       };
@@ -370,24 +405,79 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       positions.leftColumn.y + positions.leftColumn.height
       - positions.rightColumn.y - positions.rightColumn.height
     )).toBeLessThanOrEqual(1);
-    expect(Math.abs(positions.game.height - 300)).toBeLessThanOrEqual(1);
-    expect(Math.abs(positions.game.y + positions.game.height
-      - (positions.rightColumn.y + positions.rightColumn.height))).toBeLessThanOrEqual(1);
-    const startedActionBoundary = usesCenteredRoomLayout()
-      ? positions.leftColumn.y + positions.leftColumn.height
-      : positions.participants.y + positions.participants.height;
-    expect(positions.ready.y + positions.ready.height).toBeLessThanOrEqual(
-      startedActionBoundary + 1
-    );
-    expect(positions.game.x).toBe(positions.participants.x);
-    expect(positions.game.y).toBeGreaterThan(positions.participants.y + positions.participants.height);
-    expect(positions.role.y).toBeGreaterThan(positions.game.y);
-    expect(positions.role.y + positions.role.height).toBeGreaterThanOrEqual(
-      positions.game.y + positions.game.height - 8
-    );
-    expect(positions.confirmRole.y + positions.confirmRole.height).toBeGreaterThanOrEqual(
-      positions.role.y + positions.role.height - 24
-    );
+    expect(positions.participants.x).toBe(positions.leftColumn.x);
+    expect(positions.participants.width).toBe(positions.leftColumn.width);
+
+    const desktopCardLayout = await host.evaluate(() => {
+      const hostCard = document.querySelector('#memberGrid .member.host');
+      const status = hostCard.querySelector('small[data-life-status="alive"]');
+      const memo = hostCard.querySelector('.memo-badge');
+      return {
+        statusGridRow: getComputedStyle(status).gridRow,
+        memoGridRow: getComputedStyle(memo).gridRow,
+        statusMemoTopDifference: Math.abs(
+          status.getBoundingClientRect().top - memo.getBoundingClientRect().top
+        )
+      };
+    });
+    expect(desktopCardLayout.statusGridRow).toBe('auto');
+    expect(desktopCardLayout.memoGridRow).toBe('auto');
+    expect(desktopCardLayout.statusMemoTopDifference).toBeGreaterThan(2);
+
+    await host.setViewportSize({ width: 390, height: 844 });
+    const mobileCardLayout = await host.evaluate(() => {
+      const hostCard = document.querySelector('#memberGrid .member.host');
+      const name = hostCard.querySelector('b');
+      const status = hostCard.querySelector('small[data-life-status="alive"]');
+      const memo = hostCard.querySelector('.memo-badge');
+      const statusBounds = status.getBoundingClientRect();
+      const memoBounds = memo.getBoundingClientRect();
+      return {
+        nameWidth: name.getBoundingClientRect().width,
+        nameGridColumn: getComputedStyle(name).gridColumn,
+        statusGridRow: getComputedStyle(status).gridRow,
+        memoGridRow: getComputedStyle(memo).gridRow,
+        statusMemoTopDifference: Math.abs(statusBounds.top - memoBounds.top),
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth
+      };
+    });
+    expect(mobileCardLayout.nameGridColumn).toBe('2 / -1');
+    expect(mobileCardLayout.nameWidth).toBeGreaterThan(90);
+    expect(mobileCardLayout.statusGridRow).toBe('2');
+    expect(mobileCardLayout.memoGridRow).toBe('2');
+    expect(mobileCardLayout.statusMemoTopDifference).toBeLessThanOrEqual(2);
+    expect(mobileCardLayout.documentWidth).toBeLessThanOrEqual(mobileCardLayout.viewportWidth);
+    await host.locator('#gameRoleModal .btn-close').click();
+    await expect(host.locator('#gameRoleModal')).toBeHidden();
+    await captureScreenshot(host, 'mobile-role-assignment-status');
+    await host.setViewportSize({ width: 1440, height: 1000 });
+
+    const splitter = host.locator('#roomSplitter');
+    await expect(splitter).toBeVisible();
+    const initialSplitWidth = Number.parseFloat(await host.locator('#roomLayout').evaluate(
+      element => element.style.getPropertyValue('--room-left-width')
+    ));
+    await dragRoomSplitter(host, splitter, 500);
+    const resizedSplitWidth = Number.parseFloat(await host.locator('#roomLayout').evaluate(
+      element => element.style.getPropertyValue('--room-left-width')
+    ));
+    expect(resizedSplitWidth).toBeGreaterThan(initialSplitWidth);
+    expect(resizedSplitWidth).toBe(68);
+    await expect(splitter).toHaveAttribute('aria-valuenow', String(resizedSplitWidth));
+    expect(await host.evaluate(() =>
+      localStorage.getItem(`mafiagame:room-layout:${document.body.dataset.roomId}`)
+    )).toBe(String(resizedSplitWidth));
+
+    await dragRoomSplitter(host, splitter, -500);
+    const minSplitWidth = Number.parseFloat(await host.locator('#roomLayout').evaluate(
+      element => element.style.getPropertyValue('--room-left-width')
+    ));
+    expect(minSplitWidth).toBe(38);
+    await expect(splitter).toHaveAttribute('aria-valuenow', String(minSplitWidth));
+    expect(await host.evaluate(() =>
+      localStorage.getItem(`mafiagame:room-layout:${document.body.dataset.roomId}`)
+    )).toBe(String(minSplitWidth));
   } finally {
     if (pages[0]) {
       if (shouldCaptureScreenshots()) {

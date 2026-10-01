@@ -11,6 +11,7 @@ import {
 
 const stompSource = await readClientScript('stomp-client.js');
 const chatSource = await readClientScript('chat.js');
+const roomDetailSource = await readClientScript('room-detail.js');
 
 function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
   return `<!doctype html>
@@ -20,9 +21,17 @@ function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
         <input name="content">
         <button type="submit">send</button>
       </form>
+      <b id="chatChannelHeading">채팅</b>
+      <span id="chatChannelContextName">전체 채널</span>
+      <span id="chatChannelContextStatus">연결 중</span>
+      <p id="chatPermissionNotice" hidden></p>
+      <span id="roomRoleBadge">연결 중</span>
       <button id="ready">ready</button>
       <button id="startGame" hidden>start</button>
       <p id="startGameNotice" hidden></p>
+      <span id="roomReadySummary">준비 상태 확인 중</span>
+      <span id="roomAliveSummary" hidden></span>
+      <p id="phaseNextNotice" hidden></p>
       <button id="roomSettingsButton">settings</button>
       <form id="roomSettingsForm">
         <select id="roomSettingsMaxPlayers">
@@ -84,9 +93,308 @@ function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
       <div id="chatNotice"></div>
       <div id="chatConnectionStatus"></div>
       <div id="chatStatusDot"></div>
+      <div id="playerMemoModal">
+        <form id="playerMemoForm">
+          <h2 id="playerMemoModalLabel"></h2>
+          <select id="playerMemoRole"><option value="">미정</option><option value="MAFIA">마피아</option><option value="POLICE">경찰</option></select>
+        </form>
+      </div>
       <div id="toast"></div>
     </body></html>`;
 }
+
+test('player cards select game targets and allow private role memos throughout active games', () => {
+  const dom = createDom(chatMarkup());
+  const modalEvents = [];
+  const modalInstances = new WeakMap();
+  const createModalInstance = element => ({
+    show() {
+      if (element.dataset.open === 'true') {
+        return;
+      }
+      element.dataset.open = 'true';
+      modalEvents.push('show');
+    },
+    hide() {
+      if (element.dataset.open !== 'true') {
+        return;
+      }
+      element.dataset.open = 'false';
+      modalEvents.push('hide');
+    }
+  });
+  dom.window.bootstrap = {
+    Modal: {
+      getOrCreateInstance(element) {
+        let instance = modalInstances.get(element);
+        if (!instance) {
+          instance = createModalInstance(element);
+          modalInstances.set(element, instance);
+        }
+        return instance;
+      },
+      getInstance(element) {
+        return element ? modalInstances.get(element) || null : null;
+      }
+    }
+  };
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, chatSource);
+    const socket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    const participants = [
+      { userId: 10, nickname: 'alice', host: true, ready: true },
+      { userId: 11, nickname: 'bob', host: false, ready: true },
+      { userId: 12, nickname: 'carol', host: false, ready: true },
+      { userId: 13, nickname: 'dave', host: false, ready: true }
+    ];
+
+    socket.open();
+    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    socket.receive(createFrame('MESSAGE', { destination: '/user/queue/room-joined' },
+      JSON.stringify({ roomId: 7, participants, status: 'PLAYING' })));
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, phase: 'ROLE_ASSIGNMENT',
+        phaseEndsAt: Date.now() + 15_000, remainingSeconds: 15,
+        players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
+        nominatedUserId: null, submittedVotes: 0, eligibleVoters: 4,
+        message: '역할을 확인해 주세요.' })));
+
+    const memoCard = dom.window.document.querySelector('#memberGrid [data-user-id="11"]');
+    assert.equal(memoCard.classList.contains('is-memo-target'), true);
+    memoCard.click();
+    dom.window.document.querySelector('#playerMemoRole').value = 'MAFIA';
+    dom.window.document.querySelector('#playerMemoForm').dispatchEvent(
+      new dom.window.Event('submit', { bubbles: true, cancelable: true })
+    );
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')), { 11: 'MAFIA' });
+
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, phase: 'NOMINATION_VOTE',
+        phaseEndsAt: Date.now() + 20_000, remainingSeconds: 20,
+        players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
+        nominatedUserId: null, submittedVotes: 0, eligibleVoters: 4,
+        message: '지목할 참가자를 선택해 주세요.' })));
+
+    const targetCard = dom.window.document.querySelector('#memberGrid [data-user-id="11"]');
+    assert.equal(targetCard.tagName, 'BUTTON');
+    assert.equal(targetCard.disabled, false);
+    assert.equal(targetCard.classList.contains('is-memo-target'), false);
+    targetCard.click();
+    assert.equal(dom.window.document.querySelector('#nominationTarget').value, '11');
+    assert.equal(dom.window.document.querySelector('#submitNomination').disabled, false);
+    dom.window.document.querySelector('#submitNomination').click();
+    assert.deepEqual(JSON.parse(parseSentFrame(socket.sent.at(-1)).body), { targetUserId: 11 });
+
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, phase: 'DAY_DISCUSSION',
+        phaseEndsAt: Date.now() + 60_000, remainingSeconds: 60,
+        players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
+        nominatedUserId: null, submittedVotes: 0, eligibleVoters: 4,
+        message: '낮 토론이 시작되었습니다.' })));
+
+    assert.equal(memoCard.classList.contains('is-memo-target'), true);
+    assert.equal(
+      dom.window.document.querySelector('#memberGrid .member.host').classList.contains('is-memo-target'),
+      false
+    );
+    memoCard.click();
+    assert.equal(dom.window.document.querySelector('#playerMemoModal').dataset.open, 'true');
+    assert.equal(dom.window.document.querySelector('#playerMemoModalLabel').textContent, 'bob 메모');
+    dom.window.document.querySelector('#playerMemoRole').value = 'MAFIA';
+    dom.window.document.querySelector('#playerMemoForm').dispatchEvent(
+      new dom.window.Event('submit', { bubbles: true, cancelable: true })
+    );
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')), { 11: 'MAFIA' });
+    assert.equal(memoCard.querySelector('.memo-badge').textContent, '내 추정 · 마피아');
+
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, phase: 'FINAL_DEFENSE',
+        phaseEndsAt: Date.now() + 20_000, remainingSeconds: 20,
+        players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
+        nominatedUserId: 11, submittedVotes: 0, eligibleVoters: 4,
+        message: '지목된 참가자가 최후 변론을 합니다.' })));
+
+    assert.equal(memoCard.classList.contains('is-memo-target'), true);
+    memoCard.click();
+    dom.window.document.querySelector('#playerMemoRole').value = 'POLICE';
+    dom.window.document.querySelector('#playerMemoForm').dispatchEvent(
+      new dom.window.Event('submit', { bubbles: true, cancelable: true })
+    );
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')), { 11: 'POLICE' });
+
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, phase: 'NIGHT',
+        phaseEndsAt: Date.now() + 35_000, remainingSeconds: 35,
+        players: [
+          { userId: 10, nickname: 'alice', alive: false },
+          { userId: 11, nickname: 'bob', alive: false },
+          { userId: 12, nickname: 'carol', alive: true },
+          { userId: 13, nickname: 'dave', alive: true }
+        ], nominatedUserId: null, submittedVotes: 0, eligibleVoters: 2,
+        message: '밤이 시작되었습니다.' })));
+
+    assert.equal(memoCard.classList.contains('participant-dead'), true);
+    assert.equal(memoCard.classList.contains('is-memo-target'), true);
+    memoCard.click();
+    dom.window.document.querySelector('#playerMemoRole').value = 'MAFIA';
+    dom.window.document.querySelector('#playerMemoForm').dispatchEvent(
+      new dom.window.Event('submit', { bubbles: true, cancelable: true })
+    );
+    assert.deepEqual(
+      JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')),
+      { 11: 'MAFIA' }
+    );
+    memoCard.click();
+    assert.equal(dom.window.document.querySelector('#playerMemoModal').dataset.open, 'true');
+
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, phase: 'FINISHED',
+        phaseEndsAt: Date.now(), remainingSeconds: 0,
+        players: [
+          { userId: 10, nickname: 'alice', alive: false },
+          { userId: 11, nickname: 'bob', alive: false },
+          { userId: 12, nickname: 'carol', alive: true },
+          { userId: 13, nickname: 'dave', alive: true }
+        ], nominatedUserId: null, submittedVotes: 0, eligibleVoters: 2,
+        message: '게임이 종료되었습니다.', gameOver: true, winningFaction: 'CITIZEN' })));
+    assert.equal(memoCard.classList.contains('is-memo-target'), false);
+    assert.equal(dom.window.document.querySelector('#playerMemoModal').dataset.open, 'false');
+    dom.window.document.querySelector('#playerMemoRole').value = 'POLICE';
+    dom.window.document.querySelector('#playerMemoForm').dispatchEvent(
+      new dom.window.Event('submit', { bubbles: true, cancelable: true })
+    );
+    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')), { 11: 'MAFIA' });
+    assert.deepEqual(modalEvents, [
+      'show', 'hide', 'show', 'hide', 'show', 'hide', 'show', 'hide', 'show', 'hide'
+    ]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('room detail splitter supports keyboard resizing and persists its width', () => {
+  const dom = createDom('<!doctype html><body data-room-id="7"><div id="roomLayout"></div><div id="roomSplitter" role="separator"></div></body>');
+  dom.window.matchMedia = () => ({ matches: false });
+  try {
+    loadScript(dom, roomDetailSource);
+    const layout = dom.window.document.querySelector('#roomLayout');
+    const splitter = dom.window.document.querySelector('#roomSplitter');
+
+    assert.equal(layout.style.getPropertyValue('--room-left-width'), '48%');
+    assert.equal(splitter.getAttribute('aria-valuenow'), '48');
+    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(layout.style.getPropertyValue('--room-left-width'), '50%');
+    assert.equal(dom.window.localStorage.getItem('mafiagame:room-layout:7'), '50');
+    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    assert.equal(layout.style.getPropertyValue('--room-left-width'), '68%');
+    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    assert.equal(layout.style.getPropertyValue('--room-left-width'), '38%');
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('room detail splitter ignores keyboard resizing in stacked mobile layout', () => {
+  const dom = createDom('<!doctype html><body data-room-id="8"><div id="roomLayout"></div><div id="roomSplitter" role="separator"></div></body>');
+  dom.window.matchMedia = () => ({ matches: true });
+  try {
+    loadScript(dom, roomDetailSource);
+    const layout = dom.window.document.querySelector('#roomLayout');
+    const splitter = dom.window.document.querySelector('#roomSplitter');
+
+    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(layout.style.getPropertyValue('--room-left-width'), '48%');
+    assert.equal(splitter.getAttribute('aria-valuenow'), '48');
+    assert.equal(dom.window.localStorage.getItem('mafiagame:room-layout:8'), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('room summaries and chat context reflect waiting, play, and eliminated states', () => {
+  const dom = createDom(chatMarkup({ isHost: true }));
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, chatSource);
+    const socket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    const participants = [
+      { userId: 10, nickname: 'alice', host: true, ready: false },
+      { userId: 11, nickname: 'bob', host: false, ready: true }
+    ];
+    const players = [
+      { userId: 10, nickname: 'alice', alive: true },
+      { userId: 11, nickname: 'bob', alive: true }
+    ];
+    const sendGameState = (phase, gamePlayers = players) => socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/topic/rooms/7/game' },
+      JSON.stringify({
+        roomId: 7,
+        phase,
+        phaseEndsAt: Date.now() + 60_000,
+        remainingSeconds: 60,
+        players: gamePlayers,
+        nominatedUserId: null,
+        submittedVotes: 0,
+        eligibleVoters: gamePlayers.filter(player => player.alive).length,
+        message: 'phase update'
+      })
+    ));
+
+    socket.open();
+    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/user/queue/room-joined' },
+      JSON.stringify({ roomId: 7, participants, status: 'WAITING' })
+    ));
+
+    assert.equal(dom.window.document.querySelector('#roomReadySummary').textContent, '준비 1/2명');
+    assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, true);
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 대기 중');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'waiting');
+    assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '채팅');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '전체 채널');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
+    assert.equal(dom.window.document.querySelector('#chatPermissionNotice').hidden, true);
+
+    socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/user/queue/room-joined' },
+      JSON.stringify({ roomId: 7, participants, status: 'PLAYING' })
+    ));
+    sendGameState('ROLE_ASSIGNMENT');
+    assert.equal(dom.window.document.querySelector('#roomReadySummary').hidden, true);
+    assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 2명');
+    assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, false);
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 생존');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'alive');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '읽기 전용');
+    assert.equal(dom.window.document.querySelector('#chatPermissionNotice').textContent,
+      '역할 확인 중에는 채팅을 보낼 수 없습니다.');
+
+    sendGameState('DAY_DISCUSSION');
+    assert.equal(dom.window.document.querySelector('#phaseNextNotice').hidden, false);
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
+    assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 2명');
+
+    sendGameState('DAY_DISCUSSION', [
+      { userId: 10, nickname: 'alice', alive: false },
+      { userId: 11, nickname: 'bob', alive: true }
+    ]);
+    assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 1명');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 사망');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'dead');
+    assert.equal(dom.window.document.querySelector('#chatChannel').value, 'DEAD');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '사망자 채널');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
+  } finally {
+    dom.window.close();
+  }
+});
 
 test('chat applies room settings from presence updates and keeps host controls unavailable in game', () => {
   const dom = createDom(chatMarkup({ isHost: true }));
@@ -859,6 +1167,9 @@ test('chat renders the role-specific night action and sends its target', () => {
     const nightAction = dom.window.document.querySelector('#nightAction');
     const nightTarget = dom.window.document.querySelector('#nightTarget');
     assert.equal(nightAction.hidden, false);
+    assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '채팅');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '마피아 채널');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
     assert.equal(nightTarget.options.length, 5);
     nightTarget.value = '11';
     nightTarget.dispatchEvent(new dom.window.Event('change', { bubbles: true }));

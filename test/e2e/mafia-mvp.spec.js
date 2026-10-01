@@ -672,10 +672,13 @@ async function submitExecutionVotes(pages, userIds, targetId, aliveUserIds) {
 
 async function confirmRoleForPage(page) {
   const confirmButton = page.locator('#confirmGameRole');
+  const roleModal = page.locator('#gameRoleModal');
+  await expect(roleModal).toBeVisible({ timeout: 5_000 });
   await expect(confirmButton).toBeEnabled({ timeout: 5_000 });
   await confirmButton.click();
   await expect(confirmButton).toHaveText('확인 완료', { timeout: 5_000 });
   await expect(confirmButton).toBeDisabled();
+  await expect(roleModal).toBeHidden();
 }
 
 async function confirmAllRoles(pages) {
@@ -719,14 +722,24 @@ async function startReplayGame(pages, traces) {
   await expect(pages[0].locator('#startGame')).toBeEnabled({
     timeout: 10_000
   });
-  await pages[0].locator('#startGame').click();
-
-  await waitForPhase(pages, PHASE_LABELS.ROLE, 20_000);
-  const secondRoleState = await waitForGameState(
+  const secondRolePhaseReady = waitForPhase(pages, PHASE_LABELS.ROLE, 20_000);
+  const secondRoleStateReady = waitForGameState(
     traces[0], 'ROLE_ASSIGNMENT', nextRoleOccurrence, 20_000
   );
+  const secondRoleModalsReady = Promise.all(pages.map(async page => {
+    await expect(page.locator('#gameRoleModal')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#gameRolePanel')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('#gameRoleLabel')).toHaveText(/\S+/, { timeout: 5_000 });
+    await confirmRoleForPage(page);
+  }));
+  await pages[0].locator('#startGame').click();
+
+  const [, secondRoleState] = await Promise.all([
+    secondRolePhaseReady,
+    secondRoleStateReady,
+    secondRoleModalsReady
+  ]);
   expect(secondRoleState.players.every(player => player.role == null)).toBeTruthy();
-  await confirmAllRoles(pages);
 
   await waitForPhase(pages, PHASE_LABELS.NIGHT, 20_000);
   const secondNightState = await waitForGameState(
@@ -759,9 +772,7 @@ async function startReplayGame(pages, traces) {
       await expect(page.locator('#gameResultPanel')).toBeHidden({
         timeout: 15_000
       });
-      await expect(page.locator('#gameRolePanel')).toBeVisible({
-        timeout: 15_000
-      });
+      await expect(page.locator('#gameRoleModal')).toBeHidden();
       await expect(page.locator('#gameRoleLabel')).toHaveText(/\S+/, {
         timeout: 15_000
       });
@@ -993,38 +1004,22 @@ for (const playerCount of PLAYER_COUNTS) {
           timeout: 10_000
         });
 
+        const rolePhaseReady = waitForPhase(pages, PHASE_LABELS.ROLE, 20_000);
+        const roleStateReady = waitForGameState(traces[0], 'ROLE_ASSIGNMENT');
+        const roleSystemMessageReady = waitForSystemMessage(traces, '\uC5ED\uD560 \uD655\uC778');
+        const roleModalsReady = Promise.all(pages.map(async page => {
+          await expect(page.locator('#gameRoleModal')).toBeVisible({ timeout: 15_000 });
+          await expect(page.locator('#gameRolePanel')).toBeVisible({ timeout: 5_000 });
+          await expect(page.locator('#gameRoleLabel')).toHaveText(/\S+/, { timeout: 5_000 });
+        }));
         await pages[0].locator('#startGame').click();
-        await Promise.all(
-          pages.map(page =>
-            expect(page.locator('#roomStatus')).toHaveText('게임 중', {
-              timeout: 15_000
-            })
-          )
-        );
-        await Promise.all(
-          pages.map(page =>
-            expect(page.locator('#gamePanel')).toBeVisible({
-              timeout: 15_000
-            })
-          )
-        );
-
-        await waitForPhase(pages, PHASE_LABELS.ROLE, 20_000);
-        await waitForSystemMessage(traces, '\uC5ED\uD560 \uD655\uC778');
-        const roleState = await waitForGameState(traces[0], 'ROLE_ASSIGNMENT');
+        await Promise.all([
+          rolePhaseReady,
+          roleStateReady,
+          roleModalsReady,
+        ]);
+        const roleState = await roleStateReady;
         expect(roleState.players.every(player => player.role == null)).toBeTruthy();
-
-        await Promise.all(
-          pages.map(async page => {
-            await expect(page.locator('#gameRolePanel')).toBeVisible({
-              timeout: 15_000
-            });
-            await expect(page.locator('#gameRoleLabel')).toHaveText(/\S+/, {
-              timeout: 15_000
-            });
-          })
-        );
-        await captureScenarioScreenshot(pages[0], artifactDirectory, 'role-assignment');
         await confirmRoleForPage(pages[0]);
         const firstRoleErrors = traces[0].errors.length;
         await sendRawRoomFrame(pages[0], roomUrl, 'game', {
@@ -1037,6 +1032,7 @@ for (const playerCount of PLAYER_COUNTS) {
           '이미 역할을 확인했습니다.'
         );
         await confirmAllRoles(pages.slice(1));
+        await roleSystemMessageReady;
 
         const rolePages = {
           MAFIA: [],
@@ -1075,6 +1071,11 @@ for (const playerCount of PLAYER_COUNTS) {
             continue;
           }
 
+          const ownRoleCard = page.locator('#memberGrid .member.is-role-details');
+          await expect(ownRoleCard).toHaveCount(1);
+          await ownRoleCard.click();
+          await expect(page.locator('#gameRoleModal')).toBeVisible();
+          await expect(page.locator('#gameRolePanel')).toBeVisible();
           await expect(teammatesPanel).toBeVisible();
           const expectedTeammates = orderedMafiaPlayers
             .filter(player => player.index !== index)
@@ -1089,6 +1090,8 @@ for (const playerCount of PLAYER_COUNTS) {
               .toHaveText(expectedTeammates);
             await expect(page.locator('#noMafiaTeammatesNotice')).toBeHidden();
           }
+          await page.locator('#gameRoleModal .btn-close').click();
+          await expect(page.locator('#gameRoleModal')).toBeHidden();
         }
         for (const role of ['DOCTOR', 'POLICE']) {
           expect(rolePages[role]).toHaveLength(1);
@@ -1238,6 +1241,11 @@ for (const playerCount of PLAYER_COUNTS) {
         await Promise.all(pages.map(page =>
           expect(page.locator('#executionAction')).toBeVisible()
         ));
+        // The game topic also publishes same-phase vote-count updates. Capture the next
+        // NIGHT index before voting so this assertion cannot reuse an earlier snapshot.
+        const postExecutionNightOccurrence = traces[0].gameStates
+          .filter(state => state.phase === 'NIGHT')
+          .length;
         await submitExecutionVotes(
           pages,
           userIds,
@@ -1247,7 +1255,9 @@ for (const playerCount of PLAYER_COUNTS) {
 
         await waitForPhase(pages, PHASE_LABELS.NIGHT, 25_000);
         await assertTimersAreSynchronized(pages);
-        const nightState = await waitForGameState(traces[0], 'NIGHT', 1);
+        const nightState = await waitForGameState(
+          traces[0], 'NIGHT', postExecutionNightOccurrence
+        );
         await waitForSystemMessage(traces, '\uBC24 \uC548\uB0B4');
         if (FULL_TIMING_ASSERTIONS) {
           expect(nightState.receivedAt - executionState.receivedAt).toBeGreaterThanOrEqual(18_000);
@@ -1272,19 +1282,25 @@ for (const playerCount of PLAYER_COUNTS) {
           `#memberGrid .member[data-user-id="${initialExecutionTargetId}"]`
         );
         await expect(deadParticipantCard).toHaveClass(/participant-dead/);
-        await expect(deadParticipantCard.locator('small')).toHaveText('사망');
+        await expect(deadParticipantCard.locator('small')).toHaveText(/사망$/);
         const deadCardStyle = await deadParticipantCard.evaluate(element => {
           const cardStyle = getComputedStyle(element);
           const badgeStyle = getComputedStyle(element, '::after');
+          const status = element.querySelector('small');
           return {
-            backgroundImage: cardStyle.backgroundImage,
-            borderTopColor: cardStyle.borderTopColor,
-            badgeContent: badgeStyle.content
+            isHost: element.classList.contains('host'),
+            backgroundColor: cardStyle.backgroundColor,
+            statusText: status.textContent,
+            statusColor: getComputedStyle(status).color,
+            decorativeBadgeContent: badgeStyle.content
           };
         });
-        expect(deadCardStyle.backgroundImage).toContain('linear-gradient');
-        expect(deadCardStyle.borderTopColor).toBe('rgb(210, 122, 116)');
-        expect(deadCardStyle.badgeContent).toContain('사망');
+        expect(deadCardStyle.statusText).toBe(
+          deadCardStyle.isHost ? '방장 · 사망' : '사망'
+        );
+        expect(deadCardStyle.backgroundColor).toBe('rgb(38, 48, 68)');
+        expect(deadCardStyle.statusColor).toBe('rgb(255, 136, 121)');
+        expect(deadCardStyle.decorativeBadgeContent).toBe('none');
         const livingParticipantId = aliveAfterExecutionIds[0];
         if (livingParticipantId) {
           await expect(
@@ -1385,6 +1401,10 @@ for (const playerCount of PLAYER_COUNTS) {
         ) || police.userId;
         expect(nightVictimId).not.toBe(survivingMafia.userId);
 
+        // Capture the next day before actions/reconnects can add more same-phase snapshots.
+        const nextDayDiscussionOccurrence = traces[0].gameStates
+          .filter(state => state.phase === 'DAY_DISCUSSION')
+          .length;
         const mafiaNightActions = survivingMafiaPlayers.map(player =>
           submitNightActionForPage(player.page, nightVictimId)
         );
@@ -1505,7 +1525,7 @@ for (const playerCount of PLAYER_COUNTS) {
         const nextDayState = await waitForGameState(
           traces[0],
           'DAY_DISCUSSION',
-          1
+          nextDayDiscussionOccurrence
         );
         if (FULL_TIMING_ASSERTIONS) {
           expect(nextDayState.phaseEndsAt - nightState.phaseEndsAt)
