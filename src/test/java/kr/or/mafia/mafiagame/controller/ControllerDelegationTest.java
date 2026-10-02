@@ -12,42 +12,41 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 
-import kr.or.mafia.mafiagame.dto.ChatMessage;
+import kr.or.mafia.mafiagame.dto.ChatChannel;
 import kr.or.mafia.mafiagame.dto.ChatMessageRequest;
 import kr.or.mafia.mafiagame.dto.RoomReadyRequest;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.service.ChatService;
+import kr.or.mafia.mafiagame.service.RoomGameLifecycleService;
 import kr.or.mafia.mafiagame.service.RoomPresenceService;
 
 @ExtendWith(MockitoExtension.class)
 class ControllerDelegationTest {
     @Mock
-    private SimpMessagingTemplate messagingTemplate;
-    @Mock
     private ChatService chatService;
     @Mock
     private RoomPresenceService roomPresenceService;
+    @Mock
+    private RoomGameLifecycleService roomGameLifecycleService;
 
     @Test
-    void chatControllerPublishesServiceResultToRoomTopic() {
-        ChatController controller = new ChatController(messagingTemplate, chatService);
+    void chatControllerDelegatesMessageProcessingToService() {
+        ChatController controller = new ChatController(chatService);
         ChatMessageRequest request = new ChatMessageRequest("hello");
         Principal principal = () -> "player";
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create();
         headers.setSessionId("session");
-        ChatMessage message = new ChatMessage(4L, "CHAT", "player", "hello", null);
-        when(chatService.createMessage(4L, request, principal, "session")).thenReturn(message);
 
         controller.sendMessage(4L, request, headers, principal);
 
-        verify(messagingTemplate).convertAndSend("/topic/rooms/4/chat", message);
+        verify(chatService).sendMessage(4L, request, principal, "session", ChatChannel.PUBLIC);
     }
 
     @Test
     void presenceControllerDelegatesSessionAwareOperations() {
-        RoomPresenceController controller = new RoomPresenceController(roomPresenceService);
+        RoomPresenceController controller = new RoomPresenceController(
+                roomPresenceService, roomGameLifecycleService);
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create();
         headers.setSessionId("session");
         Principal principal = () -> "player";
@@ -66,19 +65,21 @@ class ControllerDelegationTest {
 
     @Test
     void presenceControllerDelegatesGameStartToPresenceService() {
-        RoomPresenceController controller = new RoomPresenceController(roomPresenceService);
+        RoomPresenceController controller = new RoomPresenceController(
+                roomPresenceService, roomGameLifecycleService);
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create();
         headers.setSessionId("session");
 
         controller.startGame(2L, headers);
 
-        verify(roomPresenceService).startGame(2L, "session");
+        verify(roomGameLifecycleService).startGame(2L, "session");
     }
 
     @Test
     void websocketExceptionsAreConvertedToErrorPayloads() {
-        ChatController chatController = new ChatController(messagingTemplate, chatService);
-        RoomPresenceController presenceController = new RoomPresenceController(roomPresenceService);
+        ChatController chatController = new ChatController(chatService);
+        RoomPresenceController presenceController = new RoomPresenceController(
+                roomPresenceService, roomGameLifecycleService);
         var exception = new kr.or.mafia.mafiagame.exception.RoomWebSocketException("failed");
 
         assertThat(chatController.handleRoomWebSocketException(exception).message()).isEqualTo("failed");

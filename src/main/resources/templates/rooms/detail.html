@@ -90,13 +90,13 @@
             <div class="avatar">+</div><b>빈 자리</b>
           </article>
         </div>
+        <p class="start-game-note text-secondary small" id="startGameNotice" hidden></p>
 
         <div class="room-actions" id="roomActions">
           <button class="btn btn-coral ready" id="ready" type="button">준비 완료</button>
           <button class="btn btn-dark start-game" id="startGame" type="button" hidden>게임 시작</button>
         </div>
         <p class="ready-note text-secondary small mb-0">모든 참가자가 준비되면 게임이 시작됩니다.</p>
-        <p class="start-game-note text-secondary small mb-0" id="startGameNotice" hidden></p>
 
         <section class="game-panel" id="gamePanel" hidden aria-label="게임 행동">
           <div id="gameResultPanel" class="alert alert-success game-result" hidden>
@@ -162,232 +162,10 @@
 
 </main>
 
-<div th:if="${isHost}" class="modal fade" id="roomSettingsModal" tabindex="-1"
-     aria-labelledby="roomSettingsModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
-    <form class="modal-content" id="roomSettingsForm" th:action="@{/rooms/{roomId}/settings(roomId=${roomId})}" method="post">
-      <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-      <div class="modal-header">
-        <h2 class="modal-title fs-5" id="roomSettingsModalLabel">게임방 설정</h2>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
-      </div>
-      <div class="modal-body">
-        <div class="mb-3">
-          <label class="form-label fw-semibold" for="roomSettingsMaxPlayers">최대 인원</label>
-          <select class="form-select" id="roomSettingsMaxPlayers" name="maxPlayers">
-            <option th:each="count : ${#numbers.sequence(4, 8)}"
-                    th:value="${count}"
-                    th:text="${count + '명'}"
-                    th:selected="${count == room.capacity}">8명</option>
-          </select>
-          <div class="form-text" id="roomSettingsCapacityHelp">현재 참가자 수보다 적게 설정할 수 없어요.</div>
-          <div id="roomSettingsCapacityWarning" class="alert alert-warning py-2 px-3 small mt-2 mb-0"
-               role="alert" aria-live="polite" hidden>
-            현재 참가자가 <strong id="roomSettingsCurrentPlayers">0</strong>명이어서 이보다 작은 최대 인원으로는 저장할 수 없어요.
-          </div>
-        </div>
-        <div class="form-check form-switch mb-2">
-          <input class="form-check-input" type="checkbox" role="switch"
-                 id="roomSettingsPasswordEnabled" name="passwordEnabled"
-                 th:checked="${room.locked}">
-          <label class="form-check-label fw-semibold" for="roomSettingsPasswordEnabled">방 비밀번호 사용</label>
-        </div>
-        <label class="form-label" for="roomSettingsPassword">비밀번호</label>
-        <input class="form-control" type="password" id="roomSettingsPassword" name="password"
-               minlength="4" maxlength="20" autocomplete="new-password"
-               th:placeholder="${room.locked ? '변경하지 않으면 비워 두세요' : '4~20자'}">
-        <div class="form-text">비밀번호를 해제하려면 스위치를 끄세요.</div>
-      </div>
-      <div class="modal-footer">
-        <div class="me-auto">
-          <div th:if="${roomSettingsSuccess}" class="alert alert-success py-2 px-3 mb-0 small"
-               role="status" aria-live="polite" th:text="${roomSettingsSuccess}">방 설정이 저장되었습니다.</div>
-          <div th:if="${roomSettingsError}" class="alert alert-danger py-2 px-3 mb-0 small"
-               role="alert" aria-live="assertive" th:text="${roomSettingsError}">방 설정을 확인해 주세요.</div>
-        </div>
-        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">취소</button>
-        <button type="submit" class="btn btn-dark" id="roomSettingsSaveButton">저장</button>
-      </div>
-    </form>
-  </div>
-</div>
-
-<div class="modal fade" id="gameHelpModal" tabindex="-1"
-     aria-labelledby="gameHelpModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
-    <div class="modal-content">
-      <div class="modal-header">
-        <div>
-          <p class="eyebrow text-coral mb-1">GAME GUIDE</p>
-          <h2 class="modal-title fs-5" id="gameHelpModalLabel">마피아 게임 도움말</h2>
-        </div>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
-      </div>
-      <div class="modal-body">
-        <section class="alert alert-light border mb-4" aria-labelledby="gameHelpRulesTitle">
-          <h3 class="h6 fw-bold" id="gameHelpRulesTitle">게임 규칙</h3>
-          <p class="small mb-2">4~8명이 시민팀과 마피아팀으로 나뉘어 토론과 투표, 밤 능력으로 승부합니다.</p>
-          <ul class="small mb-2">
-            <li><strong>시민팀 승리:</strong> 생존한 마피아팀 직업이 모두 탈락하면 승리합니다.</li>
-            <li><strong>마피아팀 승리:</strong> 동수 판정에 포함되는 마피아팀 생존 인원이 시민 진영 생존자 수 이상이면 승리합니다. 접선하지 않은 스파이는 동수 판정에서 제외됩니다.</li>
-          </ul>
-          <p class="small text-secondary mb-0">
-            정원별 역할 구성은 아래 표를 참고해 주세요. 실제 게임 역할은 시작 시 참가 인원수에 맞춰 배정됩니다.
-          </p>
-        </section>
-
-        <section class="rounded-4 border bg-light p-3 p-md-4 mb-4"
-                 aria-labelledby="gameHelpCompositionTitle">
-          <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
-            <div>
-              <h3 class="h6 fw-bold mb-1" id="gameHelpCompositionTitle">방 최대 인원 기준 직업 구성</h3>
-              <p class="small text-secondary mb-0">
-                최대 <strong id="gameHelpCompositionCapacity" th:text="${room.capacity + '명'}">8명</strong> 방 기준
-              </p>
-            </div>
-            <span class="badge rounded-pill text-bg-dark">직업별 배정 인원</span>
-          </div>
-          <div id="gameHelpRoleCompositionGroups">
-            <div class="role-composition-group"
-                 th:each="composition : ${gameRoleCompositions}"
-                 th:attr="data-capacity=${composition.key}"
-                 th:classappend="${composition.key != room.capacity} ? ' d-none'">
-              <div class="row row-cols-2 row-cols-md-3 g-2">
-                <div class="col" th:each="roleCount : ${composition.value}">
-                  <div class="h-100 d-flex align-items-center justify-content-between gap-2 rounded-3 border bg-white px-3 py-2">
-                    <span class="small fw-semibold" th:text="${roleCount.key.label()}">마피아</span>
-                    <span class="badge rounded-pill text-bg-light border"
-                          th:text="${roleCount.value + '명'}">1명</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <p class="small text-secondary mt-3 mb-0">
-            실제 게임에서는 시작 시 참가한 인원수에 맞춰 직업이 배정됩니다.
-          </p>
-        </section>
-
-        <div class="row g-4">
-          <section class="col-lg-5" aria-labelledby="gameHelpPhasesTitle">
-            <h3 class="h6 fw-bold mb-3" id="gameHelpPhasesTitle">진행 순서</h3>
-            <ol class="small ps-3 mb-2">
-              <li class="mb-2"><strong>역할 확인</strong><span class="text-secondary"> · 15초</span></li>
-              <li class="mb-2"><strong>첫 밤 능력 사용</strong><span class="text-secondary"> · 35초</span></li>
-              <li class="mb-2"><strong>낮 토론</strong><span class="text-secondary"> · 60초</span></li>
-              <li class="mb-2"><strong>지목 투표</strong><span class="text-secondary"> · 20초</span></li>
-              <li class="mb-2"><strong>최종 변론</strong><span class="text-secondary"> · 20초</span></li>
-              <li class="mb-2"><strong>처형 투표</strong><span class="text-secondary"> · 20초</span></li>
-              <li><strong>밤 능력 사용</strong><span class="text-secondary"> · 35초</span></li>
-            </ol>
-            <p class="text-secondary small mb-0">역할 확인 뒤 첫 밤을 진행합니다. 이후 낮 토론부터 낮·투표·밤 순서로 반복하며, 지목 동점이면 처형 없이 밤으로 넘어갑니다.</p>
-          </section>
-
-          <section class="col-lg-7" aria-labelledby="gameHelpRolesTitle">
-            <h3 class="h6 fw-bold mb-3" id="gameHelpRolesTitle">직업별 설명</h3>
-            <div class="row row-cols-1 row-cols-sm-2 g-2">
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">마피아</strong><span class="badge text-bg-danger">마피아팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">밤에 시민팀 한 명을 제거합니다.</p>
-                </div>
-              </article>
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">스파이</strong><span class="badge text-bg-danger">마피아팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">밤에 다른 참가자의 직업을 조사하고, 마피아를 찾으면 마피아 채널에 합류합니다.</p>
-                </div>
-              </article>
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">경찰</strong><span class="badge text-bg-primary">시민팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">밤에 한 명을 조사해 마피아팀인지 시민팀인지 확인합니다.</p>
-                </div>
-              </article>
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">의사</strong><span class="badge text-bg-primary">시민팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">밤에 한 명을 마피아 공격으로부터 보호합니다.</p>
-                </div>
-              </article>
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">군인</strong><span class="badge text-bg-primary">시민팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">마피아의 공격을 한 번 막고, 능력이 발동되면 정체가 공개됩니다.</p>
-                </div>
-              </article>
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">영매사</strong><span class="badge text-bg-primary">시민팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">밤에 사망한 참가자 한 명의 직업을 조사합니다.</p>
-                </div>
-              </article>
-              <article class="col">
-                <div class="h-100 rounded-3 border p-2">
-                  <div class="d-flex align-items-center justify-content-between gap-2">
-                    <strong class="small">시민</strong><span class="badge text-bg-primary">시민팀</span>
-                  </div>
-                  <p class="small text-secondary mb-0 mt-1">밤 능력은 없으며, 낮 토론과 투표로 마피아를 찾습니다.</p>
-                </div>
-              </article>
-            </div>
-          </section>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-dark" data-bs-dismiss="modal">확인</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="modal fade" id="gameRoleModal" tabindex="-1" aria-labelledby="gameRoleModalTitle" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-sm"><div class="modal-content">
-    <div class="modal-header"><h2 id="gameRoleModalTitle" class="modal-title fs-5">내 역할</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button></div>
-    <div class="modal-body"><div id="gameRolePanel" class="alert alert-warning game-role" hidden>
-            <div class="d-flex align-items-center justify-content-between gap-3"><span class="small fw-semibold">내 역할</span><strong id="gameRoleLabel"></strong></div>
-            <div id="mafiaTeammatesPanel" class="mt-3 rounded-3 border border-danger-subtle bg-white p-2" hidden>
-              <div class="small fw-semibold text-danger-emphasis mb-1">함께하는 마피아</div><ul id="mafiaTeammatesList"></ul>
-              <p id="noMafiaTeammatesNotice" hidden>이번 게임에서 본인 외 다른 마피아는 없습니다.</p>
-            </div>
-            <button id="confirmGameRole" class="btn btn-dark btn-sm mt-2" type="button" hidden>역할 확인 완료</button>
-          </div></div>
-  </div></div>
-</div>
-
-<div class="modal fade" id="playerMemoModal" tabindex="-1" aria-labelledby="playerMemoModalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered modal-sm">
-    <form class="modal-content" id="playerMemoForm">
-      <div class="modal-header">
-        <div><p class="eyebrow text-coral mb-1">PRIVATE NOTE</p><h2 class="modal-title fs-5" id="playerMemoModalLabel">직업 메모</h2></div>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
-      </div>
-      <div class="modal-body">
-        <p class="small text-secondary">이 메모는 이 브라우저에만 저장되어 다른 참가자에게 보이지 않습니다.</p>
-        <label class="form-label small fw-semibold" for="playerMemoRole">추정 직업</label>
-        <select class="form-select" id="playerMemoRole">
-          <option value="">미정 · 메모 없음</option>
-          <option value="CITIZEN">시민</option><option value="MAFIA">마피아</option><option value="SPY">스파이</option>
-          <option value="POLICE">경찰</option><option value="DOCTOR">의사</option><option value="SOLDIER">군인</option><option value="MEDIUM">영매사</option>
-        </select>
-      </div>
-      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">취소</button>
-        <button type="submit" class="btn btn-coral" id="playerMemoSave">메모 저장</button></div>
-    </form>
-  </div>
-</div>
+<th:block th:replace="~{rooms/fragments/room-dialogs :: roomSettingsModal}"></th:block>
+<th:block th:replace="~{rooms/fragments/room-dialogs :: gameHelpModal}"></th:block>
+<th:block th:replace="~{rooms/fragments/room-dialogs :: gameRoleModal}"></th:block>
+<th:block th:replace="~{rooms/fragments/room-dialogs :: playerMemoModal}"></th:block>
 
 <div class="toast position-fixed bottom-0 start-50 translate-middle-x mb-4 text-bg-dark border-0" id="toast"
      role="status" aria-live="polite" aria-atomic="true"></div>
@@ -435,6 +213,15 @@
     bootstrap.Modal.getOrCreateInstance(settingsModal).show();
   }
 </script>
+<script th:inline="javascript">
+  window.mafiaGameRoleMetadata = /*[[${gameRoleMetadata}]]*/ [];
+</script>
+<script th:src="@{/js/room-state.js}"></script>
+<script th:src="@{/js/room-chat-ui.js}"></script>
+<script th:src="@{/js/room-chat.js}"></script>
+<script th:src="@{/js/room-participants-ui.js}"></script>
+<script th:src="@{/js/room-game-ui.js}"></script>
+<script th:src="@{/js/room-connection.js}"></script>
 <script th:src="@{/js/chat.js}"></script>
 </body>
 </html>

@@ -10,9 +10,12 @@ const PROFILE_DEFINITIONS = Object.freeze({
     maxRunIdLength: 22,
     trace: 'retain-on-failure',
     captureScreenshots: false,
+    capturePatchNotesScreenshots: true,
     captureCoreVideo: true,
     captureVideo: false,
     runChatScroll: false,
+    verifyNightTheme: true,
+    verifyNightDeadBadge: true,
     coreTimeoutMs: 5 * 60 * 1000
   }),
   regression: Object.freeze({
@@ -26,9 +29,12 @@ const PROFILE_DEFINITIONS = Object.freeze({
     maxRunIdLength: 22,
     trace: 'retain-on-failure',
     captureScreenshots: true,
+    capturePatchNotesScreenshots: true,
     captureCoreVideo: true,
     captureVideo: false,
     runChatScroll: true,
+    verifyNightTheme: true,
+    verifyNightDeadBadge: true,
     coreTimeoutMs: 12 * 60 * 1000
   }),
   full: Object.freeze({
@@ -42,9 +48,12 @@ const PROFILE_DEFINITIONS = Object.freeze({
     maxRunIdLength: 22,
     trace: 'on',
     captureScreenshots: true,
+    capturePatchNotesScreenshots: true,
     captureCoreVideo: true,
     captureVideo: true,
     runChatScroll: true,
+    verifyNightTheme: true,
+    verifyNightDeadBadge: true,
     coreTimeoutMs: 20 * 60 * 1000
   })
 });
@@ -157,12 +166,24 @@ export function shouldCaptureScreenshots() {
   return PROFILE_CONFIG.captureScreenshots;
 }
 
+export function shouldCapturePatchNotesScreenshots() {
+  return PROFILE_CONFIG.capturePatchNotesScreenshots;
+}
+
 export function shouldCaptureVideo() {
   return PROFILE_CONFIG.captureVideo;
 }
 
 export function shouldCaptureCoreGameplayVideo() {
   return PROFILE_CONFIG.captureCoreVideo;
+}
+
+export function shouldVerifyNightTheme() {
+  return PROFILE_CONFIG.verifyNightTheme;
+}
+
+export function shouldVerifyNightDeadBadge() {
+  return PROFILE_CONFIG.verifyNightDeadBadge;
 }
 
 export function usesCenteredRoomLayout() {

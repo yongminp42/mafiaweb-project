@@ -12,6 +12,7 @@ import {
   shouldCaptureCoreGameplayVideo,
   shouldCaptureVideo,
   shouldCaptureScreenshots,
+  shouldVerifyNightDeadBadge,
   shouldReplayPlayerCount
 } from './e2e-profile.js';
 import { resolveTestOutputDirectory } from './test-output-path.js';
@@ -674,6 +675,9 @@ async function confirmRoleForPage(page) {
   const confirmButton = page.locator('#confirmGameRole');
   const roleModal = page.locator('#gameRoleModal');
   await expect(roleModal).toBeVisible({ timeout: 5_000 });
+  await expect(roleModal.locator('.game-role-reveal')).toBeVisible();
+  await expect(roleModal.locator('.game-role-caption')).toHaveText('당신의 직업');
+  await expect(roleModal.locator('.alert-warning')).toHaveCount(0);
   await expect(confirmButton).toBeEnabled({ timeout: 5_000 });
   await confirmButton.click();
   await expect(confirmButton).toHaveText('확인 완료', { timeout: 5_000 });
@@ -904,6 +908,7 @@ async function waitForSystemMessage(traces, title, timeout = 15_000) {
 for (const playerCount of PLAYER_COUNTS) {
   test.describe.serial('MVP ' + playerCount + '인 핵심 게임 흐름', () => {
     test('인증부터 한 사이클까지 동기화 검증', async ({ browser }) => {
+      expect(shouldVerifyNightDeadBadge()).toBe(true);
       // Replay and production-duration checks are enabled only for the selected profile.
       test.setTimeout(PROFILE_CONFIG.coreTimeoutMs);
 
@@ -1061,38 +1066,6 @@ for (const playerCount of PLAYER_COUNTS) {
         assertRoleAssignments(roleLabels, playerCount);
         expect(rolePages.MAFIA).toHaveLength(expectedMafiaCount(playerCount));
         const orderedMafiaPlayers = [...rolePages.MAFIA].sort((left, right) => left.index - right.index);
-        for (let index = 0; index < pages.length; index += 1) {
-          const page = pages[index];
-          const role = Object.entries(ROLE_LABELS)
-            .find(([, label]) => label === roleLabels[index])?.[0];
-          const teammatesPanel = page.locator('#mafiaTeammatesPanel');
-          if (role !== 'MAFIA') {
-            await expect(teammatesPanel).toBeHidden();
-            continue;
-          }
-
-          const ownRoleCard = page.locator('#memberGrid .member.is-role-details');
-          await expect(ownRoleCard).toHaveCount(1);
-          await ownRoleCard.click();
-          await expect(page.locator('#gameRoleModal')).toBeVisible();
-          await expect(page.locator('#gameRolePanel')).toBeVisible();
-          await expect(teammatesPanel).toBeVisible();
-          const expectedTeammates = orderedMafiaPlayers
-            .filter(player => player.index !== index)
-            .map(player => player.nickname);
-          if (expectedTeammates.length === 0) {
-            await expect(page.locator('#mafiaTeammatesList')).toBeHidden();
-            await expect(page.locator('#noMafiaTeammatesNotice'))
-              .toHaveText('이번 게임에서 본인 외 다른 마피아는 없습니다.');
-            await expect(page.locator('#noMafiaTeammatesNotice')).toBeVisible();
-          } else {
-            await expect(page.locator('#mafiaTeammatesList li'))
-              .toHaveText(expectedTeammates);
-            await expect(page.locator('#noMafiaTeammatesNotice')).toBeHidden();
-          }
-          await page.locator('#gameRoleModal .btn-close').click();
-          await expect(page.locator('#gameRoleModal')).toBeHidden();
-        }
         for (const role of ['DOCTOR', 'POLICE']) {
           expect(rolePages[role]).toHaveLength(1);
         }
@@ -1117,6 +1090,45 @@ for (const playerCount of PLAYER_COUNTS) {
           expect(dayState.phaseEndsAt - dayState.receivedAt).toBeLessThanOrEqual(65_000);
         }
         expect(dayState.players.every(player => player.role == null)).toBeTruthy();
+
+        // Night action selects players through their cards, so verify role details
+        // after the day discussion starts and the action selector is hidden.
+        for (let index = 0; index < pages.length; index += 1) {
+          const page = pages[index];
+          const role = Object.entries(ROLE_LABELS)
+            .find(([, label]) => label === roleLabels[index])?.[0];
+          const teammatesPanel = page.locator('#mafiaTeammatesPanel');
+          if (role !== 'MAFIA') {
+            await expect(teammatesPanel).toBeHidden();
+            continue;
+          }
+
+          const ownRoleCard = page.locator('#memberGrid .member.is-role-details');
+          await expect(ownRoleCard).toHaveCount(1);
+          await ownRoleCard.click();
+          await expect(page.locator('#gameRoleModal')).toBeVisible();
+          await expect(page.locator('#gameRolePanel')).toBeVisible();
+          await expect(page.locator('#gameRolePanel .game-role-reveal')).toBeVisible();
+          await expect(page.locator('#gameRolePanel .game-role-teammates-title'))
+            .toHaveText('함께하는 마피아');
+          await expect(page.locator('#gameRolePanel .alert-warning')).toHaveCount(0);
+          await expect(teammatesPanel).toBeVisible();
+          const expectedTeammates = orderedMafiaPlayers
+            .filter(player => player.index !== index)
+            .map(player => player.nickname);
+          if (expectedTeammates.length === 0) {
+            await expect(page.locator('#mafiaTeammatesList')).toBeHidden();
+            await expect(page.locator('#noMafiaTeammatesNotice'))
+              .toHaveText('이번 게임에서 본인 외 다른 마피아는 없습니다.');
+            await expect(page.locator('#noMafiaTeammatesNotice')).toBeVisible();
+          } else {
+            await expect(page.locator('#mafiaTeammatesList li'))
+              .toHaveText(expectedTeammates);
+            await expect(page.locator('#noMafiaTeammatesNotice')).toBeHidden();
+          }
+          await page.locator('#gameRoleModal .btn-close').click();
+          await expect(page.locator('#gameRoleModal')).toBeHidden();
+        }
 
         const mafiaUserIds = rolePages.MAFIA.map(player => player.userId);
         const mafiaTeamUserIds = [
@@ -1259,6 +1271,7 @@ for (const playerCount of PLAYER_COUNTS) {
           traces[0], 'NIGHT', postExecutionNightOccurrence
         );
         await waitForSystemMessage(traces, '\uBC24 \uC548\uB0B4');
+        await expect(pages[0].locator('body')).toHaveClass(/night-phase/);
         if (FULL_TIMING_ASSERTIONS) {
           expect(nightState.receivedAt - executionState.receivedAt).toBeGreaterThanOrEqual(18_000);
           expect(nightState.phaseEndsAt - executionState.phaseEndsAt)
@@ -1289,15 +1302,27 @@ for (const playerCount of PLAYER_COUNTS) {
           const status = element.querySelector('small');
           return {
             isHost: element.classList.contains('host'),
+            isReady: element.classList.contains('participant-ready'),
+            isDead: element.classList.contains('participant-dead'),
+            lifeStatus: status.dataset.lifeStatus,
             backgroundColor: cardStyle.backgroundColor,
             statusText: status.textContent,
             statusColor: getComputedStyle(status).color,
+            statusTransitionProperty: getComputedStyle(status).transitionProperty,
+            statusTransitionDuration: getComputedStyle(status).transitionDuration,
             decorativeBadgeContent: badgeStyle.content
           };
+        });
+        await test.info().attach('night-dead-badge-computed-state', {
+          body: JSON.stringify(deadCardStyle, null, 2),
+          contentType: 'application/json'
         });
         expect(deadCardStyle.statusText).toBe(
           deadCardStyle.isHost ? '방장 · 사망' : '사망'
         );
+        expect(deadCardStyle.isDead).toBe(true);
+        expect(deadCardStyle.lifeStatus).toBe('dead');
+        expect(deadCardStyle.isReady).toBe(true);
         expect(deadCardStyle.backgroundColor).toBe('rgb(38, 48, 68)');
         expect(deadCardStyle.statusColor).toBe('rgb(255, 136, 121)');
         expect(deadCardStyle.decorativeBadgeContent).toBe('none');

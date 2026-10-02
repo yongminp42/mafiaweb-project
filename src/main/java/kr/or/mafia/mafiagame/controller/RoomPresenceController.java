@@ -14,14 +14,19 @@ import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.RoomReadyRequest;
 import kr.or.mafia.mafiagame.exception.RoomWebSocketException;
 import kr.or.mafia.mafiagame.security.RoomAccess;
+import kr.or.mafia.mafiagame.service.RoomGameLifecycleService;
 import kr.or.mafia.mafiagame.service.RoomPresenceService;
 
 @Controller
 public class RoomPresenceController {
     private final RoomPresenceService roomPresenceService;
+    private final RoomGameLifecycleService roomGameLifecycleService;
 
-    public RoomPresenceController(RoomPresenceService roomPresenceService) {
+    public RoomPresenceController(
+            RoomPresenceService roomPresenceService,
+            RoomGameLifecycleService roomGameLifecycleService) {
         this.roomPresenceService = roomPresenceService;
+        this.roomGameLifecycleService = roomGameLifecycleService;
     }
 
     @MessageMapping("/rooms/{roomId}/join")
@@ -59,7 +64,7 @@ public class RoomPresenceController {
     public void startGame(
             @DestinationVariable("roomId") long roomId,
             SimpMessageHeaderAccessor headers) {
-        roomPresenceService.startGame(roomId, headers.getSessionId());
+        roomGameLifecycleService.startGame(roomId, headers.getSessionId());
     }
 
     @MessageMapping("/rooms/presence")

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import {
@@ -11,7 +12,16 @@ import {
 
 const stompSource = await readClientScript('stomp-client.js');
 const roomListSource = await readClientScript('room-list.js');
+const buildGradleSource = await readFile(new URL('../../build.gradle', import.meta.url), 'utf8');
+const projectVersion = buildGradleSource.match(/^version\s*=\s*'([^']+)'/m)?.[1];
+assert.ok(projectVersion, 'build.gradle must define the patch-note version.');
+const currentPatchNotesVersion = `v${projectVersion}`;
 const PATCH_NOTES_STORAGE_KEY = 'mafiagame.patch-notes.preference';
+const currentPatchNotesSummary = [
+  '역할 공개 화면에서 내 직업과 마피아 동료를 확인하기 쉽도록 역할 정보와 확인 버튼을 정돈했습니다.',
+  '게임방 채팅 입력 영역을 데스크톱과 모바일 화면에 맞게 다듬었습니다.',
+  '밤 테마를 참가자와 채팅 영역까지 적용해 화면 전체가 부드럽게 전환됩니다.'
+];
 
 function roomListMarkup() {
   return `<!doctype html>
@@ -45,7 +55,7 @@ function roomCardFragment(roomId = 99) {
   </article>`;
 }
 
-function patchNotesMarkup(content = '', version = 'v0.1.0-beta', detailContent = '') {
+function patchNotesMarkup(content = '', version = currentPatchNotesVersion, detailContent = '') {
   return `<!doctype html>
     <html><body>
       <span id="onlinePlayerCount">0</span>
@@ -450,8 +460,13 @@ test('room list ignores a missing room response after an internal link starts na
   }
 });
 
-test('patch notes modal shows only the current version with an empty body on the first lobby visit', () => {
-  const dom = createDom(patchNotesMarkup());
+test('patch notes summary shows the current release notes once and keeps history in the detailed view', () => {
+  const summaryMarkup = `<ul class="patch-notes-summary-list mb-0">${currentPatchNotesSummary
+    .map(item => `<li>${item}</li>`)
+    .join('')}</ul>`;
+  const detailMarkup = `<section><h3>${projectVersion}</h3><ul><li>현재 버전의 상세 변경 내용</li></ul></section>
+    <section><h3>0.1.0-beta</h3><ul><li>이전 릴리스 내용</li></ul></section>`;
+  const dom = createDom(patchNotesMarkup(summaryMarkup, currentPatchNotesVersion, detailMarkup));
   const scheduledCallbacks = [];
   const modalInstances = installPatchNotesModalStub(dom);
   dom.window.setTimeout = callback => {
@@ -466,10 +481,26 @@ test('patch notes modal shows only the current version with an empty body on the
     assert.equal(modalInstances.length, 1);
     assert.equal(modalInstances[0].showCount, 0);
     assert.equal(scheduledCallbacks.length, 1);
-    assert.equal(dom.window.document.querySelector('#patchNotesTitle').textContent, 'v0.1.0-beta');
-    assert.equal(dom.window.document.querySelector('.patch-notes-content').textContent, '');
-    assert.equal(dom.window.document.querySelector('#patchNotesDetailTitle').textContent, 'v0.1.0-beta');
-    assert.equal(dom.window.document.querySelector('.patch-notes-detail-content').textContent, '');
+    const summaryTitle = dom.window.document.querySelector('#patchNotesTitle');
+    const summaryContent = dom.window.document.querySelector('.patch-notes-content');
+    const summaryItems = Array.from(
+      dom.window.document.querySelectorAll('.patch-notes-summary-list > li')
+    );
+    assert.equal(summaryTitle.textContent, currentPatchNotesVersion);
+    assert.deepEqual(summaryItems.map(item => item.textContent), currentPatchNotesSummary);
+    assert.equal(summaryContent.textContent, currentPatchNotesSummary.join(''));
+    assert.equal(summaryContent.querySelectorAll('h1, h2, h3').length, 0);
+    assert.equal(summaryContent.textContent.includes(currentPatchNotesVersion), false);
+    assert.equal(dom.window.document.querySelector('#patchNotesDetailTitle').textContent,
+      currentPatchNotesVersion);
+    const detailVersions = Array.from(
+      dom.window.document.querySelectorAll('.patch-notes-detail-content h3')
+    ).map(heading => heading.textContent);
+    assert.equal(detailVersions[0], projectVersion);
+    assert.ok(detailVersions.some(version => version !== projectVersion),
+      'The detailed view must retain at least one earlier release.');
+    assert.ok(dom.window.document.querySelector('.patch-notes-detail-content').textContent
+      .includes('이전 릴리스 내용'));
     assert.ok(dom.window.document.querySelector('#patchNotesHideToday'));
     assert.ok(dom.window.document.querySelector('[data-bs-dismiss="modal"]'));
     assert.ok(dom.window.document.querySelector('#patchNotesDetailButton'));
@@ -501,7 +532,7 @@ test('patch notes hide preference suppresses the same version and content for th
     preference = JSON.parse(
       firstDom.window.localStorage.getItem(PATCH_NOTES_STORAGE_KEY)
     );
-    assert.equal(preference.content, 'v0.1.0-beta | v0.1.0-beta');
+    assert.equal(preference.content, `${currentPatchNotesVersion} | ${currentPatchNotesVersion}`);
     assert.match(preference.date, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(firstModalInstances.length, 1);
   } finally {
@@ -577,7 +608,8 @@ test('patch notes content changes invalidate today\'s hide preference', () => {
     preference = JSON.parse(
       originalDom.window.localStorage.getItem(PATCH_NOTES_STORAGE_KEY)
     );
-    assert.equal(preference.content, `v0.1.0-beta | ${originalContent} | v0.1.0-beta`);
+    assert.equal(preference.content,
+      `${currentPatchNotesVersion} | ${originalContent} | ${currentPatchNotesVersion}`);
   } finally {
     originalDom.window.close();
   }

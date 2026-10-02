@@ -5,6 +5,7 @@ import java.time.Instant;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.NonNull;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import kr.or.mafia.mafiagame.dto.ChatChannel;
@@ -18,17 +19,70 @@ public class ChatService {
     private static final int MAX_MESSAGE_LENGTH = 300;
     private static final String CHAT_TYPE = "CHAT";
 
+    private final SimpMessagingTemplate messagingTemplate;
     private final RoomPresenceService roomPresenceService;
     private final RoomGameService roomGameService;
 
     public ChatService(RoomPresenceService roomPresenceService) {
-        this(roomPresenceService, null);
+        this(null, roomPresenceService, null);
+    }
+
+    /** Compatibility constructor for callers that create the service outside Spring. */
+    public ChatService(RoomPresenceService roomPresenceService, RoomGameService roomGameService) {
+        this(null, roomPresenceService, roomGameService);
     }
 
     @Autowired
-    public ChatService(RoomPresenceService roomPresenceService, RoomGameService roomGameService) {
+    public ChatService(
+            SimpMessagingTemplate messagingTemplate,
+            RoomPresenceService roomPresenceService,
+            RoomGameService roomGameService) {
+        this.messagingTemplate = messagingTemplate;
         this.roomPresenceService = roomPresenceService;
         this.roomGameService = roomGameService;
+    }
+
+    public void sendMessage(
+            long roomId,
+            ChatMessageRequest request,
+            Principal principal,
+            String sessionId,
+            ChatChannel channel) {
+        ChatChannel requestedChannel = channel == null ? ChatChannel.PUBLIC : channel;
+        ChatMessage message = createMessage(
+                roomId,
+                request,
+                principal,
+                sessionId,
+                requestedChannel);
+
+        if (requestedChannel == ChatChannel.PUBLIC) {
+            if (roomGameService == null) {
+                if (messagingTemplate == null) {
+                    throw new IllegalStateException("Chat messaging is not available.");
+                }
+                messagingTemplate.convertAndSend("/topic/rooms/" + roomId + "/chat", message);
+                return;
+            }
+            roomGameService.broadcastPublicChat(
+                    message,
+                    PrincipalIdentity.from(principal).userId());
+            return;
+        }
+
+        if (roomGameService == null) {
+            throw new RoomWebSocketException(requestedChannel == ChatChannel.MAFIA
+                    ? "마피아 채팅을 사용할 수 없습니다."
+                    : "사망자 채널을 사용할 수 없습니다.");
+        }
+        if (requestedChannel == ChatChannel.MAFIA) {
+            // Deliver individually so a role from a previous game cannot keep receiving the channel.
+            roomGameService.broadcastMafiaChat(message);
+        } else {
+            roomGameService.broadcastDeadChat(
+                    message,
+                    PrincipalIdentity.from(principal).userId());
+        }
     }
 
     public @NonNull ChatMessage createMessage(

@@ -10,21 +10,49 @@ import {
 } from './test-helpers.js';
 
 const stompSource = await readClientScript('stomp-client.js');
-const chatSource = await readClientScript('chat.js');
+const roomStateSource = await readClientScript('room-state.js');
+const chatUiSource = await readClientScript('room-chat-ui.js');
+const roomChatSource = await readClientScript('room-chat.js');
+const participantUiSource = await readClientScript('room-participants-ui.js');
+const gameUiSource = await readClientScript('room-game-ui.js');
+const connectionSource = await readClientScript('room-connection.js');
+const chatControllerSource = await readClientScript('chat.js');
+const testRoleMetadata = [
+  { code: 'MAFIA', label: '마피아', action: 'MAFIA_KILL', actionTitle: '제거할 참가자', targetType: 'ALIVE' },
+  { code: 'SPY', label: '스파이', action: 'SPY_INVESTIGATE', actionTitle: '직업을 조사할 참가자', targetType: 'ALIVE_OTHER' },
+  { code: 'DOCTOR', label: '의사', action: 'DOCTOR_PROTECT', actionTitle: '보호할 참가자', targetType: 'ALIVE' },
+  { code: 'POLICE', label: '경찰', action: 'POLICE_INVESTIGATE', actionTitle: '조사할 참가자', targetType: 'ALIVE' },
+  { code: 'SOLDIER', label: '군인' },
+  { code: 'MEDIUM', label: '영매사', action: 'MEDIUM_INVESTIGATE', actionTitle: '직업을 조사할 사망자', targetType: 'DEAD' },
+  { code: 'CITIZEN', label: '시민' }
+];
+const chatSource = [
+  `window.mafiaGameRoleMetadata = ${JSON.stringify(testRoleMetadata)};`,
+  roomStateSource,
+  chatUiSource,
+  roomChatSource,
+  participantUiSource,
+  gameUiSource,
+  connectionSource,
+  chatControllerSource
+].join('\n');
 const roomDetailSource = await readClientScript('room-detail.js');
 
 function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
   return `<!doctype html>
     <html><body data-room-id="7" data-nickname="${nickname}" data-user-id="${userId}" data-capacity="4" data-is-host="${isHost}">
-      <form id="chatForm">
-        <select id="chatChannel"><option value="PUBLIC">전체 채널</option><option value="MAFIA" hidden disabled>마피아 채널</option><option value="DEAD" hidden disabled>사망자 채널</option></select>
-        <input name="content">
-        <button type="submit">send</button>
+      <form class="chat-input card-footer border-top p-3" id="chatForm">
+        <div class="chat-composer">
+          <label class="visually-hidden" for="chatChannel">채팅 채널</label>
+          <select class="form-select form-select-sm" id="chatChannel" aria-label="채팅 채널"><option value="PUBLIC">전체 채널</option><option value="MAFIA" hidden disabled>마피아 채널</option><option value="DEAD" hidden disabled>사망자 채널</option></select>
+          <input class="form-control" name="content" maxlength="300" placeholder="메시지 입력" aria-label="채팅 메시지" autocomplete="off">
+          <button class="btn btn-coral" type="submit" aria-label="메시지 보내기">전송</button>
+        </div>
+        <p id="chatPermissionNotice" class="small text-secondary mb-0 mt-2" role="status" hidden></p>
       </form>
       <b id="chatChannelHeading">채팅</b>
       <span id="chatChannelContextName">전체 채널</span>
       <span id="chatChannelContextStatus">연결 중</span>
-      <p id="chatPermissionNotice" hidden></p>
       <span id="roomRoleBadge">연결 중</span>
       <button id="ready">ready</button>
       <button id="startGame" hidden>start</button>
@@ -62,14 +90,6 @@ function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
           <strong id="gameResultAliveLabel">-</strong>
           <small id="gameResultNotice"></small>
         </div>
-        <div id="gameRolePanel" hidden>
-          <span>내 역할</span><strong id="gameRoleLabel"></strong>
-          <div id="mafiaTeammatesPanel" hidden>
-            <ul id="mafiaTeammatesList" hidden></ul>
-            <p id="noMafiaTeammatesNotice" hidden>이번 게임에서 본인 외 다른 마피아는 없습니다.</p>
-          </div>
-          <button id="confirmGameRole" hidden>역할 확인 완료</button>
-        </div>
         <p id="finalDefenseNotice" hidden></p>
         <div id="gameActions" hidden>
           <div id="nominationAction" hidden>
@@ -89,6 +109,27 @@ function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
         <p id="gameActionStatus"></p>
         <div id="nightResultPanel" hidden><strong id="nightResultTitle">경찰 조사 결과</strong><span id="nightResultFactionLabel"></span><span id="nightResultLabel" hidden></span><span id="nightResultMafiaList" hidden></span></div>
       </section>
+      <div class="modal fade" id="gameRoleModal" tabindex="-1" aria-labelledby="gameRoleModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered game-role-dialog">
+          <div class="modal-content game-role-modal">
+            <div class="modal-header"><h2 id="gameRoleModalTitle" class="modal-title fs-5">내 역할</h2></div>
+            <div class="modal-body">
+              <div id="gameRolePanel" class="game-role" hidden>
+                <div class="game-role-reveal">
+                  <span class="game-role-caption">당신의 직업</span>
+                  <strong id="gameRoleLabel"></strong>
+                </div>
+                <div id="mafiaTeammatesPanel" class="game-role-teammates" hidden>
+                  <div class="game-role-teammates-title">함께하는 마피아</div>
+                  <ul id="mafiaTeammatesList" class="list-unstyled mb-0"></ul>
+                  <p id="noMafiaTeammatesNotice" class="mb-0" hidden>이번 게임에서 본인 외 다른 마피아는 없습니다.</p>
+                </div>
+                <button id="confirmGameRole" class="btn btn-coral mt-3" type="button" hidden>역할 확인 완료</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div id="messages"></div>
       <div id="chatNotice"></div>
       <div id="chatConnectionStatus"></div>
@@ -391,6 +432,32 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
     assert.equal(dom.window.document.querySelector('#chatChannel').value, 'DEAD');
     assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '사망자 채널');
     assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
+
+    sendGameState('DAY_DISCUSSION', [
+      { userId: 10, nickname: 'alice', alive: true },
+      { userId: 11, nickname: 'bob', alive: false }
+    ]);
+    const readyDeadCard = dom.window.document.querySelector('#memberGrid .member[data-user-id="11"]');
+    const readyDeadStatus = readyDeadCard.querySelector('small');
+    assert.equal(readyDeadCard.classList.contains('participant-ready'), true);
+    assert.equal(readyDeadCard.classList.contains('participant-dead'), true);
+    assert.equal(readyDeadStatus.dataset.lifeStatus, 'dead');
+    assert.equal(readyDeadStatus.textContent, '사망');
+
+    sendGameState('FINISHED', [
+      { userId: 10, nickname: 'alice', alive: true },
+      { userId: 11, nickname: 'bob', alive: false }
+    ]);
+    socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/topic/rooms/7/presence' },
+      JSON.stringify({ roomId: 7, participants, status: 'WAITING' })
+    ));
+    const waitingDeadCard = dom.window.document.querySelector('#memberGrid .member[data-user-id="11"]');
+    const waitingDeadStatus = waitingDeadCard.querySelector('small');
+    assert.equal(waitingDeadCard.classList.contains('participant-dead'), false);
+    assert.equal(waitingDeadStatus.dataset.lifeStatus, 'waiting');
+    assert.equal(waitingDeadStatus.textContent, '준비 완료');
   } finally {
     dom.window.close();
   }
@@ -561,6 +628,24 @@ test('chat subscribes to room topics only after the room join acknowledgement', 
     assert.equal(sentFrames.filter(frame => frame.headers.destination === '/user/queue/game-role').length, 1);
     assert.equal(sentFrames.filter(frame => frame.headers.destination === '/user/queue/game-result').length, 1);
     assert.equal(sentFrames.filter(frame => frame.headers.destination === '/app/rooms/7/presence/sync').length, 1);
+
+    socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/queue/room-joined-user123', subscription: 'room-joined' },
+      JSON.stringify({
+        roomId: 7,
+        participants: [
+          { userId: 10, nickname: 'alice', host: true, ready: false },
+          { userId: 11, nickname: 'bob', host: false, ready: true }
+        ]
+      })
+    ));
+
+    sentFrames = socket.sent.map(parseSentFrame);
+    assert.equal(sentFrames.filter(frame => frame.headers.destination === '/user/queue/presence-synced').length, 1);
+    assert.equal(sentFrames.filter(frame => frame.headers.destination === '/topic/rooms/7/presence').length, 1);
+    assert.equal(sentFrames.filter(frame => frame.headers.destination === '/topic/rooms/7/chat').length, 1);
+    assert.equal(sentFrames.filter(frame => frame.headers.destination === '/app/rooms/7/presence/sync').length, 1);
     assert.equal(dom.window.document.querySelector('#roomPlayerCount').textContent, '2');
     assert.equal(dom.window.document.querySelector('#roomMemberCount').textContent, '2');
     assert.equal(dom.window.document.querySelectorAll('#memberGrid .member').length, 4);
@@ -609,7 +694,75 @@ test('chat marks eliminated participants with a dead state after game updates', 
     const deadCard = dom.window.document.querySelector('[data-user-id="11"]');
     assert.equal(aliveCard.classList.contains('participant-dead'), false);
     assert.equal(deadCard.classList.contains('participant-dead'), true);
+    assert.equal(deadCard.classList.contains('participant-ready'), true);
     assert.equal(deadCard.querySelector('small').textContent, '사망');
+    assert.equal(deadCard.querySelector('small').dataset.lifeStatus, 'dead');
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('night theme restores from a reconnect snapshot and resets on reconnect and forced leave', () => {
+  const dom = createDom(chatMarkup({ isHost: true }));
+  const scheduled = [];
+  dom.window.setTimeout = (callback, delay) => {
+    scheduled.push({ callback, delay });
+    return scheduled.length;
+  };
+  dom.window.clearTimeout = () => {};
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, chatSource);
+    const firstSocket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    const participants = [
+      { userId: 10, nickname: 'alice', host: true, ready: true },
+      { userId: 11, nickname: 'bob', host: false, ready: true }
+    ];
+    const sendJoined = socket => {
+      socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+      socket.receive(createFrame('MESSAGE', { destination: '/user/queue/room-joined' },
+        JSON.stringify({ roomId: 7, participants, status: 'PLAYING' })));
+    };
+    const sendNight = socket => socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/topic/rooms/7/game' },
+      JSON.stringify({
+        roomId: 7,
+        phase: 'NIGHT',
+        phaseEndsAt: Date.now() + 35_000,
+        remainingSeconds: 35,
+        players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
+        message: '밤이 시작되었습니다.'
+      })
+    ));
+
+    firstSocket.open();
+    sendJoined(firstSocket);
+    sendNight(firstSocket);
+    assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
+    sendNight(firstSocket);
+    assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
+
+    const reconnectTimerIndex = scheduled.length;
+    firstSocket.close();
+    const reconnectTimer = scheduled[reconnectTimerIndex];
+    assert.ok(reconnectTimer, 'Closing the socket should schedule the normal reconnect path.');
+    reconnectTimer.callback();
+    const resumedSocket = FakeWebSocket.instances.at(-1);
+    assert.notEqual(resumedSocket, firstSocket);
+    assert.equal(dom.window.document.body.classList.contains('night-phase'), false);
+    resumedSocket.open();
+    sendJoined(resumedSocket);
+    sendNight(resumedSocket);
+    assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
+
+    resumedSocket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/topic/rooms/7/presence' },
+      JSON.stringify({ roomId: 7, participants: [], status: 'WAITING' })
+    ));
+    assert.equal(dom.window.document.body.classList.contains('night-phase'), false);
   } finally {
     dom.window.close();
   }
@@ -967,6 +1120,7 @@ test('chat renders a role received through the private role queue', () => {
     ));
 
     assert.equal(rolePanel.hidden, false);
+    assert.equal(rolePanel.querySelector('.game-role-caption').textContent, '당신의 직업');
     assert.equal(dom.window.document.querySelector('#gameRoleLabel').textContent, '마피아');
     assert.equal(dom.window.document.querySelector('#mafiaTeammatesPanel').hidden, false);
     assert.equal(dom.window.document.querySelector('#mafiaTeammatesList').hidden, false);

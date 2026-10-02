@@ -23,6 +23,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap;
 import kr.or.mafia.mafiagame.domain.User;
 import kr.or.mafia.mafiagame.domain.UserStats;
 import kr.or.mafia.mafiagame.dto.GameRole;
+import kr.or.mafia.mafiagame.dto.GameRoleView;
 import kr.or.mafia.mafiagame.dto.RoomParticipant;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.RoomView;
@@ -108,6 +109,18 @@ class RoomControllerTest {
                 .containsEntry(GameRole.SOLDIER, 1)
                 .containsEntry(GameRole.MEDIUM, 1)
                 .doesNotContainKey(GameRole.SPY);
+        @SuppressWarnings("unchecked")
+        List<GameRoleView> roleMetadata = (List<GameRoleView>) model.get("gameRoleMetadata");
+        assertThat(roleMetadata).hasSize(GameRole.values().length);
+        assertThat(roleMetadata).filteredOn(role -> role.code().equals("SPY")).singleElement()
+                .satisfies(role -> {
+                    assertThat(role.label()).isEqualTo("스파이");
+                    assertThat(role.factionLabel()).isEqualTo("마피아팀");
+                    assertThat(role.action()).isEqualTo("SPY_INVESTIGATE");
+                    assertThat(role.actionTitle()).isEqualTo("직업을 조사할 참가자");
+                    assertThat(role.targetType()).isEqualTo("ALIVE_OTHER");
+                    assertThat(role.description()).contains("마피아 채널");
+                });
         verify(roomService, never()).getMemberNames(1L);
         verify(roomPresenceService, never()).currentCount(1L);
     }

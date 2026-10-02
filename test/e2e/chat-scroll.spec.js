@@ -94,8 +94,23 @@ test('waiting room omits the standalone game panel and chat scrolls without grow
       return { textWidth, availableWidth };
     });
     expect(chatTypography.textWidth).toBeLessThanOrEqual(chatTypography.availableWidth);
-    const inputBox = await input.boundingBox();
-    expect(inputBox?.height).toBeGreaterThanOrEqual(40);
+    const composerLayout = await page.locator('#chatForm').evaluate(form => {
+      const channel = form.querySelector('#chatChannel');
+      const messageInput = form.querySelector('input[name="content"]');
+      const sendButton = form.querySelector('button[type="submit"]');
+      return {
+        footerHeight: form.getBoundingClientRect().height,
+        controlHeights: [channel, messageInput, sendButton].map(element =>
+          element.getBoundingClientRect().height
+        ),
+        inputFontSize: getComputedStyle(messageInput).fontSize,
+        sendFontSize: getComputedStyle(sendButton).fontSize
+      };
+    });
+    expect(composerLayout.footerHeight).toBe(51);
+    expect(composerLayout.controlHeights).toEqual([36, 36, 36]);
+    expect(composerLayout.inputFontSize).toBe('12px');
+    expect(composerLayout.sendFontSize).toBe(composerLayout.inputFontSize);
     if (shouldCaptureScreenshots()) {
       await page.screenshot({
         path: path.join(artifactDirectory, 'waiting-room.png'),

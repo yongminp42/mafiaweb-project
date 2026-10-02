@@ -31,6 +31,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
@@ -57,7 +58,7 @@ class RoomGameServiceTest {
     @Mock
     private SimpMessagingTemplate messagingTemplate;
     @Mock
-    private RoomPresenceService roomPresenceService;
+    private ApplicationEventPublisher eventPublisher;
     @Mock
     private GameResultStatsService gameResultStatsService;
 
@@ -66,7 +67,7 @@ class RoomGameServiceTest {
     @BeforeEach
     void setUp() {
         gameService = new RoomGameService(
-                messagingTemplate, roomPresenceService, gameResultStatsService);
+                messagingTemplate, eventPublisher, gameResultStatsService);
     }
 
     @AfterEach
@@ -400,7 +401,7 @@ class RoomGameServiceTest {
                     assertThat(result.winningFaction()).isEqualTo("CITIZEN");
                     assertThat(result.winningFactionLabel()).isEqualTo("시민 진영");
                 });
-        verify(roomPresenceService).resetAfterGame(ROOM_ID);
+        verify(eventPublisher).publishEvent(new RoomGameFinishedEvent(ROOM_ID));
     }
 
     @Test
@@ -772,7 +773,7 @@ class RoomGameServiceTest {
         assertThat(result.phase()).isEqualTo("FINISHED");
         assertThat(result.gameOver()).isTrue();
         assertThat(result.winningFaction()).isEqualTo("CITIZEN");
-        verify(roomPresenceService).resetAfterGame(ROOM_ID);
+        verify(eventPublisher).publishEvent(new RoomGameFinishedEvent(ROOM_ID));
     }
 
     @Test

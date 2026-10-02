@@ -62,6 +62,7 @@ class RoomPresenceServiceTest {
     private RoomGameService roomGameService;
 
     private RoomPresenceService presenceService;
+    private RoomGameLifecycleService lifecycleService;
 
     @BeforeEach
     void setUp() {
@@ -72,6 +73,7 @@ class RoomPresenceServiceTest {
                 Duration.ZERO,
                 Duration.ZERO,
                 roomGameService);
+        lifecycleService = new RoomGameLifecycleService(presenceService, roomService, roomGameService);
         lenient().when(roomService.getRoom(anyLong())).thenAnswer(invocation -> switch (invocation.<Long>getArgument(0).intValue()) {
             case 1 -> room(1L, 10L);
             case 2 -> room(2L, 20L);
@@ -158,6 +160,8 @@ class RoomPresenceServiceTest {
                 Duration.ofSeconds(30),
                 Duration.ofSeconds(10),
                 roomGameService);
+        RoomGameLifecycleService reconnectingLifecycleService = new RoomGameLifecycleService(
+                reconnectingService, roomService, roomGameService);
         try {
             reconnectingService.join(1L, "old-session", principal(10L, "host"));
             reconnectingService.join(1L, "guest-2", principal(11L, "guest-2"));
@@ -168,13 +172,43 @@ class RoomPresenceServiceTest {
             reconnectingService.updateReady(1L, "guest-3", new RoomReadyRequest(true));
             reconnectingService.updateReady(1L, "guest-4", new RoomReadyRequest(true));
             when(roomService.startGame(1L)).thenReturn(true);
-            reconnectingService.startGame(1L, "old-session");
+            reconnectingLifecycleService.startGame(1L, "old-session");
             reconnectingService.leave("old-session");
             reconnectingService.join(1L, "new-session", principal(10L, "host"));
 
             Thread.sleep(250L);
 
             verify(roomGameService, never()).handlePlayerDeparture(1L, 10L);
+        } finally {
+            reconnectingService.shutdownCleanupExecutor();
+        }
+    }
+
+    @Test
+    void secondDepartureUsesItsOwnReconnectGracePeriod() throws InterruptedException {
+        RoomPresenceService reconnectingService = new RoomPresenceService(
+                messagingTemplate,
+                roomService,
+                Duration.ofSeconds(5),
+                Duration.ofMillis(500),
+                Duration.ofMillis(100),
+                roomGameService);
+        try {
+            reconnectingService.join(1L, "host-session", principal(10L, "host"));
+            reconnectingService.join(1L, "guest-first-session", principal(11L, "guest"));
+            reconnectingService.leave("guest-first-session");
+
+            Thread.sleep(350L);
+            reconnectingService.join(1L, "guest-reconnected-session", principal(11L, "guest"));
+            reconnectingService.leave("guest-reconnected-session");
+
+            // Past the first reservation's deadline, but still inside the replacement reservation.
+            Thread.sleep(300L);
+            verify(roomGameService, never()).handlePlayerDeparture(1L, 11L);
+
+            await(Duration.ofSeconds(1), () ->
+                    verify(roomGameService).handlePlayerDeparture(1L, 11L));
+            verify(roomGameService, times(1)).handlePlayerDeparture(1L, 11L);
         } finally {
             reconnectingService.shutdownCleanupExecutor();
         }
@@ -252,6 +286,34 @@ class RoomPresenceServiceTest {
     }
 
     @Test
+    void failedScheduledHostTransferKeepsThePreviousHostInMemory() throws InterruptedException {
+        doThrow(new IllegalStateException("db unavailable"))
+                .when(roomService).transferHost(1L, 11L);
+        RoomPresenceService delayedService = new RoomPresenceService(
+                messagingTemplate,
+                roomService,
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(30),
+                Duration.ofMillis(50),
+                roomGameService);
+        try {
+            delayedService.join(1L, "host-session", principal(10L, "host"));
+            delayedService.join(1L, "guest-session", principal(11L, "guest"));
+            delayedService.leave("host-session");
+
+            await(Duration.ofSeconds(1), () -> verify(roomService).transferHost(1L, 11L));
+            assertThat(delayedService.currentState(1L).participants())
+                    .singleElement()
+                    .satisfies(participant -> {
+                        assertThat(participant.userId()).isEqualTo(11L);
+                        assertThat(participant.host()).isFalse();
+                    });
+        } finally {
+            delayedService.shutdownCleanupExecutor();
+        }
+    }
+
+    @Test
     void keepsEmptyRoomVisibleDuringCleanupGracePeriod() {
         RoomPresenceService delayedService = new RoomPresenceService(
                 messagingTemplate, roomService, Duration.ofSeconds(1));
@@ -299,6 +361,21 @@ class RoomPresenceServiceTest {
         } finally {
             delayedService.shutdownCleanupExecutor();
         }
+    }
+
+    @Test
+    void shutdownCancelsPendingRoomCleanup() throws InterruptedException {
+        RoomPresenceService delayedService = new RoomPresenceService(
+                messagingTemplate,
+                roomService,
+                Duration.ofMillis(150));
+        delayedService.join(1L, "pending-cleanup-session", principal(10L, "host"));
+        delayedService.leave("pending-cleanup-session");
+
+        delayedService.shutdownCleanupExecutor();
+        Thread.sleep(250L);
+
+        verify(roomService, never()).deleteRoom(1L);
     }
 
     @Test
@@ -395,7 +472,7 @@ class RoomPresenceServiceTest {
         presenceService.updateReady(1L, "guest-3", new RoomReadyRequest(true));
         presenceService.updateReady(1L, "guest-4", new RoomReadyRequest(true));
         when(roomService.startGame(1L)).thenReturn(true);
-        presenceService.startGame(1L, "host-session");
+        lifecycleService.startGame(1L, "host-session");
 
         assertThatThrownBy(() -> presenceService.join(1L, "new-session", principal(14L, "new")))
                 .isInstanceOf(RoomWebSocketException.class);
@@ -418,7 +495,7 @@ class RoomPresenceServiceTest {
         presenceService.updateReady(1L, "guest-3", new RoomReadyRequest(true));
         presenceService.updateReady(1L, "guest-4", new RoomReadyRequest(true));
         when(roomService.startGame(1L)).thenReturn(true);
-        presenceService.startGame(1L, "old-session");
+        lifecycleService.startGame(1L, "old-session");
         presenceService.leave("old-session");
         when(roomGameService.isDepartedPlayer(1L, 10L)).thenReturn(true);
 
@@ -763,10 +840,7 @@ class RoomPresenceServiceTest {
             assertThat(maintenanceDeletesStarted.await(2, TimeUnit.SECONDS)).isTrue();
             clearInvocations(messagingTemplate);
 
-            Field lastBroadcastField = RoomPresenceService.class
-                    .getDeclaredField("lastLobbyCountBroadcastNanos");
-            lastBroadcastField.setAccessible(true);
-            lastBroadcastField.set(presenceService, System.nanoTime() + Duration.ofMillis(200).toNanos());
+            delayNextLobbyBroadcast();
 
             presenceService.broadcastRoomCounts("lobby-session");
 
@@ -876,10 +950,7 @@ class RoomPresenceServiceTest {
 
     @Test
     void coalescesLobbyCountRequestsAcrossSessionsAtTheGlobalLimit() throws Exception {
-        Field lastBroadcastField = RoomPresenceService.class
-                .getDeclaredField("lastLobbyCountBroadcastNanos");
-        lastBroadcastField.setAccessible(true);
-        lastBroadcastField.set(presenceService, System.nanoTime() + Duration.ofMillis(200).toNanos());
+        delayNextLobbyBroadcast();
 
         presenceService.broadcastRoomCounts("lobby-session-1");
         presenceService.broadcastRoomCounts("lobby-session-2");
@@ -911,8 +982,8 @@ class RoomPresenceServiceTest {
         when(roomService.startGame(1L)).thenReturn(true);
         when(roomService.resetGameToWaiting(1L)).thenReturn(true);
 
-        presenceService.startGame(1L, "host-session");
-        presenceService.resetAfterGame(1L);
+        lifecycleService.startGame(1L, "host-session");
+        lifecycleService.handleGameFinished(new RoomGameFinishedEvent(1L));
 
         RoomPresenceState state = presenceService.currentState(1L);
         assertThat(state.status()).isEqualTo("WAITING");
@@ -931,7 +1002,7 @@ class RoomPresenceServiceTest {
         presenceService.updateReady(1L, "guest-session", new RoomReadyRequest(true));
         presenceService.updateReady(1L, "third-session", new RoomReadyRequest(true));
 
-        assertThatThrownBy(() -> presenceService.startGame(1L, "host-session"))
+        assertThatThrownBy(() -> lifecycleService.startGame(1L, "host-session"))
                 .isInstanceOf(RoomWebSocketException.class)
                 .hasMessage("게임 시작에는 최소 4명의 참가자가 필요합니다.");
         verify(roomService, never()).startGame(1L);
@@ -945,7 +1016,7 @@ class RoomPresenceServiceTest {
             presenceService.updateReady(5L, "session-" + index, new RoomReadyRequest(true));
         }
 
-        assertThatThrownBy(() -> presenceService.startGame(5L, "session-0"))
+        assertThatThrownBy(() -> lifecycleService.startGame(5L, "session-0"))
                 .isInstanceOf(RoomWebSocketException.class)
                 .hasMessage("게임 시작에는 최대 8명의 참가자만 허용됩니다.");
         verify(roomService, never()).startGame(5L);
@@ -967,7 +1038,7 @@ class RoomPresenceServiceTest {
         }
         when(roomService.startGame(1L)).thenReturn(true);
 
-        RoomPresenceState state = presenceService.startGame(1L, "threshold-session-0");
+        RoomPresenceState state = lifecycleService.startGame(1L, "threshold-session-0");
 
         assertThat(state.status()).isEqualTo("PLAYING");
         assertThat(state.participants()).hasSize(5);
@@ -1001,12 +1072,21 @@ class RoomPresenceServiceTest {
                 .when(roomGameService)
                 .startGame(anyLong(), anyList(), anyMap());
 
-        assertThatThrownBy(() -> presenceService.startGame(1L, "start-failure-session-0"))
+        assertThatThrownBy(() -> lifecycleService.startGame(1L, "start-failure-session-0"))
                 .isInstanceOf(RoomWebSocketException.class)
                 .hasCauseInstanceOf(IllegalStateException.class);
 
         assertThat(presenceService.currentState(1L).status()).isEqualTo("WAITING");
         verify(roomService).resetGameToWaiting(1L);
+    }
+
+    private void delayNextLobbyBroadcast() throws ReflectiveOperationException {
+        Field broadcasterField = RoomPresenceService.class.getDeclaredField("lobbyPresenceBroadcaster");
+        broadcasterField.setAccessible(true);
+        Object broadcaster = broadcasterField.get(presenceService);
+        Field lastBroadcastField = LobbyPresenceBroadcaster.class.getDeclaredField("lastBroadcastNanos");
+        lastBroadcastField.setAccessible(true);
+        lastBroadcastField.set(broadcaster, System.nanoTime() + Duration.ofMillis(200).toNanos());
     }
 
     private static RoomSummary room(long roomId, long hostUserId) {

@@ -19,6 +19,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import jakarta.servlet.http.HttpSession;
 
 import kr.or.mafia.mafiagame.dto.GameRole;
+import kr.or.mafia.mafiagame.dto.GameRoleView;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.RoomView;
 import kr.or.mafia.mafiagame.security.CustomUserDetails;
@@ -143,6 +144,9 @@ public class RoomController {
         model.addAttribute("members", members);
         model.addAttribute("isHost", isHost);
         model.addAttribute("gameRoleCompositions", GAME_ROLE_COMPOSITIONS);
+        model.addAttribute("gameRoleMetadata", List.of(GameRole.values()).stream()
+                .map(GameRoleView::from)
+                .toList());
         return "rooms/detail";
     }
 

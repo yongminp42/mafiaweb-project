@@ -65,27 +65,9 @@
     </div>
 
     <div class="list-group list-group-flush px-4" id="roomList">
-      <article class="room-card list-group-item d-flex align-items-center gap-3 px-0 py-3"
-               th:each="room, roomStat : ${rooms}"
-               th:data-room-id="${room.roomId}" th:data-status="${room.status}" th:data-title="${room.title}">
-        <div class="room-number"
-             th:text="${#numbers.formatInteger(roomStat.index + 1, 2)}">01</div>
-        <div class="room-main flex-grow-1">
-          <div class="d-flex align-items-center gap-2">
-            <span class="lock" th:if="${room.locked}">▣</span>
-            <h3 class="room-title h6 mb-0" th:text="${room.title}">달빛 아래의 마피아</h3>
-            <span class="badge rounded-pill bg-success-subtle text-success-emphasis"
-                  th:classappend="${room.status == 'PLAYING'} ? ' bg-secondary-subtle text-secondary-emphasis' : ''"
-                  th:text="${room.status == 'PLAYING'} ? '게임 중' : '대기 중'">대기 중</span>
-          </div>
-          <p class="text-secondary small mb-0 mt-1"><span th:text="${room.hostName}">방장</span>님의 게임</p>
-        </div>
-        <div class="players text-secondary small text-nowrap">
-          <span>♟</span> <strong class="text-dark" data-room-player-count th:text="${room.currentPlayers}">6</strong>
-          <em class="fst-normal text-body-tertiary">/</em> <span th:text="${room.maxPlayers}">8</span>
-        </div>
-        <a class="join btn btn-sm btn-outline-secondary" th:href="@{/rooms/{id}(id=${room.roomId})}">입장하기</a>
-      </article>
+      <th:block th:each="room, roomStat : ${rooms}">
+        <th:block th:replace="~{rooms/room-card :: roomCard(${room}, ${roomStat.index})}"></th:block>
+      </th:block>
     </div>
     <p class="empty text-center text-secondary py-4 mb-0" id="emptyState"
        th:hidden="${!#lists.isEmpty(rooms)}">조건에 맞는 게임이 없습니다.</p>
@@ -99,10 +81,16 @@
       <div class="modal-header patch-notes-header border-0">
         <div>
           <p class="eyebrow text-white-50 mb-1">PATCH NOTES</p>
-          <h2 class="modal-title h4 mb-0" id="patchNotesTitle">v0.1.0-beta</h2>
+          <h2 class="modal-title h4 mb-0" id="patchNotesTitle">v0.1.1-beta</h2>
         </div>
       </div>
-      <div class="modal-body p-4 patch-notes-content"></div>
+      <div class="modal-body p-4 patch-notes-content">
+        <ul class="patch-notes-summary-list mb-0">
+          <li>역할 공개 화면에서 내 직업과 마피아 동료를 확인하기 쉽도록 역할 정보와 확인 버튼을 정돈했습니다.</li>
+          <li>게임방 채팅 입력 영역을 데스크톱과 모바일 화면에 맞게 다듬었습니다.</li>
+          <li>밤에는 참가자와 채팅 영역도 부드럽게 어두워지고, 사망 상태를 분명하게 표시합니다. 움직임 줄이기 설정도 지원합니다.</li>
+        </ul>
+      </div>
       <div class="modal-footer patch-notes-footer border-0">
         <div class="form-check mb-0">
           <input class="form-check-input" type="checkbox" id="patchNotesHideToday">
@@ -123,10 +111,32 @@
       <div class="modal-header patch-notes-header border-0">
         <div>
           <p class="eyebrow text-white-50 mb-1">PATCH NOTES</p>
-          <h2 class="modal-title h4 mb-0" id="patchNotesDetailTitle">v0.1.0-beta</h2>
+          <h2 class="modal-title h4 mb-0" id="patchNotesDetailTitle">v0.1.1-beta</h2>
         </div>
       </div>
-      <div class="modal-body p-4 patch-notes-detail-content"></div>
+      <div class="modal-body p-4 patch-notes-detail-content">
+        <section class="mb-4">
+          <h3 class="h5 fw-bold">0.1.1-beta</h3>
+          <ul class="mb-0 ps-3">
+            <li>역할 공개 화면에 당신의 직업 안내를 강조하고 역할 정보를 한눈에 볼 수 있도록 정돈했습니다.</li>
+            <li>마피아 동료 정보와 역할 확인 버튼을 명확하게 배치했습니다.</li>
+            <li>게임방 채팅 입력 줄의 높이와 입력·전송 글자 크기를 데스크톱 및 모바일 화면에 맞췄습니다.</li>
+            <li>밤에는 참가자와 채팅 영역도 어두운 테마로 부드럽게 전환됩니다.</li>
+            <li>야간 사망 상태가 준비 완료 색상으로 표시되는 문제를 수정하고, 움직임 줄이기 설정에 맞춰 전환 효과를 줄였습니다.</li>
+          </ul>
+        </section>
+        <section>
+          <h3 class="h5 fw-bold">0.1.0-beta</h3>
+          <ul class="mb-0 ps-3">
+            <li>게임방 화면을 참가자·게임 영역과 채팅 영역 중심으로 재구성하고, 준비 상태·생존 상태·진행 안내를 모아 보여줍니다.</li>
+            <li>방장 전용 방 설정과 도움말을 정돈하고, 데스크톱에서는 구역 너비를 조절할 수 있습니다. 모바일에서는 채팅을 참가자 영역 위에 배치합니다.</li>
+            <li>게임 중 참가자 카드를 눌러 가능한 투표 또는 밤 행동 대상을 선택할 수 있습니다.</li>
+            <li>참가자별 직업 추정 메모를 이 브라우저에 저장하고, 내 카드에서는 배정된 역할 정보를 다시 확인할 수 있습니다.</li>
+            <li>역할 공개 화면에서 배정된 역할을 확인하며, 마피아는 함께하는 마피아 정보를 볼 수 있습니다.</li>
+            <li>채팅의 현재 채널, 연결 상태, 발언 가능 여부를 표시하고 게임 단계와 역할에 따른 채널 사용을 안내합니다.</li>
+          </ul>
+        </section>
+      </div>
       <div class="modal-footer patch-notes-footer border-0 justify-content-end">
         <button class="btn btn-dark px-4" type="button" data-bs-dismiss="modal">닫기</button>
       </div>

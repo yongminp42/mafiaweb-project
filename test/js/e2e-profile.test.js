@@ -17,6 +17,10 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   const coreSpec = await readFile(new URL('../e2e/mafia-mvp.spec.js', import.meta.url), 'utf8');
   const outputPathSource = await readFile(new URL('../e2e/test-output-path.js', import.meta.url), 'utf8');
   const roomLayoutSpec = await readFile(new URL('../e2e/room-layout.spec.js', import.meta.url), 'utf8');
+  const appCss = await readFile(
+    new URL('../../src/main/resources/static/css/app.css', import.meta.url),
+    'utf8'
+  );
   const signupServiceTests = await readFile(
     new URL('../../src/test/java/kr/or/mafia/mafiagame/service/SignupServiceTest.java', import.meta.url),
     'utf8'
@@ -40,6 +44,9 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   const chatClientTests = await readFile(new URL('./chat.test.js', import.meta.url), 'utf8');
   const chatScrollSpec = await readFile(new URL('../e2e/chat-scroll.spec.js', import.meta.url), 'utf8');
   const roomListTests = await readFile(new URL('./room-list.test.js', import.meta.url), 'utf8');
+  const qaCommonModule = await readFile(new URL('../../scripts/qa/QA.Common.psm1', import.meta.url), 'utf8');
+  const workerProbeSource = await readFile(new URL('../../scripts/qa/worker-probe.cjs', import.meta.url), 'utf8');
+  const workerProbeChildSource = await readFile(new URL('../../scripts/qa/worker-probe-child.cjs', import.meta.url), 'utf8');
   const powershellDefaults = runbook.match(/\$profileDefaults = @\{([\s\S]*?)\n\}/)?.[1];
   const jsRunbookSection = runbook.match(
     /## 2\. JavaScript Tests([\s\S]*?)## 3\. Playwright E2E Tests/
@@ -54,7 +61,8 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
     'test/js/stomp-client.test.js',
     'test/js/room-list.test.js',
     'test/js/chat.test.js',
-    'test/js/e2e-profile.test.js'
+    'test/js/e2e-profile.test.js',
+    'test/js/qa-worker-probe.test.js'
   ];
 
   assert.ok(powershellDefaults, 'QA script must define profile defaults.');
@@ -106,23 +114,60 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
     'PowerShell must validate finalized core WEBM evidence before the UI suite starts.');
   assert.match(runbook, /same read-only probe in an authorized execution context/);
   assert.match(runbook, /netstat\.exe -ano/);
-  assert.match(preflightSection, /child_process/);
-  assert.match(preflightSection, /fork\(process\.argv\[1\]/);
-  assert.match(preflightSection, /execArgv: \[\]/);
+  assert.match(preflightSection, /Import-Module \$qaCommonModulePath -Force/);
+  assert.match(preflightSection, /New-QAWorkerProbeScript -Path/);
+  assert.match(preflightSection, /Test-QAUtf8BomScript -Path/);
+  assert.match(preflightSection, /& \$qaWorkerProbeScriptPath/);
+  assert.doesNotMatch(preflightSection, /node\s+-e/);
+  assert.doesNotMatch(preflightSection, /fork\(process\.argv\[1\]/);
+  assert.match(qaCommonModule, /function Write-QAUtf8BomScript/);
+  assert.match(qaCommonModule, /System\.Text\.UTF8Encoding\]::new\(\$true\)/);
+  assert.match(qaCommonModule, /0xEF -or \$bytes\[1\] -ne 0xBB -or \$bytes\[2\] -ne 0xBF/);
+  assert.match(qaCommonModule, /Parser\]::ParseFile/);
+  assert.match(qaCommonModule, /Refusing to reuse an existing PowerShell script/);
+  assert.match(qaCommonModule, /Invoke-QAWorkerProbe -ProjectPath \$ProjectPath/);
+  assert.match(workerProbeSource, /fork\(resolvedModulePath, args\.map\(String\), forkOptions\)/);
+  assert.match(workerProbeSource, /execArgv: \[\]/);
+  assert.match(workerProbeSource, /delete childEnvironment\.NODE_OPTIONS/);
+  assert.match(workerProbeSource, /cwd: resolvedCwd/);
+  assert.match(workerProbeSource, /READY_RESPONSE_MISSING/);
+  assert.match(workerProbeSource, /CHILD_EXIT_NONZERO/);
+  assert.match(workerProbeSource, /SPAWN_ERROR/);
+  assert.match(workerProbeSource, /TIMEOUT/);
+  assert.match(qaCommonModule, /LauncherExitCode = \$launcherExitCode/);
+  assert.match(preflightSection, /LauncherExitCode -eq 0/);
+  assert.match(workerProbeChildSource, /qa-worker-ready/);
   assert.match(preflightSection, /\$playwrightWorkerAvailable = \$false/);
   assert.match(preflightSection, /\$playwrightBlockReason =/);
-  assert.match(preflightSection, /`EPERM`/);
-  assert.match(preflightSection, /`require_escalated`/);
-  assert.match(preflightSection, /`--workers=1` still creates a worker process/);
-  assert.match(preflightSection, /If permission[\s\S]*keep E2E `BLOCKED` and do not start the\s+server/);
+  assert.match(runbook, /`EPERM`/);
+  assert.match(runbook, /require_escalated/);
+  assert.match(runbook, /`--workers=1` still creates a worker process/);
+  assert.match(runbook, /Any failed retry\s+marks database preflight, Java, JavaScript, Playwright, and server startup `NOT RUN`/);
+  const moduleBomCheckIndex = preflightSection.indexOf('$moduleBytes = [System.IO.File]::ReadAllBytes($qaCommonModulePath)');
+  const moduleParserCheckIndex = preflightSection.indexOf('[System.Management.Automation.Language.Parser]::ParseFile(');
+  const moduleImportIndex = preflightSection.indexOf('Import-Module $qaCommonModulePath -Force');
+  const wrapperWriteIndex = preflightSection.indexOf('New-QAWorkerProbeScript -Path');
+  const wrapperParserIndex = preflightSection.indexOf('Test-QAUtf8BomScript -Path $qaWorkerProbeScriptPath');
+  const probeInvocationIndex = preflightSection.indexOf('& $qaWorkerProbeScriptPath');
+  const datasourcePreflightIndex = runbook.indexOf('$effectiveDataSourceUrl');
+  const javaTestIndex = runbook.indexOf('## 1. Java Tests');
+  assert.ok(moduleBomCheckIndex >= 0 && moduleParserCheckIndex > moduleBomCheckIndex
+    && moduleImportIndex > moduleParserCheckIndex && wrapperWriteIndex > moduleImportIndex
+    && wrapperParserIndex > wrapperWriteIndex && probeInvocationIndex > wrapperParserIndex,
+  'Every profile must BOM-check and parse the common module before import, then write/parse the temporary wrapper before the shared probe.');
+  assert.ok(probeInvocationIndex < datasourcePreflightIndex && datasourcePreflightIndex < javaTestIndex,
+    'A worker-probe failure must stop the run before DB preflight and all test suites.');
+  assert.ok(runbook.indexOf('[QA_PROGRESS] Full desktop recording started before preflight:')
+    < runbook.indexOf('## 0. Environment Preflight'),
+  'Full desktop capture must start before the BOM/parser/probe gate.');
   assert.ok(
     runbook.indexOf('## 0. Environment Preflight') < runbook.indexOf('## 1. Java Tests'),
     'The Playwright fork probe must run before any test command.'
   );
-  assert.match(e2eRunbookSection, /Smoke, Regression, and Full all use this\s+shared gate/);
-  assert.match(e2eRunbookSection, /both `\$e2eEnabled` and\s+`\$playwrightWorkerAvailable`/);
-  assert.match(e2eRunbookSection, /overall E2E result `BLOCKED`/);
-  assert.match(e2eRunbookSection, /do not create a QA server or\s+attempt Playwright discovery/);
+  assert.match(e2eRunbookSection, /Smoke, Regression, and Full all call the\s+same BOM writer\/parser and worker-probe helper/);
+  assert.match(e2eRunbookSection, /both[\s\S]*e2eEnabled[\s\S]*playwrightWorkerAvailable/);
+  assert.match(e2eRunbookSection, /script write\/parser\/probe failure/);
+  assert.match(e2eRunbookSection, /NOT RUN`\/`NOT STARTED/);
   assert.match(packageJson.scripts['test:js'], /--test-isolation=none/);
   assert.match(jsRunbookSection, /node --test --test-isolation=none/);
   assert.match(jsRunbookSection, /optimized lobby room-card flow/i);
@@ -193,6 +238,32 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(roomLayoutSpec, /statusMemoTopDifference\)\.toBeLessThanOrEqual\(2\)/);
   assert.match(roomLayoutSpec, /statusMemoTopDifference\)\.toBeGreaterThan\(2\)/);
   assert.match(roomLayoutSpec, /mobile-role-assignment-status/);
+  assert.match(roomLayoutSpec, /async function expectChatComposerLayout\(/);
+  assert.match(roomLayoutSpec, /footerHeight: 51,[\s\S]*?controlHeight: 36,[\s\S]*?fontSize: '12px'/);
+  assert.match(roomLayoutSpec, /footerHeight: 55,[\s\S]*?controlHeight: 40,[\s\S]*?fontSize: '16px'/);
+  assert.match(roomLayoutSpec, /#gameRolePanel \.game-role-caption/);
+  assert.match(roomLayoutSpec, /#gameRolePanel \.alert-warning/);
+  assert.match(roomLayoutSpec, /shouldCapturePatchNotesScreenshots\(\)/);
+  assert.match(roomLayoutSpec, /patch-notes-summary-desktop/);
+  assert.match(roomLayoutSpec, /patch-notes-summary-mobile/);
+  assert.match(roomLayoutSpec, /desktopFooterLayout\.direction\)\.toBe\('row'\)/);
+  assert.match(roomLayoutSpec, /mobileLayout\.footerDirection\)\.toBe\('column'\)/);
+  assert.match(roomLayoutSpec, /mobileLayout\.actions\.alignSelf\)\.toBe\('flex-end'\)/);
+  assert.match(roomLayoutSpec, /mobileLayout\.actions\.flexWrap\)\.toBe\('nowrap'\)/);
+  assert.match(roomLayoutSpec, /mobileLayout\.actions\.top\)\.toBeGreaterThanOrEqual\(mobileLayout\.checkbox\.bottom\)/);
+  assert.match(roomLayoutSpec, /mobileLayout\.actions\.rightInset\)/);
+  assert.match(roomLayoutSpec, /mobileLayout\.actions\.bottomInset\)/);
+  assert.match(roomLayoutSpec, /for \(const button of mobileLayout\.buttons\)/);
+  assert.match(appCss,
+    /\.patch-notes-modal:not\(\.patch-notes-detail-modal\) \.patch-notes-footer\s*\{\s*align-items:\s*flex-start;\s*flex-direction:\s*column;/);
+  assert.match(appCss,
+    /\.patch-notes-modal:not\(\.patch-notes-detail-modal\) \.patch-notes-footer-actions\s*\{\s*align-self:\s*flex-end;\s*flex-wrap:\s*nowrap;/);
+  assert.match(roomLayoutSpec, /buildGradleSource\.match\(\/\^version/);
+  assert.match(roomListTests,
+    /patch notes summary shows the current release notes once and keeps history in the detailed view/);
+  assert.match(roomListTests, /currentPatchNotesSummary/);
+  assert.match(roomListTests, /summaryContent\.textContent\.includes\(currentPatchNotesVersion\)/);
+  assert.doesNotMatch(roomLayoutSpec, /test\.skip\(/);
   assert.match(roomLayoutSpec, /async function dragRoomSplitter\(/);
   assert.match(roomLayoutSpec, /splitter\.scrollIntoViewIfNeeded\(\)/);
   assert.match(roomLayoutSpec, /splitter\.hover\(\)/);
@@ -211,7 +282,9 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(coreSpec, /deadCardStyle\.decorativeBadgeContent\)\.toBe\('none'\)/);
   assert.match(coreSpec, /#mafiaTeammatesPanel/);
   assert.match(coreSpec, /#noMafiaTeammatesNotice/);
-  assert.match(runbook, /role details open at assignment, disappear after confirmation, can be reopened from the player's own card/);
+  assert.match(coreSpec, /roleModal\.locator\('\.game-role-caption'\)/);
+  assert.match(coreSpec, /roleModal\.locator\('\.alert-warning'\)/);
+  assert.match(runbook, /focused role reveal when role details open at assignment, disappearance after confirmation, reopening from the player's own card/);
   assert.match(coreSpec, /dayState\.players\.every\(player => player\.role == null\)/);
   assert.match(chatClientTests, /chat renders a role received through the private role queue/);
   assert.match(chatClientTests, /player cards select game targets and allow private role memos throughout active games/);
@@ -243,39 +316,46 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(runbook, /64\. At 390px, chat precedes the participant\/game column/);
   assert.match(runbook, /65\. The game-room splitter supports bounded pointer and keyboard resizing/);
   assert.match(runbook, /66\. During `ROLE_ASSIGNMENT`, the private role modal appears/);
+  assert.match(runbook, /67\. The role modal presents the assigned role under `당신의 직업`/);
+  assert.match(runbook, /68\. Every QA profile checks the compact chat composer/);
+  assert.match(runbook, /69\. Every QA profile checks that the patch-note summary matches the current Gradle release/);
   assert.doesNotMatch(runbook, /rating-derived|friend-invite, help, and host-only room settings buttons appear in order/);
   assert.doesNotMatch(runbook, /does not execute game MVP items 1[–-]54/);
   assert.match(chatScrollSpec, /test\.skip\(!PROFILE_CONFIG\.runChatScroll/);
   assert.match(chatScrollSpec, /index <= PROFILE_CONFIG\.chatMessageCount/);
+  assert.match(chatScrollSpec, /composerLayout\.footerHeight\)\.toBe\(51\)/);
+  assert.match(chatScrollSpec, /composerLayout\.controlHeights\)\.toEqual\(\[36, 36, 36\]\)/);
+  assert.match(chatScrollSpec, /composerLayout\.sendFontSize\)\.toBe\(composerLayout\.inputFontSize\)/);
   assert.match(roomLayoutSpec, /parseConfiguredUiCapacity\(\)/);
   assert.match(coreSpec, /assertE2ENickname/);
   assert.match(chatScrollSpec, /assertE2ENickname/);
   assert.match(roomLayoutSpec, /assertE2ENickname/);
-  for (const scopeRow of [
-    '| Smoke | 4 players; no replay; no resilience; confirms the solo-Mafia notice | room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement',
-    '| Regression | 4/6/8 players; replay only 4; 8-player case confirms private Mafia teammate names | chat-scroll at 30 messages and room-layout/profile at 5 players; duplicate-nickname rejection; 5→6 capacity synchronization and role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement with screenshots',
-    '| Full | 4/5/6/7/8 players; replay every count; both six-player resilience cases; private teammate checks at 7/8 | chat-scroll at 210 messages and room-layout/profile at 8 players; duplicate-nickname rejection; maximum-capacity role-help counts; active-game role memos, pointer/keyboard splitter, ready/alive/channel context, chat-first mobile order, and status/memo placement with screenshots'
-  ]) {
-    assert.ok(runbook.includes(scopeRow), `QA profile scope must include: ${scopeRow}`);
-  }
+  const executableProfileRows = runbook.split(/\r?\n/).filter(line =>
+    /^\| (Smoke|Regression|Full) \|/.test(line)
+    && /the dead badge in server-reported NIGHT/.test(line)
+  );
+  assert.equal(executableProfileRows.length, 3,
+    'Smoke, Regression, and Full scope rows must all include the night-theme and server-NIGHT dead-badge checks.');
+  assert.ok(executableProfileRows.every(line => /desktop\/mobile night-theme transitions/.test(line)),
+    'Every profile must run the responsive night-theme transition checks.');
 
   const profiles = [
     {
       name: 'smoke', counts: [4], replay: [], capacity: 5,
-      short: true, chatScroll: false, messages: 30,
-      screenshots: false, coreVideo: true, video: false, extended: false,
+      short: true, chatScroll: false, messages: 30, nightTheme: true, deadBadge: true,
+      screenshots: false, patchNotesScreenshots: true, coreVideo: true, video: false, extended: false,
       trace: 'retain-on-failure', coreTimeoutMs: 5 * 60 * 1000, maxRunIdLength: 22
     },
     {
       name: 'regression', counts: [4, 6, 8], replay: [4], capacity: 5,
-      short: true, chatScroll: true, messages: 30,
-      screenshots: true, coreVideo: true, video: false, extended: false,
+      short: true, chatScroll: true, messages: 30, nightTheme: true, deadBadge: true,
+      screenshots: true, patchNotesScreenshots: true, coreVideo: true, video: false, extended: false,
       trace: 'retain-on-failure', coreTimeoutMs: 12 * 60 * 1000, maxRunIdLength: 22
     },
     {
       name: 'full', counts: [4, 5, 6, 7, 8], replay: [4, 5, 6, 7, 8], capacity: 8,
-      short: false, chatScroll: true, messages: 210,
-      screenshots: true, coreVideo: true, video: true, extended: true,
+      short: false, chatScroll: true, messages: 210, nightTheme: true, deadBadge: true,
+      screenshots: true, patchNotesScreenshots: true, coreVideo: true, video: true, extended: true,
       trace: 'on', coreTimeoutMs: 20 * 60 * 1000, maxRunIdLength: 22
     }
   ];
@@ -332,7 +412,12 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
       assert.equal(profile.FULL_TIMING_ASSERTIONS, !expected.short);
       assert.equal(profile.PROFILE_CONFIG.runChatScroll, expected.chatScroll);
       assert.equal(profile.PROFILE_CONFIG.chatMessageCount, expected.messages);
+      assert.equal(profile.shouldVerifyNightTheme(), expected.nightTheme);
+      assert.equal(profile.shouldVerifyNightDeadBadge(), expected.deadBadge);
       assert.equal(profile.shouldCaptureScreenshots(), expected.screenshots);
+      assert.equal(profile.PROFILE_CONFIG.capturePatchNotesScreenshots,
+        expected.patchNotesScreenshots);
+      assert.equal(profile.shouldCapturePatchNotesScreenshots(), expected.patchNotesScreenshots);
       assert.equal(profile.shouldCaptureCoreGameplayVideo(), expected.coreVideo);
       assert.equal(profile.shouldCaptureVideo(), expected.video);
       assert.equal(profile.PROFILE_CONFIG.runExtendedScenarios, expected.extended);
@@ -433,7 +518,7 @@ test('Full QA startup prevents PowerShell policy and capture-gate silent skips',
     'utf8'
   );
   const recordingSectionStart = runbook.indexOf('### Playwright gameplay WEBM evidence (required for all profiles)');
-  const launcherStart = runbook.indexOf('For Full, perform profile selection, preflight, tests, cleanup, and report preparation');
+  const launcherStart = runbook.indexOf('For Full, perform profile selection, preflight (including the UTF-8 BOM/parser gate');
   const environmentStart = runbook.indexOf('\n## 0. Environment Preflight');
   const javaStart = runbook.indexOf('## 1. Java Tests');
   const permissionGuideStart = runbook.indexOf('#### Permission boundary handling');
@@ -464,7 +549,7 @@ test('Full QA startup prevents PowerShell policy and capture-gate silent skips',
   assert.match(startupGate, /-WindowStyle Maximized/);
   assert.match(startupGate, /MainWindowHandle -eq 0/);
   assert.match(startupGate, /Do not change a persistent\s+execution policy or use `Bypass`/);
-  assert.match(startupGate, /save it as UTF-8 with BOM/);
+  assert.match(startupGate, /Any generated or temporary `\.ps1` file[\s\S]*Write-QAUtf8BomScript/);
   assert.match(startupGate, /MainWindowTitle/);
   assert.match(startupGate, /Test-Path -LiteralPath \$progressVideoPath/);
   assert.match(startupGate, /Length -gt 0/);
