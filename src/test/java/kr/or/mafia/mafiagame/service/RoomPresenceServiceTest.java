@@ -19,6 +19,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.security.Principal;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Lock;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -586,6 +588,44 @@ class RoomPresenceServiceTest {
                     .allSatisfy(participant -> assertThat(participant.ready()).isFalse());
         } finally {
             allowResetToFinish.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void retriesGameResetAfterAnInFlightHostTransferCompletes() throws Exception {
+        CountDownLatch transferStarted = new CountDownLatch(1);
+        CountDownLatch allowTransferToFinish = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            transferStarted.countDown();
+            if (!allowTransferToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the host transfer.");
+            }
+            return null;
+        }).when(roomService).transferHost(1L, 11L);
+        when(roomService.resetGameToWaiting(1L)).thenReturn(true);
+        presenceService.join(1L, "reset-transfer-host", principal(10L, "host"));
+        presenceService.join(1L, "reset-transfer-successor", principal(11L, "successor"));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> leavingHost = executor.submit(() -> presenceService.leave("reset-transfer-host"));
+            assertThat(transferStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+            // Model the final game action completing while the previously reserved transfer is pending.
+            setRoomStatusForTest(1L, "PLAYING");
+            lifecycleService.handleGameFinished(new RoomGameFinishedEvent(1L));
+            verify(roomService, never()).resetGameToWaiting(1L);
+
+            allowTransferToFinish.countDown();
+            leavingHost.get(2, TimeUnit.SECONDS);
+
+            verify(roomService).resetGameToWaiting(1L);
+            assertThat(presenceService.currentState(1L).status()).isEqualTo("WAITING");
+            assertThat(presenceService.currentState(1L).participants())
+                    .allSatisfy(participant -> assertThat(participant.ready()).isFalse());
+        } finally {
+            allowTransferToFinish.countDown();
             executor.shutdownNow();
         }
     }
@@ -1364,6 +1404,22 @@ class RoomPresenceServiceTest {
                 .build();
         CustomUserDetails details = new CustomUserDetails(user, UserStats.DEFAULT_RATING);
         return new UsernamePasswordAuthenticationToken(details, details.getPassword(), details.getAuthorities());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void setRoomStatusForTest(long roomId, String status) throws ReflectiveOperationException {
+        Field lockField = RoomPresenceService.class.getDeclaredField("writeLock");
+        Field statusField = RoomPresenceService.class.getDeclaredField("roomStatusByRoom");
+        lockField.setAccessible(true);
+        statusField.setAccessible(true);
+        Lock lock = (Lock) lockField.get(presenceService);
+        Map<Long, String> statuses = (Map<Long, String>) statusField.get(presenceService);
+        lock.lock();
+        try {
+            statuses.put(roomId, status);
+        } finally {
+            lock.unlock();
+        }
     }
 
     private static void await(Duration timeout, Runnable assertion) throws InterruptedException {
