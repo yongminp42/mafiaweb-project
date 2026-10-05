@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import path from 'node:path';
-import { E2E_RUN_ID, PROFILE_CONFIG } from './test/e2e/e2e-profile.js';
-import { currentOutputDate } from './test/e2e/test-output-path.js';
+import { E2E_BASE_URL, E2E_RUN_ID, PROFILE_CONFIG } from './test/e2e/e2e-profile.js';
+import { resolvePlaywrightOutputDirectory } from './test/e2e/test-output-path.js';
 
 const runId = E2E_RUN_ID;
 const outputStage = process.env.PLAYWRIGHT_OUTPUT_STAGE || 'local';
@@ -16,14 +16,17 @@ if (!['local', 'discovery', 'core', 'ui'].includes(outputStage)) {
 
 export default defineConfig({
   testDir: './test/e2e',
-  outputDir: path.resolve(
-    'output',
-    'test_output',
-    currentOutputDate(),
-    `playwright-${runId}`,
-    outputStage
-  ),
+  outputDir: resolvePlaywrightOutputDirectory(outputStage, runId),
+  reporter: [
+    ['list'],
+    ['json', { outputFile: path.resolve(
+      resolvePlaywrightOutputDirectory(outputStage, runId),
+      'results.json'
+    ) }]
+  ],
   use: {
-    trace
+    baseURL: E2E_BASE_URL,
+    trace,
+    video: 'on'
   }
 });

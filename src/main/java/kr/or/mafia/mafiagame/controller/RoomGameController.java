@@ -3,15 +3,11 @@ package kr.or.mafia.mafiagame.controller;
 import java.security.Principal;
 
 import org.springframework.messaging.handler.annotation.DestinationVariable;
-import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
-import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.stereotype.Controller;
 
-import kr.or.mafia.mafiagame.dto.ChatError;
 import kr.or.mafia.mafiagame.dto.GameActionRequest;
-import kr.or.mafia.mafiagame.exception.RoomWebSocketException;
 import kr.or.mafia.mafiagame.service.RoomGameService;
 
 @Controller
@@ -38,12 +34,10 @@ public class RoomGameController {
             SimpMessageHeaderAccessor headers,
             Principal principal) {
         // 새로고침/재접속한 클라이언트가 공개 상태와 자신의 개인 역할 결과를 복원한다.
-        roomGameService.broadcastCurrentState(roomId, principal);
+        roomGameService.broadcastCurrentState(
+                roomId,
+                principal,
+                headers == null ? null : headers.getSessionId());
     }
 
-    @MessageExceptionHandler(RoomWebSocketException.class)
-    @SendToUser(value = "/queue/errors", broadcast = false)
-    public ChatError handleGameException(RoomWebSocketException exception) {
-        return ChatError.of(exception.getMessage());
-    }
 }

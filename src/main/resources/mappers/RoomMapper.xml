@@ -78,6 +78,7 @@
         SET max_players = #{maxPlayers},
             room_password = #{roomPassword}
         WHERE room_id = #{roomId}
+          AND host_user_id = #{hostUserId}
           AND status = 'WAITING'
     </update>
 

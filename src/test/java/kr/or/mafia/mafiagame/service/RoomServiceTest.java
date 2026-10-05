@@ -96,12 +96,12 @@ class RoomServiceTest {
         RoomSummary room = room(7L, 10L, "WAITING", true);
         when(roomMapper.findById(7L)).thenReturn(room);
         when(roomMapper.findPasswordHash(7L)).thenReturn("encoded-old");
-        when(roomMapper.updateSettings(7L, 7, "encoded-old")).thenReturn(1);
+        when(roomMapper.updateSettings(7L, 10L, 7, "encoded-old")).thenReturn(1);
 
         roomService.updateRoomSettings(7L, 10L, 7, true, "  ", 4);
 
         verify(roomMapper).findPasswordHash(7L);
-        verify(roomMapper).updateSettings(7L, 7, "encoded-old");
+        verify(roomMapper).updateSettings(7L, 10L, 7, "encoded-old");
     }
 
     @Test
@@ -109,12 +109,12 @@ class RoomServiceTest {
         RoomSummary room = room(8L, 10L, "WAITING", false);
         when(roomMapper.findById(8L)).thenReturn(room);
         when(passwordEncoder.encode("new-secret")).thenReturn("encoded-new");
-        when(roomMapper.updateSettings(8L, 6, "encoded-new")).thenReturn(1);
+        when(roomMapper.updateSettings(8L, 10L, 6, "encoded-new")).thenReturn(1);
 
         roomService.updateRoomSettings(8L, 10L, 6, true, " new-secret ", 4);
 
         verify(passwordEncoder).encode("new-secret");
-        verify(roomMapper).updateSettings(8L, 6, "encoded-new");
+        verify(roomMapper).updateSettings(8L, 10L, 6, "encoded-new");
 
         assertThatThrownBy(() -> roomService.updateRoomSettings(8L, 11L, 6, true, "secret", 4))
                 .isInstanceOf(RoomSettingsException.class);
@@ -140,11 +140,11 @@ class RoomServiceTest {
     void removesAnExistingPasswordWhenPasswordProtectionIsDisabled() {
         RoomSummary room = room(10L, 10L, "WAITING", true);
         when(roomMapper.findById(10L)).thenReturn(room);
-        when(roomMapper.updateSettings(10L, 6, null)).thenReturn(1);
+        when(roomMapper.updateSettings(10L, 10L, 6, null)).thenReturn(1);
 
         roomService.updateRoomSettings(10L, 10L, 6, false, null, 2);
 
-        verify(roomMapper).updateSettings(10L, 6, null);
+        verify(roomMapper).updateSettings(10L, 10L, 6, null);
     }
 
     @Test

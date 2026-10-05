@@ -26,6 +26,7 @@ public interface RoomMapper {
 
     int updateSettings(
             @Param("roomId") long roomId,
+            @Param("hostUserId") long hostUserId,
             @Param("maxPlayers") int maxPlayers,
             @Param("roomPassword") String roomPassword);
 

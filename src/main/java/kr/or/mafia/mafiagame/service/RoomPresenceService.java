@@ -13,13 +13,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import jakarta.annotation.PreDestroy;
 
@@ -29,16 +24,15 @@ import org.springframework.lang.NonNull;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Lazy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.messaging.SessionConnectEvent;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
-import kr.or.mafia.mafiagame.dto.OnlinePlayerCount;
 import kr.or.mafia.mafiagame.dto.RoomParticipant;
-import kr.or.mafia.mafiagame.dto.RoomPresenceCount;
+import kr.or.mafia.mafiagame.dto.RoomLobbySnapshot;
+import kr.or.mafia.mafiagame.dto.RoomListUpdate;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.RoomReadyRequest;
 import kr.or.mafia.mafiagame.dto.RoomSummary;
@@ -49,24 +43,20 @@ import kr.or.mafia.mafiagame.security.PrincipalIdentity;
 public class RoomPresenceService {
     private static final Duration DEFAULT_GAME_DEPARTURE_GRACE_PERIOD = Duration.ofSeconds(30);
     private static final Duration DEFAULT_HOST_TRANSFER_GRACE_PERIOD = Duration.ofSeconds(10);
-    private static final long LOBBY_COUNT_REQUEST_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
-    private static final long LOBBY_COUNT_BROADCAST_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
     private static final Logger log = LoggerFactory.getLogger(RoomPresenceService.class);
     private static final String PRESENCE_DESTINATION = "/topic/rooms/%d/presence";
-    private static final String LOBBY_PRESENCE_DESTINATION = "/topic/rooms/presence";
 
     private final SimpMessagingTemplate messagingTemplate;
     private final RoomService roomService;
     private final RoomGameService roomGameService;
+    private final LobbyPresenceBroadcaster lobbyPresenceBroadcaster;
     private final Duration gameDepartureGracePeriod;
     private final Duration hostTransferGracePeriod;
     private final ReentrantReadWriteLock presenceLock = new ReentrantReadWriteLock();
     private final Lock readLock = presenceLock.readLock();
     private final Lock writeLock = presenceLock.writeLock();
-    private final ReentrantLock lobbyBroadcastLock = new ReentrantLock();
     private final Duration emptyRoomCleanupDelay;
-    private final ScheduledExecutorService cleanupExecutor;
-    private final ScheduledExecutorService lobbyCountExecutor;
+    private final RoomPresenceLifecycleCoordinator lifecycleCoordinator;
     private final Map<Long, Map<String, ParticipantPresence>> participantsByRoom = new HashMap<>();
     private final Map<String, Long> roomBySession = new HashMap<>();
     private final Map<String, String> participantKeyBySession = new HashMap<>();
@@ -76,17 +66,19 @@ public class RoomPresenceService {
     private final Map<Long, Long> hostUserByRoom = new HashMap<>();
     private final Map<Long, String> roomStatusByRoom = new HashMap<>();
     private final Map<Long, RoomSettingsSnapshot> roomSettingsByRoom = new HashMap<>();
-    private final Map<Long, ScheduledFuture<?>> cleanupTasksByRoom = new HashMap<>();
-    private final Map<String, ScheduledFuture<?>> gameDepartureTasks = new HashMap<>();
-    private final Map<Long, ScheduledFuture<?>> hostTransferTasksByRoom = new HashMap<>();
     private final Set<Long> emptyRoomsPendingCleanup = new LinkedHashSet<>();
     private final Set<Long> roomsBeingDeleted = new HashSet<>();
-    private final Map<String, Long> lastLobbyCountRequestNanosBySession = new HashMap<>();
-    private final Map<Long, Integer> lastBroadcastLobbyRoomCounts = new HashMap<>();
-    private Long lastLobbyCountBroadcastNanos;
-    private ScheduledFuture<?> pendingLobbyCountBroadcast;
-    private int lastBroadcastOnlinePlayerCount = -1;
+    private final Set<Long> roomSettingsUpdatesInFlight = new HashSet<>();
+    private final Set<Long> gameStartsInFlight = new HashSet<>();
+    private final Map<Long, Set<String>> disconnectsDuringGameStart = new HashMap<>();
+    private final Set<Long> hostTransfersInFlight = new HashSet<>();
+    private final Set<Long> roomTransitionsInFlight = new HashSet<>();
+    private final Map<Long, Long> roomCleanupGenerationByRoom = new HashMap<>();
+    private final Map<Long, Long> hostTransferGenerationByRoom = new HashMap<>();
+    private final Map<DepartureKey, Long> departureGenerationByPlayer = new HashMap<>();
+    private final AtomicLong nextPresenceVersion = new AtomicLong();
     private long roomDeletionGeneration;
+    private long nextLifecycleGeneration;
 
     public RoomPresenceService(
             SimpMessagingTemplate messagingTemplate,
@@ -106,7 +98,7 @@ public class RoomPresenceService {
             RoomService roomService,
             @Value("${mafiagame.room.empty-cleanup-delay:15s}") Duration emptyRoomCleanupDelay,
             @Value("${mafiagame.room.game-departure-grace-period:30s}") Duration gameDepartureGracePeriod,
-            @Lazy RoomGameService roomGameService) {
+            RoomGameService roomGameService) {
         this(
                 messagingTemplate,
                 roomService,
@@ -123,10 +115,11 @@ public class RoomPresenceService {
             @Value("${mafiagame.room.empty-cleanup-delay:15s}") Duration emptyRoomCleanupDelay,
             @Value("${mafiagame.room.game-departure-grace-period:30s}") Duration gameDepartureGracePeriod,
             @Value("${mafiagame.room.host-transfer-grace-period:10s}") Duration hostTransferGracePeriod,
-            @Lazy RoomGameService roomGameService) {
+            RoomGameService roomGameService) {
         this.messagingTemplate = messagingTemplate;
         this.roomService = roomService;
         this.roomGameService = roomGameService;
+        this.lobbyPresenceBroadcaster = new LobbyPresenceBroadcaster(messagingTemplate);
         this.emptyRoomCleanupDelay = emptyRoomCleanupDelay.isNegative()
                 ? Duration.ZERO
                 : emptyRoomCleanupDelay;
@@ -136,22 +129,13 @@ public class RoomPresenceService {
         this.hostTransferGracePeriod = hostTransferGracePeriod.isNegative()
                 ? Duration.ZERO
                 : hostTransferGracePeriod;
-        AtomicInteger maintenanceThreadNumber = new AtomicInteger();
-        ThreadFactory maintenanceThreadFactory = runnable -> {
-            Thread thread = new Thread(
-                    runnable,
-                    "room-presence-maintenance-" + maintenanceThreadNumber.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        };
-        this.cleanupExecutor = Executors.newScheduledThreadPool(2, maintenanceThreadFactory);
-
-        ThreadFactory lobbyThreadFactory = runnable -> {
-            Thread thread = new Thread(runnable, "room-presence-lobby-count");
-            thread.setDaemon(true);
-            return thread;
-        };
-        this.lobbyCountExecutor = Executors.newSingleThreadScheduledExecutor(lobbyThreadFactory);
+        this.lifecycleCoordinator = new RoomPresenceLifecycleCoordinator(
+                roomService,
+                roomGameService,
+                this,
+                this.emptyRoomCleanupDelay,
+                this.gameDepartureGracePeriod,
+                this.hostTransferGracePeriod);
     }
 
     public RoomPresenceState join(long roomId, String sessionId, Principal principal) {
@@ -189,6 +173,12 @@ public class RoomPresenceService {
                 if (roomsBeingDeleted.contains(roomId) || room == null) {
                     throw new RoomWebSocketException("존재하지 않는 게임방입니다.");
                 }
+                if (roomSettingsUpdatesInFlight.contains(roomId)) {
+                    throw new RoomWebSocketException("게임방 설정을 저장하고 있습니다. 잠시 후 다시 입장해 주세요.");
+                }
+                if (roomTransitionsInFlight.contains(roomId)) {
+                    throw new RoomWebSocketException("게임방 상태를 변경하고 있습니다. 잠시 후 다시 입장해 주세요.");
+                }
 
                 RoomSettingsSnapshot roomSettings = roomSettingsByRoom.computeIfAbsent(
                         roomId,
@@ -204,6 +194,9 @@ public class RoomPresenceService {
                 }
                 Map<String, ParticipantPresence> targetParticipants = participantsByRoom.get(roomId);
                 boolean alreadyJoined = targetParticipants != null && targetParticipants.containsKey(participantKey);
+                if (gameStartsInFlight.contains(roomId) && !alreadyJoined) {
+                    throw new RoomWebSocketException("게임 시작을 처리하고 있습니다. 잠시 후 다시 입장해 주세요.");
+                }
                 boolean returningDeadPlayer = "PLAYING".equals(roomStatus)
                         && !alreadyJoined
                         && roomGameService != null
@@ -215,10 +208,6 @@ public class RoomPresenceService {
                         && targetParticipants.size() >= roomSettings.capacity()) {
                     throw new RoomWebSocketException("게임방 정원이 가득 찼습니다.");
                 }
-
-                roomStatusByRoom.put(roomId, roomStatus);
-                registerOnlineSession(sessionId, principal);
-                cancelRoomCleanup(roomId);
 
                 // 한 사용자가 다른 방으로 이동하거나 같은 세션을 다른 사용자로 재사용한 경우,
                 // 이전 방의 세션을 먼저 제거해 한 사용자당 하나의 참가자만 유지한다.
@@ -243,7 +232,14 @@ public class RoomPresenceService {
                     if (previousRoomId == null) {
                         continue;
                     }
-                    SessionRemoval removal = removeSession(previousRoomId, sessionToLeave);
+                    if (roomSettingsUpdatesInFlight.contains(previousRoomId)
+                            || gameStartsInFlight.contains(previousRoomId)
+                            || hostTransfersInFlight.contains(previousRoomId)
+                            || roomTransitionsInFlight.contains(previousRoomId)) {
+                        throw new RoomWebSocketException(
+                                "이전 게임방 상태를 변경하고 있습니다. 잠시 후 다시 입장해 주세요.");
+                    }
+                    SessionRemoval removal = removeSession(previousRoomId, sessionToLeave, roomId);
                     if (removal.state() != null) {
                         previousStates.put(previousRoomId, removal.state());
                     }
@@ -251,6 +247,10 @@ public class RoomPresenceService {
                         departedPlayers.add(new DepartedPlayer(previousRoomId, removal.departedUserId()));
                     }
                 }
+
+                roomStatusByRoom.put(roomId, roomStatus);
+                registerOnlineSession(sessionId, principal);
+                cancelRoomCleanup(roomId);
 
                 Map<String, ParticipantPresence> participants = participantsByRoom
                         .computeIfAbsent(roomId, ignored -> new LinkedHashMap<>());
@@ -344,7 +344,7 @@ public class RoomPresenceService {
                 return snapshot(roomId);
             }
             return emptyRoomsPendingCleanup.contains(roomId)
-                    ? new RoomPresenceState(roomId, List.of())
+                    ? emptyState(roomId)
                     : null;
         } finally {
             readLock.unlock();
@@ -374,25 +374,106 @@ public class RoomPresenceService {
         }
     }
 
+    int retainedRoomStateCount() {
+        readLock.lock();
+        try {
+            return participantsByRoom.size()
+                    + roomBySession.size()
+                    + participantKeyBySession.size()
+                    + sessionsByParticipant.size()
+                    + onlineParticipantKeyBySession.size()
+                    + onlineSessionsByParticipant.size()
+                    + hostUserByRoom.size()
+                    + roomStatusByRoom.size()
+                    + roomSettingsByRoom.size()
+                    + emptyRoomsPendingCleanup.size()
+                    + roomsBeingDeleted.size()
+                    + roomCleanupGenerationByRoom.size()
+                    + hostTransferGenerationByRoom.size()
+                    + departureGenerationByPlayer.size()
+                    + roomSettingsUpdatesInFlight.size()
+                    + gameStartsInFlight.size()
+                    + disconnectsDuringGameStart.values().stream().mapToInt(Set::size).sum()
+                    + hostTransfersInFlight.size()
+                    + roomTransitionsInFlight.size();
+        } finally {
+            readLock.unlock();
+        }
+    }
+
+    int pendingLifecycleTaskCount() {
+        return lifecycleCoordinator.pendingTaskCount();
+    }
+
+    int queuedLifecycleTaskCount() {
+        return lifecycleCoordinator.queuedTaskCount();
+    }
+
+    int retainedLobbyIndexCount() {
+        return lobbyPresenceBroadcaster.retainedRoomStateCount();
+    }
+
     public RoomPresenceState updateRoomSettings(
             long roomId,
             long hostUserId,
             Integer maxPlayers,
             boolean passwordEnabled,
             String password) {
+        int observedPlayers = currentCount(roomId);
+        RoomService.PreparedRoomSettings prepared = roomService.prepareRoomSettings(
+                roomId,
+                hostUserId,
+                maxPlayers,
+                passwordEnabled,
+                password,
+                observedPlayers);
+
         RoomPresenceState currentState = null;
+        int reservedPlayerCount;
         writeLock.lock();
         try {
             Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
             int currentPlayers = participants == null ? 0 : participants.size();
-            roomService.updateRoomSettings(
-                    roomId,
-                    hostUserId,
-                    maxPlayers,
-                    passwordEnabled,
-                    password,
-                    currentPlayers);
+            Long currentHost = hostUserByRoom.get(roomId);
+            if (currentHost != null && currentHost.longValue() != hostUserId) {
+                throw new RoomService.RoomSettingsException("방장만 게임방 설정을 변경할 수 있어요.");
+            }
+            if (gameStartsInFlight.contains(roomId) || roomTransitionsInFlight.contains(roomId)) {
+                throw new RoomService.RoomSettingsException("게임방 상태를 변경하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            if (!"WAITING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"))) {
+                throw new RoomService.RoomSettingsException("게임이 시작된 뒤에는 게임방 설정을 변경할 수 없어요.");
+            }
+            if (prepared.maxPlayers() < currentPlayers) {
+                throw new RoomService.RoomSettingsException("현재 참가자 수보다 적은 인원으로 설정할 수 없어요.");
+            }
+            if (!roomSettingsUpdatesInFlight.add(roomId)) {
+                throw new RoomService.RoomSettingsException("게임방 설정을 저장하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            reservedPlayerCount = currentPlayers;
+        } finally {
+            writeLock.unlock();
+        }
+
+        try {
+            // A per-room reservation blocks entry, readiness, and start for this room while
+            // the conditional DB update runs. Other rooms continue using the shared index lock.
+            roomService.applyRoomSettings(prepared, reservedPlayerCount);
+        } catch (RuntimeException | Error failure) {
+            writeLock.lock();
+            try {
+                roomSettingsUpdatesInFlight.remove(roomId);
+            } finally {
+                writeLock.unlock();
+            }
+            throw failure;
+        }
+
+        writeLock.lock();
+        try {
+            roomSettingsUpdatesInFlight.remove(roomId);
             roomSettingsByRoom.put(roomId, new RoomSettingsSnapshot(maxPlayers, passwordEnabled));
+            Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
             if (participants != null) {
                 currentState = snapshot(roomId);
             }
@@ -415,105 +496,20 @@ public class RoomPresenceService {
         }
     }
 
-    public void broadcastRoomCounts(String sessionId) {
-        if (sessionId == null || sessionId.isBlank()) {
-            return;
-        }
-
-        boolean broadcastNow = false;
-        writeLock.lock();
+    public RoomLobbySnapshot currentLobbySnapshot() {
+        readLock.lock();
         try {
-            long now = System.nanoTime();
-            Long lastRequest = lastLobbyCountRequestNanosBySession.get(sessionId);
-            if (lastRequest != null && now - lastRequest < LOBBY_COUNT_REQUEST_INTERVAL_NANOS) {
-                return;
-            }
-            lastLobbyCountRequestNanosBySession.put(sessionId, now);
-
-            if (lastLobbyCountBroadcastNanos == null
-                    || now - lastLobbyCountBroadcastNanos >= LOBBY_COUNT_BROADCAST_INTERVAL_NANOS) {
-                lastLobbyCountBroadcastNanos = now;
-                broadcastNow = true;
-            } else {
-                scheduleLobbyCountBroadcast(now);
-            }
+            Set<Long> roomIds = new LinkedHashSet<>(participantsByRoom.keySet());
+            roomIds.addAll(emptyRoomsPendingCleanup);
+            List<RoomListUpdate> rooms = roomIds.stream()
+                    .map(roomId -> currentRoomListUpdateLocked(roomId))
+                    .toList();
+            return new RoomLobbySnapshot(
+                    rooms,
+                    onlineSessionsByParticipant.size(),
+                    lobbyPresenceBroadcaster.currentOnlineVersion());
         } finally {
-            writeLock.unlock();
-        }
-
-        if (broadcastNow) {
-            broadcastLobbyCountsSnapshot();
-        }
-    }
-
-    private void scheduleLobbyCountBroadcast(long now) {
-        if (pendingLobbyCountBroadcast != null && !pendingLobbyCountBroadcast.isDone()) {
-            return;
-        }
-
-        long elapsed = now - lastLobbyCountBroadcastNanos;
-        long delay = Math.max(1L, LOBBY_COUNT_BROADCAST_INTERVAL_NANOS - elapsed);
-        pendingLobbyCountBroadcast = lobbyCountExecutor.schedule(
-                this::broadcastPendingLobbyCounts,
-                delay,
-                TimeUnit.NANOSECONDS);
-    }
-
-    private void broadcastPendingLobbyCounts() {
-        boolean broadcastNow = false;
-        writeLock.lock();
-        try {
-            pendingLobbyCountBroadcast = null;
-            long now = System.nanoTime();
-            if (lastLobbyCountBroadcastNanos != null
-                    && now - lastLobbyCountBroadcastNanos < LOBBY_COUNT_BROADCAST_INTERVAL_NANOS) {
-                scheduleLobbyCountBroadcast(now);
-            } else {
-                lastLobbyCountBroadcastNanos = now;
-                broadcastNow = true;
-            }
-        } finally {
-            writeLock.unlock();
-        }
-
-        if (broadcastNow) {
-            broadcastLobbyCountsSnapshot();
-        }
-    }
-
-    private void broadcastLobbyCountsSnapshot() {
-        List<RoomPresenceCount> counts;
-        int onlinePlayerCount;
-        lobbyBroadcastLock.lock();
-        try {
-            readLock.lock();
-            try {
-                Map<Long, Integer> currentCounts = new HashMap<>();
-                participantsByRoom.forEach((roomId, participants) ->
-                        currentCounts.put(roomId, participants.size()));
-                emptyRoomsPendingCleanup.forEach(roomId -> currentCounts.putIfAbsent(roomId, 0));
-                counts = currentCounts.entrySet().stream()
-                        .map(entry -> new RoomPresenceCount(entry.getKey(), entry.getValue()))
-                        .toList();
-                onlinePlayerCount = onlineSessionsByParticipant.size();
-            } finally {
-                readLock.unlock();
-            }
-
-            // Snapshot과 증분 메시지는 같은 전송 잠금에서 최신 상태를 읽고 보낸다.
-            // 대기 중에는 presence read lock을 잡지 않아 쓰기 작업을 막지 않는다.
-            for (RoomPresenceCount count : counts) {
-                lastBroadcastLobbyRoomCounts.put(count.roomId(), count.currentPlayers());
-            }
-            lastBroadcastOnlinePlayerCount = onlinePlayerCount;
-            messagingTemplate.convertAndSend(
-                    LOBBY_PRESENCE_DESTINATION,
-                    Objects.requireNonNull(counts, "Room presence counts must not be null."));
-            messagingTemplate.convertAndSend(
-                    LOBBY_PRESENCE_DESTINATION,
-                    new OnlinePlayerCount(onlinePlayerCount));
-        } finally {
-            lobbyBroadcastLock.unlock();
+            readLock.unlock();
         }
     }
 
@@ -533,6 +529,15 @@ public class RoomPresenceService {
         RoomPresenceState currentState;
         writeLock.lock();
         try {
+            if (roomSettingsUpdatesInFlight.contains(roomId)) {
+                throw new RoomWebSocketException("게임방 설정을 저장하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            if (gameStartsInFlight.contains(roomId)) {
+                throw new RoomWebSocketException("게임 시작을 처리하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            if (roomTransitionsInFlight.contains(roomId)) {
+                throw new RoomWebSocketException("게임방 상태를 변경하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
             // 준비 상태는 WAITING 방에서만 변경할 수 있다. PLAYING 상태에서는 클라이언트가
             // 임의로 준비를 되돌려 시작 조건을 바꾸지 못하게 한다.
             Long joinedRoomId = roomBySession.get(sessionId);
@@ -585,12 +590,20 @@ public class RoomPresenceService {
         return currentState;
     }
 
-    public RoomPresenceState startGame(long roomId, String sessionId) {
-        RoomPresenceState currentState;
+    RoomPresenceState withValidatedGameStart(
+            long roomId,
+            String sessionId,
+            Consumer<RoomGameStartContext> startOperation) {
+        RoomGameStartContext startContext;
         writeLock.lock();
         try {
-            // 방장 세션인지 확인한 뒤, 지원 범위(4~8명)와 전체 준비 여부를 검증한다.
-            // 이 메서드가 성공해야만 DB와 메모리의 방 상태를 PLAYING으로 전환한다.
+            if (roomSettingsUpdatesInFlight.contains(roomId)
+                    || gameStartsInFlight.contains(roomId)
+                    || roomTransitionsInFlight.contains(roomId)) {
+                throw new RoomWebSocketException("게임방 상태를 변경하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            // 유효한 시작 요청 동안 쓰기 잠금을 유지해 참가자 목록과 준비 상태가
+            // 게임 엔진에 전달되는 시점까지 바뀌지 않도록 한다.
             Long joinedRoomId = roomBySession.get(sessionId);
             String participantKey = participantKeyBySession.get(sessionId);
             if (!Long.valueOf(roomId).equals(joinedRoomId) || participantKey == null) {
@@ -621,49 +634,79 @@ public class RoomPresenceService {
             if (participants.values().stream().anyMatch(candidate -> !candidate.ready)) {
                 throw new RoomWebSocketException("모든 참가자가 준비를 완료해야 합니다.");
             }
-            if (roomGameService == null) {
-                throw new IllegalStateException("RoomGameService is not available.");
-            }
-            if (!roomService.startGame(roomId)) {
-                throw new RoomWebSocketException("게임을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-            }
-
-            roomStatusByRoom.put(roomId, "PLAYING");
-            try {
-                currentState = snapshot(roomId);
-                roomGameService.startGame(
-                        roomId,
-                        currentState.participants(),
-                        principalNamesFor(participants));
-            } catch (RuntimeException | Error startFailure) {
-                try {
-                    if (!roomService.resetGameToWaiting(roomId)) {
-                        throw new IllegalStateException("Could not restore the room to WAITING.");
-                    }
-                    roomStatusByRoom.put(roomId, "WAITING");
-                } catch (RuntimeException | Error rollbackFailure) {
-                    roomStatusByRoom.put(roomId, "PLAYING");
-                    startFailure.addSuppressed(rollbackFailure);
-                    log.error("Game startup and room status rollback both failed. roomId={}", roomId, startFailure);
-                    throw new IllegalStateException(
-                            "Game startup failed and room status rollback also failed.",
-                            startFailure);
-                }
-
-                if (startFailure instanceof Error error) {
-                    throw error;
-                }
-                log.warn("Game startup failed; restored room status to WAITING. roomId={}", roomId, startFailure);
-                throw new RoomWebSocketException(
-                        "게임을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.",
-                        startFailure);
-            }
+            RoomPresenceState presence = snapshot(roomId);
+            gameStartsInFlight.add(roomId);
+            startContext = new RoomGameStartContext(
+                    roomId,
+                    presence,
+                    principalNamesFor(participants),
+                    () -> setReservedGameStatus(roomId, "PLAYING"),
+                    () -> setReservedGameStatus(roomId, "WAITING"));
         } finally {
             writeLock.unlock();
         }
 
+        RuntimeException startFailure = null;
+        Error startError = null;
+        try {
+            // The room reservation stabilizes membership/readiness while the DB and game
+            // initialization run without holding the cross-room presence index lock.
+            startOperation.accept(startContext);
+        } catch (RuntimeException failure) {
+            startFailure = failure;
+        } catch (Error failure) {
+            startError = failure;
+        }
+
+        List<RoomPresenceState> deferredStates = new ArrayList<>();
+        List<DepartedPlayer> deferredDepartures = new ArrayList<>();
+        RoomPresenceState currentState;
+        writeLock.lock();
+        try {
+            gameStartsInFlight.remove(roomId);
+            Set<String> deferredSessions = disconnectsDuringGameStart.remove(roomId);
+            if (deferredSessions != null) {
+                for (String deferredSessionId : deferredSessions) {
+                    if (!Long.valueOf(roomId).equals(roomBySession.get(deferredSessionId))) {
+                        continue;
+                    }
+                    SessionRemoval removal = removeSession(roomId, deferredSessionId);
+                    if (removal.state() != null) deferredStates.add(removal.state());
+                    if (removal.departedUserId() != null) {
+                        deferredDepartures.add(new DepartedPlayer(roomId, removal.departedUserId()));
+                    }
+                }
+            }
+            currentState = participantsByRoom.containsKey(roomId)
+                    ? snapshot(roomId)
+                    : (emptyRoomsPendingCleanup.contains(roomId) ? emptyState(roomId) : null);
+        } finally {
+            writeLock.unlock();
+        }
+
+        deferredStates.forEach(this::broadcast);
+        scheduleDepartures(deferredDepartures);
+        if (currentState == null) {
+            if (startError != null) throw startError;
+            if (startFailure != null) throw startFailure;
+            throw new IllegalStateException("Game start completed without a room state.");
+        }
         broadcast(currentState);
+        if (startError != null) throw startError;
+        if (startFailure != null) throw startFailure;
         return currentState;
+    }
+
+    private void setReservedGameStatus(long roomId, String status) {
+        writeLock.lock();
+        try {
+            if (!gameStartsInFlight.contains(roomId)) {
+                throw new IllegalStateException("The game start reservation is no longer current.");
+            }
+            roomStatusByRoom.put(roomId, status);
+        } finally {
+            writeLock.unlock();
+        }
     }
 
     public void resetAfterGame(long roomId) {
@@ -675,19 +718,37 @@ public class RoomPresenceService {
             if (!"PLAYING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"))) {
                 return;
             }
-            if (!roomService.resetGameToWaiting(roomId)) {
-                log.warn("게임 종료 후 방 상태를 대기로 변경하지 못했습니다. roomId={}", roomId);
+            if (roomTransitionsInFlight.contains(roomId)
+                    || gameStartsInFlight.contains(roomId)
+                    || roomSettingsUpdatesInFlight.contains(roomId)) {
                 return;
             }
-
-            roomStatusByRoom.put(roomId, "WAITING");
-            Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
-            if (participants != null) {
-                participants.values().forEach(participant -> participant.ready = false);
-                currentState = snapshot(roomId);
-            }
+            roomTransitionsInFlight.add(roomId);
         } finally {
             writeLock.unlock();
+        }
+
+        boolean resetSucceeded = false;
+        try {
+            resetSucceeded = roomService.resetGameToWaiting(roomId);
+            if (!resetSucceeded) {
+                log.warn("게임 종료 후 방 상태를 대기로 변경하지 못했습니다. roomId={}", roomId);
+            }
+        } finally {
+            writeLock.lock();
+            try {
+                roomTransitionsInFlight.remove(roomId);
+                if (resetSucceeded && "PLAYING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"))) {
+                    roomStatusByRoom.put(roomId, "WAITING");
+                    Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
+                    if (participants != null) {
+                        participants.values().forEach(participant -> participant.ready = false);
+                        currentState = snapshot(roomId);
+                    }
+                }
+            } finally {
+                writeLock.unlock();
+            }
         }
 
         if (currentState != null) {
@@ -739,13 +800,25 @@ public class RoomPresenceService {
         try {
             // 한 사용자의 마지막 세션이 닫힌 경우에만 게임 참가자 이탈로 간주한다.
             // 같은 사용자가 여러 탭을 열고 있다면 다른 세션이 게임을 계속 유지한다.
-            lastLobbyCountRequestNanosBySession.remove(sessionId);
             onlineSessionRemoved = unregisterOnlineSession(sessionId);
             Long roomId = roomBySession.get(sessionId);
             if (roomId == null) {
+                lifecycleCoordinator.cancelDeferredRoomLeave(sessionId);
+                state = null;
+            } else if (hostTransfersInFlight.contains(roomId)
+                    || roomSettingsUpdatesInFlight.contains(roomId)
+                    || roomTransitionsInFlight.contains(roomId)) {
+                lifecycleCoordinator.scheduleDeferredRoomLeave(sessionId);
+                state = null;
+            } else if (gameStartsInFlight.contains(roomId)) {
+                // Hold the participant snapshot stable until startup commits or rolls back.
+                // Online session accounting can still be published after this lock is released.
+                disconnectsDuringGameStart.computeIfAbsent(roomId, ignored -> new LinkedHashSet<>())
+                        .add(sessionId);
                 state = null;
             } else {
                 SessionRemoval removal = removeSession(roomId, sessionId);
+                lifecycleCoordinator.cancelDeferredRoomLeave(sessionId);
                 state = removal.state();
                 departedUserId = removal.departedUserId();
                 departedRoomId = departedUserId == null ? null : roomId;
@@ -765,6 +838,10 @@ public class RoomPresenceService {
     }
 
     private SessionRemoval removeSession(long roomId, String sessionId) {
+        return removeSession(roomId, sessionId, null);
+    }
+
+    private SessionRemoval removeSession(long roomId, String sessionId, Long additionalReservedRoomId) {
         if (!Long.valueOf(roomId).equals(roomBySession.get(sessionId))) {
             return new SessionRemoval(null, null);
         }
@@ -778,28 +855,68 @@ public class RoomPresenceService {
         ParticipantPresence participant = participantKey == null ? null : participants.get(participantKey);
         boolean participantLeaves = participant != null && participant.sessions.size() == 1;
         Long departedUserId = participantLeaves && participant != null ? participant.userId : null;
-        boolean retainForReconnect = participantLeaves
-                && "PLAYING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"));
-        boolean hostLeaves = participant != null
-                && participant.sessions.size() == 1
-                && Objects.equals(hostUserByRoom.get(roomId), participant.userId)
-                && participants.size() > 1;
-        // 대기방에서는 설정 저장·F5·일시적인 네트워크 단절로 WebSocket이 먼저
-        // 닫힐 수 있으므로, 재접속 유예 시간 동안 기존 방장을 유지한다.
-        boolean deferHostTransfer = hostLeaves
-                && "WAITING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"))
-                && !hostTransferGracePeriod.isZero();
-        ParticipantPresence successor = hostLeaves && !deferHostTransfer
+        boolean participantIsHost = participant != null
+                && Objects.equals(hostUserByRoom.get(roomId), participant.userId);
+        ParticipantPresence activeSuccessor = participantLeaves && participantIsHost
                 ? participants.values().stream()
                         .filter(candidate -> !candidate.equals(participant)
                                 && !candidate.sessions.isEmpty())
                         .findFirst()
                         .orElse(null)
                 : null;
+        RoomPresenceLifecyclePolicy.SessionRemovalPlan removalPlan =
+                RoomPresenceLifecyclePolicy.planSessionRemoval(
+                        roomStatusByRoom.getOrDefault(roomId, "WAITING"),
+                        participantLeaves,
+                        participantIsHost,
+                        participants.size() > 1,
+                        activeSuccessor == null ? null : activeSuccessor.userId,
+                        hostTransferGracePeriod);
+        boolean retainForReconnect = removalPlan.retainParticipantForReconnect();
+        boolean deferHostTransfer = removalPlan.deferHostTransfer();
+        ParticipantPresence successor = removalPlan.immediateSuccessorUserId() == null
+                ? null
+                : activeSuccessor;
 
-        // DB 방장 변경이 실패하면 메모리 상태도 그대로 유지할 수 있도록 먼저 수행한다.
+        boolean hostTransferReservationHeld = false;
         if (successor != null && successor.userId > 0) {
-            roomService.transferHost(roomId, successor.userId);
+            if (!roomTransitionsInFlight.add(roomId)) {
+                throw new RoomWebSocketException("게임방 상태를 변경하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            if (additionalReservedRoomId != null
+                    && additionalReservedRoomId.longValue() != roomId
+                    && !roomTransitionsInFlight.add(additionalReservedRoomId)) {
+                roomTransitionsInFlight.remove(roomId);
+                throw new RoomWebSocketException("입장할 게임방 상태를 변경하고 있습니다. 잠시 후 다시 시도해 주세요.");
+            }
+            hostTransfersInFlight.add(roomId);
+            RuntimeException transferFailure = null;
+            Error transferError = null;
+            // 같은 방의 입장/준비/설정/시작/이탈은 예약으로 안정화하고,
+            // DB 트랜잭션 동안 다른 방은 전역 참가자 색인을 계속 사용할 수 있게 한다.
+            writeLock.unlock();
+            try {
+                roomService.transferHost(roomId, successor.userId);
+            } catch (RuntimeException failure) {
+                transferFailure = failure;
+            } catch (Error failure) {
+                transferError = failure;
+            } finally {
+                writeLock.lock();
+            }
+            if (transferFailure != null || transferError != null) {
+                hostTransfersInFlight.remove(roomId);
+                roomTransitionsInFlight.remove(roomId);
+                if (additionalReservedRoomId != null && additionalReservedRoomId.longValue() != roomId) {
+                    roomTransitionsInFlight.remove(additionalReservedRoomId);
+                }
+                if (transferFailure != null) {
+                    lifecycleCoordinator.scheduleDeferredRoomLeave(sessionId);
+                    throw transferFailure;
+                }
+                throw transferError;
+            }
+            hostTransferReservationHeld = true;
         }
 
         roomBySession.remove(sessionId);
@@ -829,7 +946,10 @@ public class RoomPresenceService {
             roomStatusByRoom.remove(roomId);
             emptyRoomsPendingCleanup.add(roomId);
             scheduleRoomCleanup(roomId);
-            return new SessionRemoval(new RoomPresenceState(roomId, List.of()), departedUserId);
+            if (hostTransferReservationHeld) {
+                releaseHostTransferReservation(roomId, additionalReservedRoomId);
+            }
+            return new SessionRemoval(emptyState(roomId), departedUserId);
         }
         if (deferHostTransfer && participant != null) {
             scheduleHostTransfer(roomId, participant.userId);
@@ -837,7 +957,18 @@ public class RoomPresenceService {
         if (successor != null) {
             hostUserByRoom.put(roomId, successor.userId);
         }
+        if (hostTransferReservationHeld) {
+            releaseHostTransferReservation(roomId, additionalReservedRoomId);
+        }
         return new SessionRemoval(snapshot(roomId), departedUserId);
+    }
+
+    private void releaseHostTransferReservation(long roomId, Long additionalReservedRoomId) {
+        hostTransfersInFlight.remove(roomId);
+        roomTransitionsInFlight.remove(roomId);
+        if (additionalReservedRoomId != null && additionalReservedRoomId.longValue() != roomId) {
+            roomTransitionsInFlight.remove(additionalReservedRoomId);
+        }
     }
 
     private RoomPresenceState snapshot(long roomId) {
@@ -852,7 +983,31 @@ public class RoomPresenceService {
                 List.copyOf(participants),
                 roomStatusByRoom.getOrDefault(roomId, "WAITING"),
                 roomSettings == null ? 0 : roomSettings.capacity(),
-                roomSettings != null && roomSettings.locked());
+                roomSettings != null && roomSettings.locked(),
+                nextPresenceVersion.incrementAndGet());
+    }
+
+    private RoomPresenceState emptyState(long roomId) {
+        RoomSettingsSnapshot roomSettings = roomSettingsByRoom.get(roomId);
+        return new RoomPresenceState(
+                roomId,
+                List.of(),
+                roomStatusByRoom.getOrDefault(roomId, "WAITING"),
+                roomSettings == null ? 0 : roomSettings.capacity(),
+                roomSettings != null && roomSettings.locked(),
+                nextPresenceVersion.incrementAndGet());
+    }
+
+    private RoomListUpdate currentRoomListUpdateLocked(long roomId) {
+        Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
+        RoomSettingsSnapshot roomSettings = roomSettingsByRoom.get(roomId);
+        return new RoomListUpdate(
+                roomId,
+                participants == null ? 0 : participants.size(),
+                roomStatusByRoom.getOrDefault(roomId, "WAITING"),
+                roomSettings == null ? 0 : roomSettings.capacity(),
+                roomSettings != null && roomSettings.locked(),
+                nextPresenceVersion.incrementAndGet());
     }
 
     private boolean registerOnlineSession(String sessionId, Principal principal) {
@@ -915,207 +1070,263 @@ public class RoomPresenceService {
     }
 
     private void scheduleRoomCleanup(long roomId) {
-        // 빈 방 삭제는 예약 작업으로 미룬다. 그 사이 재입장하면 cancelRoomCleanup이 예약을 취소한다.
-        ScheduledFuture<?> previousTask = cleanupTasksByRoom.remove(roomId);
-        if (previousTask != null) {
-            previousTask.cancel(false);
-        }
-        cleanupTasksByRoom.put(roomId, cleanupExecutor.schedule(
-                () -> cleanupRoomIfStillEmpty(roomId),
-                Math.max(0L, emptyRoomCleanupDelay.toMillis()),
-                TimeUnit.MILLISECONDS));
+        long generation = nextLifecycleGeneration();
+        roomCleanupGenerationByRoom.put(roomId, generation);
+        lifecycleCoordinator.scheduleRoomCleanup(roomId, generation);
     }
 
     private void cancelRoomCleanup(long roomId) {
         emptyRoomsPendingCleanup.remove(roomId);
-        ScheduledFuture<?> cleanupTask = cleanupTasksByRoom.remove(roomId);
-        if (cleanupTask != null) {
-            cleanupTask.cancel(false);
-        }
+        roomCleanupGenerationByRoom.remove(roomId);
+        lifecycleCoordinator.cancelRoomCleanup(roomId);
     }
 
     private void scheduleHostTransfer(long roomId, long departingHostUserId) {
-        ScheduledFuture<?> previousTask = hostTransferTasksByRoom.remove(roomId);
-        if (previousTask != null) {
-            previousTask.cancel(false);
-        }
-        if (hostTransferGracePeriod.isZero()) {
-            completeScheduledHostTransfer(roomId, departingHostUserId);
-            return;
-        }
-
-        hostTransferTasksByRoom.put(
-                roomId,
-                cleanupExecutor.schedule(
-                        () -> completeScheduledHostTransfer(roomId, departingHostUserId),
-                        hostTransferGracePeriod.toMillis(),
-                        TimeUnit.MILLISECONDS));
+        long generation = nextLifecycleGeneration();
+        hostTransferGenerationByRoom.put(roomId, generation);
+        lifecycleCoordinator.scheduleHostTransfer(roomId, departingHostUserId, generation);
     }
 
     private void cancelHostTransfer(long roomId) {
-        ScheduledFuture<?> hostTransferTask = hostTransferTasksByRoom.remove(roomId);
-        if (hostTransferTask != null) {
-            hostTransferTask.cancel(false);
-        }
+        hostTransferGenerationByRoom.remove(roomId);
+        lifecycleCoordinator.cancelHostTransfer(roomId);
     }
 
-    private void completeScheduledHostTransfer(long roomId, long departingHostUserId) {
-        RoomPresenceState state = null;
+    private long nextLifecycleGeneration() {
+        return ++nextLifecycleGeneration;
+    }
+
+    RoomPresenceState applyScheduledHostTransferState(
+            long roomId,
+            long departingHostUserId,
+            long generation) {
+        ParticipantPresence successor;
+        Long previousHostUserId;
         writeLock.lock();
         try {
-            hostTransferTasksByRoom.remove(roomId);
-            if (!Objects.equals(hostUserByRoom.get(roomId), departingHostUserId)
-                    || !"WAITING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"))) {
-                return;
+            if (!Objects.equals(hostTransferGenerationByRoom.get(roomId), generation)) {
+                return null;
             }
-
+            if (roomSettingsUpdatesInFlight.contains(roomId)
+                    || gameStartsInFlight.contains(roomId)
+                    || hostTransfersInFlight.contains(roomId)
+                    || roomTransitionsInFlight.contains(roomId)) {
+                lifecycleCoordinator.retryHostTransfer(roomId, departingHostUserId, generation);
+                return null;
+            }
             Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
             if (participants == null) {
-                return;
+                hostTransferGenerationByRoom.remove(roomId);
+                return null;
             }
             boolean hostReconnected = participants.values().stream()
                     .anyMatch(candidate -> candidate.userId == departingHostUserId
                             && !candidate.sessions.isEmpty());
             if (hostReconnected) {
-                return;
+                hostTransferGenerationByRoom.remove(roomId);
+                return null;
             }
-            ParticipantPresence successor = participants.values().stream()
+            successor = participants.values().stream()
                     .filter(candidate -> !candidate.sessions.isEmpty())
                     .findFirst()
                     .orElse(null);
-            if (successor == null) {
-                return;
+            boolean canTransfer = RoomPresenceLifecyclePolicy.shouldCompleteHostTransfer(
+                    Objects.equals(hostUserByRoom.get(roomId), departingHostUserId),
+                    "WAITING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING")),
+                    hostReconnected,
+                    successor == null ? null : successor.userId);
+            if (!canTransfer) {
+                hostTransferGenerationByRoom.remove(roomId);
+                return null;
             }
-
-            roomService.transferHost(roomId, successor.userId);
-            hostUserByRoom.put(roomId, successor.userId);
-            state = snapshot(roomId);
-        } catch (RuntimeException exception) {
-            log.warn("방장 변경 예약 작업에 실패했습니다. roomId={}", roomId, exception);
+            previousHostUserId = hostUserByRoom.get(roomId);
+            if (!roomTransitionsInFlight.add(roomId)) {
+                lifecycleCoordinator.retryHostTransfer(roomId, departingHostUserId, generation);
+                return null;
+            }
+            hostTransfersInFlight.add(roomId);
         } finally {
             writeLock.unlock();
         }
 
-        if (state != null) {
-            broadcast(state);
+        RuntimeException transferFailure = null;
+        Error transferError = null;
+        try {
+            roomService.transferHost(roomId, successor.userId);
+        } catch (RuntimeException failure) {
+            transferFailure = failure;
+        } catch (Error failure) {
+            transferError = failure;
+        }
+
+        writeLock.lock();
+        try {
+            if (transferFailure != null || transferError != null) {
+                releaseHostTransferReservation(roomId, null);
+                if (transferFailure != null) {
+                    throw transferFailure;
+                }
+                throw transferError;
+            }
+
+            Map<String, ParticipantPresence> currentParticipants = participantsByRoom.get(roomId);
+            ParticipantPresence currentSuccessor = currentParticipants == null ? null
+                    : currentParticipants.values().stream()
+                            .filter(candidate -> candidate.userId == successor.userId
+                                    && !candidate.sessions.isEmpty())
+                            .findFirst()
+                            .orElse(null);
+            boolean stateStillMatches = Objects.equals(hostTransferGenerationByRoom.get(roomId), generation)
+                    && Objects.equals(hostUserByRoom.get(roomId), departingHostUserId)
+                    && "WAITING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING"))
+                    && currentSuccessor != null;
+            if (!stateStillMatches) {
+                RuntimeException rollbackFailure = null;
+                writeLock.unlock();
+                try {
+                    if (previousHostUserId != null) {
+                        roomService.transferHost(roomId, previousHostUserId);
+                    }
+                } catch (RuntimeException failure) {
+                    rollbackFailure = failure;
+                } finally {
+                    writeLock.lock();
+                    releaseHostTransferReservation(roomId, null);
+                }
+                if (rollbackFailure != null) {
+                    throw new IllegalStateException("Could not roll back a stale host transfer.", rollbackFailure);
+                }
+                lifecycleCoordinator.retryHostTransfer(roomId, departingHostUserId, generation);
+                return null;
+            }
+
+            hostTransferGenerationByRoom.remove(roomId);
+            hostUserByRoom.put(roomId, successor.userId);
+            RoomPresenceState changedState = snapshot(roomId);
+            releaseHostTransferReservation(roomId, null);
+            return changedState;
+        } finally {
+            writeLock.unlock();
         }
     }
 
-    private void cleanupRoomIfStillEmpty(long roomId) {
+    RoomPresenceLifecycleCoordinator.CleanupClaim claimEmptyRoomCleanup(
+            long roomId,
+            long generation) {
         writeLock.lock();
         try {
+            if (!Objects.equals(roomCleanupGenerationByRoom.get(roomId), generation)) {
+                return RoomPresenceLifecycleCoordinator.CleanupClaim.STALE;
+            }
             if (participantsByRoom.containsKey(roomId)) {
-                emptyRoomsPendingCleanup.remove(roomId);
-                cleanupTasksByRoom.remove(roomId);
-                return;
+                cancelRoomCleanup(roomId);
+                return RoomPresenceLifecycleCoordinator.CleanupClaim.STALE;
+            }
+            if (roomSettingsUpdatesInFlight.contains(roomId)
+                    || gameStartsInFlight.contains(roomId)
+                    || roomTransitionsInFlight.contains(roomId)) {
+                return RoomPresenceLifecycleCoordinator.CleanupClaim.BUSY;
             }
             if (!roomsBeingDeleted.add(roomId)) {
-                return;
+                return RoomPresenceLifecycleCoordinator.CleanupClaim.ALREADY_DELETING;
             }
             roomDeletionGeneration++;
+            return RoomPresenceLifecycleCoordinator.CleanupClaim.CLAIMED;
         } finally {
             writeLock.unlock();
         }
+    }
 
-        RuntimeException deletionFailure = null;
-        try {
-            roomService.deleteRoom(roomId);
-        } catch (RuntimeException exception) {
-            deletionFailure = exception;
-        }
-
-        boolean forgetLobbyCount = false;
+    RoomPresenceLifecycleCoordinator.CleanupCompletion completeEmptyRoomCleanup(
+            long roomId,
+            long generation,
+            boolean deleted) {
         writeLock.lock();
         try {
+            if (!Objects.equals(roomCleanupGenerationByRoom.get(roomId), generation)
+                    || !roomsBeingDeleted.contains(roomId)) {
+                return RoomPresenceLifecycleCoordinator.CleanupCompletion.STALE;
+            }
             roomsBeingDeleted.remove(roomId);
-            if (deletionFailure == null) {
+            // 삭제 중 시작된 DB 조회가 삭제 전 스냅샷으로 입장하지 않도록 완료 시 세대도 바꾼다.
+            roomDeletionGeneration++;
+            if (deleted) {
                 emptyRoomsPendingCleanup.remove(roomId);
-                cleanupTasksByRoom.remove(roomId);
                 roomSettingsByRoom.remove(roomId);
                 hostUserByRoom.remove(roomId);
                 roomStatusByRoom.remove(roomId);
-                forgetLobbyCount = true;
-            } else if (!participantsByRoom.containsKey(roomId)) {
-                cleanupTasksByRoom.put(roomId, cleanupExecutor.schedule(
-                        () -> cleanupRoomIfStillEmpty(roomId),
-                        Math.max(1L, emptyRoomCleanupDelay.toMillis()),
-                        TimeUnit.MILLISECONDS));
+                roomCleanupGenerationByRoom.remove(roomId);
+                hostTransferGenerationByRoom.remove(roomId);
+                departureGenerationByPlayer.keySet().removeIf(key -> key.roomId() == roomId);
+                return RoomPresenceLifecycleCoordinator.CleanupCompletion.DELETED;
+            }
+            if (!participantsByRoom.containsKey(roomId)) {
+                return RoomPresenceLifecycleCoordinator.CleanupCompletion.RETRY;
             } else {
-                emptyRoomsPendingCleanup.remove(roomId);
-                cleanupTasksByRoom.remove(roomId);
+                cancelRoomCleanup(roomId);
+                return RoomPresenceLifecycleCoordinator.CleanupCompletion.CANCELLED;
             }
         } finally {
             writeLock.unlock();
         }
-        if (forgetLobbyCount) {
-            forgetLobbyRoomCount(roomId);
-        }
-        if (deletionFailure != null) {
-            log.warn("방 정리 작업에 실패했습니다. 재시도합니다. roomId={}", roomId, deletionFailure);
+    }
+
+    boolean reserveAndScheduleEmptyRoomCleanupRetry(
+            long roomId,
+            long failedGeneration,
+            long delayMillis) {
+        writeLock.lock();
+        try {
+            if (!Objects.equals(roomCleanupGenerationByRoom.get(roomId), failedGeneration)
+                    || roomsBeingDeleted.contains(roomId)
+                    || participantsByRoom.containsKey(roomId)
+                    || !emptyRoomsPendingCleanup.contains(roomId)) {
+                return false;
+            }
+            long retryGeneration = nextLifecycleGeneration();
+            roomCleanupGenerationByRoom.put(roomId, retryGeneration);
+            lifecycleCoordinator.scheduleRoomCleanup(roomId, retryGeneration, delayMillis);
+            return true;
+        } finally {
+            writeLock.unlock();
         }
     }
 
     @PreDestroy
     void shutdownCleanupExecutor() {
-        cleanupExecutor.shutdownNow();
-        lobbyCountExecutor.shutdownNow();
+        lifecycleCoordinator.close();
+        lobbyPresenceBroadcaster.shutdown();
+    }
+
+    void broadcastLifecycleState(RoomPresenceState state) {
+        broadcast(state);
+    }
+
+    void forgetLobbyRoomCount(long roomId) {
+        lobbyPresenceBroadcaster.removeRoom(roomId, nextPresenceVersion.incrementAndGet());
     }
 
     private void broadcast(RoomPresenceState state) {
+        RoomPresenceState publishedState = state.version() > 0L
+                ? state
+                : new RoomPresenceState(
+                        state.roomId(), state.participants(), state.status(), state.capacity(),
+                        state.locked(), nextPresenceVersion.incrementAndGet());
         // 방 참가자 화면에는 방별 상태를, 로비에는 방 인원과 전체 온라인 인원을 각각 보낸다.
         messagingTemplate.convertAndSend(
-                formatDestination(PRESENCE_DESTINATION, state.roomId()),
-                state);
+                formatDestination(PRESENCE_DESTINATION, publishedState.roomId()),
+                publishedState);
 
-        lobbyBroadcastLock.lock();
-        try {
-            int currentPlayers;
-            int onlinePlayers;
-            readLock.lock();
-            try {
-                // state는 쓰기 잠금 해제 후 전달되므로 대기 중 더 최신 상태가 만들어졌을 수 있다.
-                Map<String, ParticipantPresence> participants = participantsByRoom.get(state.roomId());
-                currentPlayers = participants == null ? 0 : participants.size();
-                onlinePlayers = onlineSessionsByParticipant.size();
-            } finally {
-                readLock.unlock();
-            }
-
-            if (shouldBroadcastLobbyRoomCount(state.roomId(), currentPlayers)) {
-                messagingTemplate.convertAndSend(
-                        LOBBY_PRESENCE_DESTINATION,
-                        new RoomPresenceCount(state.roomId(), currentPlayers));
-            }
-            if (shouldBroadcastOnlinePlayerCount(onlinePlayers)) {
-                messagingTemplate.convertAndSend(
-                        LOBBY_PRESENCE_DESTINATION,
-                        new OnlinePlayerCount(onlinePlayers));
-            }
-        } finally {
-            lobbyBroadcastLock.unlock();
-        }
-    }
-
-    private boolean shouldBroadcastLobbyRoomCount(long roomId, int currentPlayers) {
-        Integer previousCount = lastBroadcastLobbyRoomCounts.put(roomId, currentPlayers);
-        return previousCount == null || previousCount.intValue() != currentPlayers;
-    }
-
-    private void forgetLobbyRoomCount(long roomId) {
-        lobbyBroadcastLock.lock();
-        try {
-            lastBroadcastLobbyRoomCounts.remove(roomId);
-        } finally {
-            lobbyBroadcastLock.unlock();
-        }
-    }
-
-    private boolean shouldBroadcastOnlinePlayerCount(int onlinePlayerCount) {
-        if (lastBroadcastOnlinePlayerCount == onlinePlayerCount) {
-            return false;
-        }
-        lastBroadcastOnlinePlayerCount = onlinePlayerCount;
-        return true;
+        lobbyPresenceBroadcaster.roomPresenceChanged(
+                new RoomListUpdate(
+                        publishedState.roomId(),
+                        publishedState.participants().size(),
+                        publishedState.status(),
+                        publishedState.capacity(),
+                        publishedState.locked(),
+                        publishedState.version(),
+                        false),
+                this::currentOnlinePlayerCount);
     }
 
     private static @NonNull String formatDestination(String template, long roomId) {
@@ -1127,29 +1338,7 @@ public class RoomPresenceService {
     }
 
     private void broadcastOnlinePlayerCount() {
-        int onlinePlayerCount;
-        lobbyBroadcastLock.lock();
-        try {
-            readLock.lock();
-            try {
-                onlinePlayerCount = onlineSessionsByParticipant.size();
-            } finally {
-                readLock.unlock();
-            }
-            if (shouldBroadcastOnlinePlayerCount(onlinePlayerCount)) {
-                messagingTemplate.convertAndSend(
-                        LOBBY_PRESENCE_DESTINATION,
-                        new OnlinePlayerCount(onlinePlayerCount));
-            }
-        } finally {
-            lobbyBroadcastLock.unlock();
-        }
-    }
-
-    private void notifyDeparture(long roomId, long userId) {
-        if (roomGameService != null) {
-            roomGameService.handlePlayerDeparture(roomId, userId);
-        }
+        lobbyPresenceBroadcaster.onlinePlayerCountChanged(this::currentOnlinePlayerCount);
     }
 
     private void scheduleDepartures(List<DepartedPlayer> departedPlayers) {
@@ -1163,9 +1352,16 @@ public class RoomPresenceService {
             return;
         }
 
-        boolean notifyImmediately = false;
+        Long generation;
+        boolean notifyImmediately;
         writeLock.lock();
         try {
+            if (!participantsByRoom.containsKey(roomId)
+                    && !emptyRoomsPendingCleanup.contains(roomId)) {
+                // 방 삭제가 완료된 뒤 leave/join 이동 경로에서 늦게 도착한 후처리는
+                // 방별 세대 키나 예약 작업을 다시 만들지 않는다.
+                return;
+            }
             // 게임 중 연결이 잠시 끊긴 F5/네트워크 재접속은 정상 이탈로 처리하지 않는다.
             // 유예 시간 안에 같은 사용자가 다시 들어오지 않을 때만 게임 서비스에 알린다.
             Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
@@ -1173,39 +1369,37 @@ public class RoomPresenceService {
                     && participants.values().stream().anyMatch(participant -> participant.userId == userId
                             && !participant.sessions.isEmpty());
             if (reconnected) {
+                cancelGameDeparture(roomId, userId);
                 return;
             }
 
-            String departureKey = departureKey(roomId, userId);
-            ScheduledFuture<?> previousTask = gameDepartureTasks.remove(departureKey);
-            if (previousTask != null) {
-                previousTask.cancel(false);
-            }
-            if (gameDepartureGracePeriod.isZero()) {
-                notifyImmediately = true;
-            } else {
-                gameDepartureTasks.put(
-                        departureKey,
-                        cleanupExecutor.schedule(
-                                () -> completeScheduledDeparture(roomId, userId),
-                                gameDepartureGracePeriod.toMillis(),
-                                TimeUnit.MILLISECONDS));
+            generation = nextLifecycleGeneration();
+            departureGenerationByPlayer.put(new DepartureKey(roomId, userId), generation);
+            notifyImmediately = gameDepartureGracePeriod.isZero();
+            if (!notifyImmediately) {
+                lifecycleCoordinator.scheduleDeparture(roomId, userId, generation);
             }
         } finally {
             writeLock.unlock();
         }
-
         if (notifyImmediately) {
-            completeScheduledDeparture(roomId, userId);
+            lifecycleCoordinator.scheduleDeparture(roomId, userId, generation);
         }
     }
 
-    private void completeScheduledDeparture(long roomId, long userId) {
+    RoomPresenceLifecycleCoordinator.DepartureCompletion applyScheduledDepartureState(
+            long roomId,
+            long userId,
+            long generation) {
         boolean notify = false;
         RoomPresenceState state = null;
+        DepartureKey departureKey = new DepartureKey(roomId, userId);
         writeLock.lock();
         try {
-            gameDepartureTasks.remove(departureKey(roomId, userId));
+            if (!Objects.equals(departureGenerationByPlayer.get(departureKey), generation)) {
+                return RoomPresenceLifecycleCoordinator.DepartureCompletion.stale();
+            }
+            departureGenerationByPlayer.remove(departureKey);
             Map<String, ParticipantPresence> participants = participantsByRoom.get(roomId);
             if (participants == null) {
                 notify = true;
@@ -1223,16 +1417,30 @@ public class RoomPresenceService {
                     notify = participants.values().stream()
                             .noneMatch(participant -> participant.userId == userId);
                 } else {
+                    ParticipantPresence departingParticipant = participants.get(participantKey);
+                    boolean departingUserIsHost = Objects.equals(hostUserByRoom.get(roomId), userId);
+                    ParticipantPresence successor = departingUserIsHost
+                            ? participants.values().stream()
+                                    .filter(candidate -> !candidate.equals(departingParticipant)
+                                            && !candidate.sessions.isEmpty())
+                                    .findFirst()
+                                    .orElse(null)
+                            : null;
+                    RoomPresenceLifecyclePolicy.DepartureRemovalPlan removalPlan =
+                            RoomPresenceLifecyclePolicy.planScheduledDeparture(
+                                    departingParticipant != null
+                                            && departingParticipant.sessions.isEmpty(),
+                                    departingUserIsHost,
+                                    successor == null ? null : successor.userId);
+                    if (!removalPlan.removeParticipant()) {
+                        return RoomPresenceLifecycleCoordinator.DepartureCompletion.stale();
+                    }
                     participants.remove(participantKey);
-                    if (Objects.equals(hostUserByRoom.get(roomId), userId)) {
-                        ParticipantPresence successor = participants.values().stream()
-                                .filter(participant -> !participant.sessions.isEmpty())
-                                .findFirst()
-                                .orElse(null);
-                        if (successor == null) {
+                    if (departingUserIsHost) {
+                        if (removalPlan.successorHostUserId() == null) {
                             hostUserByRoom.remove(roomId);
                         } else {
-                            hostUserByRoom.put(roomId, successor.userId);
+                            hostUserByRoom.put(roomId, removalPlan.successorHostUserId());
                         }
                     }
                     notify = true;
@@ -1243,7 +1451,7 @@ public class RoomPresenceService {
                         roomStatusByRoom.remove(roomId);
                         emptyRoomsPendingCleanup.add(roomId);
                         scheduleRoomCleanup(roomId);
-                        state = new RoomPresenceState(roomId, List.of());
+                        state = emptyState(roomId);
                     } else {
                         state = snapshot(roomId);
                     }
@@ -1253,26 +1461,26 @@ public class RoomPresenceService {
             writeLock.unlock();
         }
 
-        if (state != null) {
-            broadcast(state);
-        }
-        if (notify) {
-            notifyDeparture(roomId, userId);
-        }
+        return new RoomPresenceLifecycleCoordinator.DepartureCompletion(
+                true,
+                notify,
+                state);
     }
 
     private void cancelGameDeparture(long roomId, long userId) {
         if (userId <= 0) {
             return;
         }
-        ScheduledFuture<?> pendingTask = gameDepartureTasks.remove(departureKey(roomId, userId));
-        if (pendingTask != null) {
-            pendingTask.cancel(false);
+        writeLock.lock();
+        try {
+            departureGenerationByPlayer.remove(new DepartureKey(roomId, userId));
+            lifecycleCoordinator.cancelDeparture(roomId, userId);
+        } finally {
+            writeLock.unlock();
         }
     }
 
-    private static String departureKey(long roomId, long userId) {
-        return roomId + ":" + userId;
+    private record DepartureKey(long roomId, long userId) {
     }
 
     private record SessionRemoval(

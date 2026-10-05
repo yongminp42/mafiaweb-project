@@ -6,5 +6,17 @@ public record GameResult(
         String winningFactionLabel,
         String role,
         String roleLabel,
-        boolean alive) {
+        boolean alive,
+        String gameId,
+        long gameNumber) {
+
+    public GameResult(
+            long roomId,
+            String winningFaction,
+            String winningFactionLabel,
+            String role,
+            String roleLabel,
+            boolean alive) {
+        this(roomId, winningFaction, winningFactionLabel, role, roleLabel, alive, null, 0L);
+    }
 }

@@ -1,6 +1,7 @@
 package kr.or.mafia.mafiagame.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
@@ -8,6 +9,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import kr.or.mafia.mafiagame.dto.GameFaction;
+import kr.or.mafia.mafiagame.dto.GameNightAction;
+import kr.or.mafia.mafiagame.dto.GamePlayer;
 import kr.or.mafia.mafiagame.dto.GameRole;
 
 class RoomGameRulesTest {
@@ -56,6 +59,58 @@ class RoomGameRulesTest {
                 new RulePlayer(4L, GameRole.DOCTOR, true, false));
 
         assertThat(RoomGameRules.determineWinner(players)).isEqualTo(GameFaction.MAFIA);
+    }
+
+    @Test
+    void validatesNightActionsWithinTheRuleEngine() {
+        RulePlayer spy = new RulePlayer(1L, GameRole.SPY, true, false);
+        RulePlayer target = new RulePlayer(2L, GameRole.CITIZEN, true, false);
+        RulePlayer deadTarget = new RulePlayer(3L, GameRole.MAFIA, false, false);
+
+        assertThat(RoomGameRules.validateNightAction(spy, target, "SPY_INVESTIGATE"))
+                .isEqualTo(GameNightAction.SPY_INVESTIGATE);
+        assertThat(RoomGameRules.validateNightAction(
+                new RulePlayer(4L, GameRole.MEDIUM, true, false),
+                deadTarget,
+                "MEDIUM_INVESTIGATE"))
+                .isEqualTo(GameNightAction.MEDIUM_INVESTIGATE);
+        assertThatThrownBy(() -> RoomGameRules.validateNightAction(spy, spy, "SPY_INVESTIGATE"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("스파이는 다른 참가자를 조사해야 합니다.");
+        assertThatThrownBy(() -> RoomGameRules.validateNightAction(spy, target, "MAFIA_KILL"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("현재 역할로는 선택할 수 없는 밤 행동입니다.");
+    }
+
+    @Test
+    void calculatesInvestigationResultsAndSpyContactWithoutChangingGameState() {
+        GamePlayer mafia = new GamePlayer(1L, "mafia", true, GameRole.MAFIA);
+        GamePlayer deadCitizen = new GamePlayer(2L, "dead-citizen", false, GameRole.CITIZEN);
+        List<RoomGameRules.InvestigationInput> inputs = List.of(
+                new RoomGameRules.InvestigationInput(
+                        10L, GameNightAction.POLICE_INVESTIGATE, true, mafia),
+                new RoomGameRules.InvestigationInput(
+                        11L, GameNightAction.SPY_INVESTIGATE, true, mafia),
+                new RoomGameRules.InvestigationInput(
+                        12L, GameNightAction.MEDIUM_INVESTIGATE, true, deadCitizen),
+                new RoomGameRules.InvestigationInput(
+                        13L, GameNightAction.SPY_INVESTIGATE, false, mafia),
+                new RoomGameRules.InvestigationInput(
+                        14L, GameNightAction.MAFIA_KILL, true, deadCitizen));
+
+        List<RoomGameRules.InvestigationOutcome> outcomes =
+                RoomGameRules.resolveInvestigations(inputs, List.of(mafia));
+
+        assertThat(outcomes).hasSize(3);
+        assertThat(outcomes.get(0).faction()).isEqualTo(GameFaction.MAFIA);
+        assertThat(outcomes.get(0).unlockMafiaChat()).isFalse();
+        assertThat(outcomes.get(0).mafiaPlayers()).isEmpty();
+        assertThat(outcomes.get(1).investigatorId()).isEqualTo(11L);
+        assertThat(outcomes.get(1).unlockMafiaChat()).isTrue();
+        assertThat(outcomes.get(1).mafiaPlayers()).containsExactly(mafia);
+        assertThat(outcomes.get(2).target().alive()).isFalse();
+        assertThat(outcomes.get(2).target().role()).isEqualTo(GameRole.CITIZEN);
+        assertThat(outcomes.get(2).faction()).isEqualTo(GameFaction.CITIZEN);
     }
 
     private static final class RulePlayer implements RoomGameRules.GameRulePlayer {

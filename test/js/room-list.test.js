@@ -11,7 +11,6 @@ import {
 
 const stompSource = await readClientScript('stomp-client.js');
 const roomListSource = await readClientScript('room-list.js');
-const PATCH_NOTES_STORAGE_KEY = 'mafiagame.patch-notes.preference';
 
 function roomListMarkup() {
   return `<!doctype html>
@@ -45,61 +44,6 @@ function roomCardFragment(roomId = 99) {
   </article>`;
 }
 
-function patchNotesMarkup(content = '', version = 'v0.1.0-beta', detailContent = '') {
-  return `<!doctype html>
-    <html><body>
-      <span id="onlinePlayerCount">0</span>
-      <div id="patchNotesModal">
-        <h2 id="patchNotesTitle">${version}</h2>
-        <div class="patch-notes-content">${content}</div>
-        <input id="patchNotesHideToday" type="checkbox">
-        <button id="patchNotesDetailButton" type="button">상세보기</button>
-        <button type="button" data-bs-dismiss="modal">닫기</button>
-      </div>
-      <div id="patchNotesDetailModal">
-        <h2 id="patchNotesDetailTitle">${version}</h2>
-        <div class="patch-notes-detail-content">${detailContent}</div>
-        <button type="button" data-bs-dismiss="modal">닫기</button>
-      </div>
-    </body></html>`;
-}
-
-function installPatchNotesModalStub(dom) {
-  const instances = [];
-  class FakePatchNotesModal {
-    constructor(element) {
-      this.element = element;
-      this.showCount = 0;
-      instances.push(this);
-    }
-
-    show() {
-      this.showCount += 1;
-      this.transitioning = true;
-    }
-
-    hide() {
-      if (this.transitioning) {
-        return;
-      }
-      this.hideCount = (this.hideCount || 0) + 1;
-      this.element.dispatchEvent(new this.element.ownerDocument.defaultView.Event('hidden.bs.modal'));
-    }
-
-    finishShowTransition() {
-      this.transitioning = false;
-      this.element.dispatchEvent(new this.element.ownerDocument.defaultView.Event('shown.bs.modal'));
-    }
-
-    static getOrCreateInstance(element) {
-      return new FakePatchNotesModal(element);
-    }
-  }
-
-  dom.window.bootstrap = { Modal: FakePatchNotesModal };
-  return instances;
-}
-
 test('room list subscribes to lobby presence and applies live counts', () => {
   const dom = createDom(roomListMarkup());
   try {
@@ -113,17 +57,21 @@ test('room list subscribes to lobby presence and applies live counts', () => {
 
     socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
     const sentAfterConnect = socket.sent.slice(1).map(parseSentFrame);
-    assert.deepEqual(sentAfterConnect.map(frame => frame.command), ['SUBSCRIBE', 'SEND']);
+    assert.deepEqual(sentAfterConnect.map(frame => frame.command), ['SUBSCRIBE', 'SUBSCRIBE', 'SEND']);
     assert.equal(sentAfterConnect[0].headers.destination, '/topic/rooms/presence');
-    assert.equal(sentAfterConnect[1].headers.destination, '/app/rooms/presence');
+    assert.equal(sentAfterConnect[1].headers.destination, '/user/queue/rooms/presence-snapshot');
+    assert.equal(sentAfterConnect[2].headers.destination, '/app/rooms/presence');
 
     socket.receive(createFrame(
       'MESSAGE',
-      { destination: '/topic/rooms/presence' },
-      JSON.stringify([
-        { roomId: 1, currentPlayers: 2 },
-        { roomId: 2, currentPlayers: 1 }
-      ])
+      { destination: '/user/queue/rooms/presence-snapshot' },
+      JSON.stringify({
+        rooms: [
+          { roomId: 1, currentPlayers: 2, status: 'WAITING', capacity: 8, locked: false, version: 1 },
+          { roomId: 2, currentPlayers: 1, status: 'PLAYING', capacity: 7, locked: true, version: 2 }
+        ],
+        onlinePlayers: 3
+      })
     ));
 
     assert.equal(dom.window.document.querySelector('[data-room-id="1"] [data-room-player-count]').textContent, '2');
@@ -160,14 +108,15 @@ test('room list updates existing counts without rescanning cards and refreshes o
 
     socket.open();
     socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    [
+      { roomId: 1, currentPlayers: 2, status: 'WAITING', capacity: 8, locked: false, version: 1 },
+      { roomId: 2, currentPlayers: 3, status: 'PLAYING', capacity: 8, locked: true, version: 2 },
+      { roomId: 3, currentPlayers: 4, status: 'WAITING', capacity: 8, locked: false, version: 3 }
+    ].forEach(update => socket.receive(createFrame(
+      'MESSAGE', { destination: '/topic/rooms/presence' }, JSON.stringify(update)
+    )));
     socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/topic/rooms/presence' },
-      JSON.stringify([
-        { roomId: 1, currentPlayers: 2 },
-        { roomId: 2, currentPlayers: 3 },
-        { roomId: 3, currentPlayers: 4 }
-      ])
+      'MESSAGE', { destination: '/topic/rooms/presence' }, JSON.stringify({ onlinePlayers: 9 })
     ));
 
     assert.equal(cardListScans, 0, 'count-only snapshots should not rescan the room-card list');
@@ -175,12 +124,15 @@ test('room list updates existing counts without rescanning cards and refreshes o
 
     socket.receive(createFrame(
       'MESSAGE',
-      { destination: '/topic/rooms/presence' },
-      JSON.stringify([
-        { roomId: 1, currentPlayers: 2 },
-        { roomId: 2, currentPlayers: 0 },
-        { roomId: 3, currentPlayers: 0 }
-      ])
+      { destination: '/user/queue/rooms/presence-snapshot' },
+      JSON.stringify({
+        rooms: [
+          { roomId: 1, currentPlayers: 2, status: 'WAITING', capacity: 8, locked: false, version: 4 },
+          { roomId: 2, currentPlayers: 0, status: 'WAITING', capacity: 8, locked: false, version: 5 },
+          { roomId: 3, currentPlayers: 0, status: 'WAITING', capacity: 8, locked: false, version: 6 }
+        ],
+        onlinePlayers: 2
+      })
     ));
 
     assert.equal(cardListScans, 1, 'a snapshot that removes cards should refresh and renumber once');
@@ -232,20 +184,53 @@ test('room list removes a room when live count becomes zero', () => {
     socket.receive(createFrame(
       'MESSAGE',
       { destination: '/topic/rooms/presence' },
-      JSON.stringify([
-        { roomId: 1, currentPlayers: 2 },
-        { roomId: 2, currentPlayers: 1 }
-      ])
+      JSON.stringify({ roomId: 1, currentPlayers: 2, status: 'WAITING', capacity: 8, locked: false, version: 1 })
     ));
     socket.receive(createFrame(
       'MESSAGE',
       { destination: '/topic/rooms/presence' },
-      JSON.stringify({ roomId: 1, currentPlayers: 0 })
+      JSON.stringify({ roomId: 2, currentPlayers: 1, status: 'WAITING', capacity: 8, locked: false, version: 2 })
+    ));
+    socket.receive(createFrame(
+      'MESSAGE',
+      { destination: '/topic/rooms/presence' },
+      JSON.stringify({ roomId: 1, currentPlayers: 0, status: 'WAITING', capacity: 8, locked: false, version: 3 })
     ));
 
     assert.equal(dom.window.document.querySelector('[data-room-id="1"]'), null);
-    assert.equal(dom.window.document.querySelector('#onlinePlayerCount').textContent, '1');
+    assert.equal(dom.window.document.querySelector('#onlinePlayerCount').textContent, '0');
     assert.equal(removedRoomId, 1);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('a delayed lobby snapshot cannot replace a newer live room state or online count', () => {
+  const dom = createDom(roomListMarkup());
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, roomListSource);
+    const socket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    socket.open();
+    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/presence' },
+      JSON.stringify({ roomId: 1, currentPlayers: 4, status: 'PLAYING', capacity: 6,
+        locked: true, version: 10 })));
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/presence' },
+      JSON.stringify({ onlinePlayers: 7, version: 12 })));
+    socket.receive(createFrame('MESSAGE', { destination: '/user/queue/rooms/presence-snapshot' },
+      JSON.stringify({
+        rooms: [{ roomId: 1, currentPlayers: 4, status: 'WAITING', capacity: 8,
+          locked: false, version: 9 }],
+        onlinePlayers: 3,
+        onlineVersion: 11
+      })));
+
+    const card = dom.window.document.querySelector('[data-room-id="1"]');
+    assert.equal(card.dataset.status, 'PLAYING');
+    assert.equal(card.querySelector('[data-room-player-count]').textContent, '4');
+    assert.equal(dom.window.document.querySelector('#onlinePlayerCount').textContent, '7');
   } finally {
     dom.window.close();
   }
@@ -266,7 +251,8 @@ test('room list keeps its lobby connection when there are no room cards', () => 
 
     const sentFrames = socket.sent.map(parseSentFrame);
     assert.equal(sentFrames[1].headers.destination, '/topic/rooms/presence');
-    assert.equal(sentFrames[2].headers.destination, '/app/rooms/presence');
+    assert.equal(sentFrames[2].headers.destination, '/user/queue/rooms/presence-snapshot');
+    assert.equal(sentFrames[3].headers.destination, '/app/rooms/presence');
   } finally {
     dom.window.close();
   }
@@ -445,198 +431,6 @@ test('room list ignores a missing room response after an internal link starts na
     await new Promise(resolve => setTimeout(resolve, 0));
 
     assert.equal(dom.window.document.querySelector('[data-room-id="99"]'), null);
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('patch notes modal shows only the current version with an empty body on the first lobby visit', () => {
-  const dom = createDom(patchNotesMarkup());
-  const scheduledCallbacks = [];
-  const modalInstances = installPatchNotesModalStub(dom);
-  dom.window.setTimeout = callback => {
-    scheduledCallbacks.push(callback);
-    return scheduledCallbacks.length;
-  };
-
-  try {
-    loadScript(dom, stompSource);
-    loadScript(dom, roomListSource);
-
-    assert.equal(modalInstances.length, 1);
-    assert.equal(modalInstances[0].showCount, 0);
-    assert.equal(scheduledCallbacks.length, 1);
-    assert.equal(dom.window.document.querySelector('#patchNotesTitle').textContent, 'v0.1.0-beta');
-    assert.equal(dom.window.document.querySelector('.patch-notes-content').textContent, '');
-    assert.equal(dom.window.document.querySelector('#patchNotesDetailTitle').textContent, 'v0.1.0-beta');
-    assert.equal(dom.window.document.querySelector('.patch-notes-detail-content').textContent, '');
-    assert.ok(dom.window.document.querySelector('#patchNotesHideToday'));
-    assert.ok(dom.window.document.querySelector('[data-bs-dismiss="modal"]'));
-    assert.ok(dom.window.document.querySelector('#patchNotesDetailButton'));
-    assert.ok(dom.window.document.querySelector('#patchNotesDetailModal'));
-
-    scheduledCallbacks[0]();
-    assert.equal(modalInstances[0].showCount, 1);
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('patch notes hide preference suppresses the same version and content for the same day', () => {
-  const content = '';
-  const firstDom = createDom(patchNotesMarkup(content));
-  const firstModalInstances = installPatchNotesModalStub(firstDom);
-  let preference;
-
-  try {
-    loadScript(firstDom, stompSource);
-    loadScript(firstDom, roomListSource);
-
-    const hideToday = firstDom.window.document.querySelector('#patchNotesHideToday');
-    hideToday.checked = true;
-    firstDom.window.document
-      .querySelector('#patchNotesModal')
-      .dispatchEvent(new firstDom.window.Event('hidden.bs.modal'));
-
-    preference = JSON.parse(
-      firstDom.window.localStorage.getItem(PATCH_NOTES_STORAGE_KEY)
-    );
-    assert.equal(preference.content, 'v0.1.0-beta | v0.1.0-beta');
-    assert.match(preference.date, /^\d{4}-\d{2}-\d{2}$/);
-    assert.equal(firstModalInstances.length, 1);
-  } finally {
-    firstDom.window.close();
-  }
-
-  const secondDom = createDom(patchNotesMarkup(content));
-  const secondModalInstances = installPatchNotesModalStub(secondDom);
-  const scheduledCallbacks = [];
-  secondDom.window.setTimeout = callback => {
-    scheduledCallbacks.push(callback);
-    return scheduledCallbacks.length;
-  };
-
-  try {
-    secondDom.window.localStorage.setItem(
-      PATCH_NOTES_STORAGE_KEY,
-      JSON.stringify(preference)
-    );
-    loadScript(secondDom, stompSource);
-    loadScript(secondDom, roomListSource);
-
-    assert.equal(secondModalInstances.length, 0);
-    assert.equal(scheduledCallbacks.length, 0);
-  } finally {
-    secondDom.window.close();
-  }
-});
-
-test('patch notes detailed view opens after the summary modal closes', () => {
-  const dom = createDom(patchNotesMarkup());
-  const modalInstances = installPatchNotesModalStub(dom);
-  const scheduledCallbacks = [];
-  dom.window.setTimeout = callback => {
-    scheduledCallbacks.push(callback);
-    return scheduledCallbacks.length;
-  };
-
-  try {
-    loadScript(dom, stompSource);
-    loadScript(dom, roomListSource);
-
-    scheduledCallbacks[0]();
-    const summaryModal = modalInstances[0];
-    summaryModal.finishShowTransition();
-    dom.window.document.querySelector('#patchNotesModal').classList.add('show');
-    dom.window.document.querySelector('#patchNotesDetailButton').click();
-
-    assert.equal(summaryModal.hideCount, 1);
-    assert.equal(modalInstances.length, 2);
-    assert.equal(modalInstances[1].element.id, 'patchNotesDetailModal');
-    assert.equal(modalInstances[1].showCount, 1);
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('patch notes content changes invalidate today\'s hide preference', () => {
-  const originalContent = '기존 패치노트';
-  const originalDom = createDom(patchNotesMarkup(originalContent));
-  installPatchNotesModalStub(originalDom);
-
-  let preference;
-  try {
-    loadScript(originalDom, stompSource);
-    loadScript(originalDom, roomListSource);
-
-    const hideToday = originalDom.window.document.querySelector('#patchNotesHideToday');
-    hideToday.checked = true;
-    originalDom.window.document
-      .querySelector('#patchNotesModal')
-      .dispatchEvent(new originalDom.window.Event('hidden.bs.modal'));
-    preference = JSON.parse(
-      originalDom.window.localStorage.getItem(PATCH_NOTES_STORAGE_KEY)
-    );
-    assert.equal(preference.content, `v0.1.0-beta | ${originalContent} | v0.1.0-beta`);
-  } finally {
-    originalDom.window.close();
-  }
-
-  const updatedDom = createDom(patchNotesMarkup('업데이트된 패치노트'));
-  const updatedModalInstances = installPatchNotesModalStub(updatedDom);
-  const scheduledCallbacks = [];
-  updatedDom.window.setTimeout = callback => {
-    scheduledCallbacks.push(callback);
-    return scheduledCallbacks.length;
-  };
-
-  try {
-    updatedDom.window.localStorage.setItem(
-      PATCH_NOTES_STORAGE_KEY,
-      JSON.stringify(preference)
-    );
-    loadScript(updatedDom, stompSource);
-    loadScript(updatedDom, roomListSource);
-
-    assert.equal(updatedModalInstances.length, 1);
-    assert.equal(scheduledCallbacks.length, 1);
-    assert.equal(
-      updatedDom.window.document.querySelector('#patchNotesHideToday').checked,
-      false
-    );
-    scheduledCallbacks[0]();
-    assert.equal(updatedModalInstances[0].showCount, 1);
-
-    updatedDom.window.document
-      .querySelector('#patchNotesModal')
-      .dispatchEvent(new updatedDom.window.Event('hidden.bs.modal'));
-    assert.equal(updatedDom.window.localStorage.getItem(PATCH_NOTES_STORAGE_KEY), null);
-  } finally {
-    updatedDom.window.close();
-  }
-});
-
-test('patch notes close requested during the opening transition is retried after shown', () => {
-  const dom = createDom(patchNotesMarkup('transition-safe patch notes'));
-  const modalInstances = installPatchNotesModalStub(dom);
-  const scheduledCallbacks = [];
-  dom.window.setTimeout = callback => {
-    scheduledCallbacks.push(callback);
-    return scheduledCallbacks.length;
-  };
-
-  try {
-    loadScript(dom, stompSource);
-    loadScript(dom, roomListSource);
-
-    scheduledCallbacks[0]();
-    const modal = modalInstances[0];
-    assert.equal(modal.showCount, 1);
-    dom.window.document.querySelector('[data-bs-dismiss="modal"]').click();
-    assert.equal(modal.hideCount || 0, 0);
-
-    modal.finishShowTransition();
-    assert.equal(modal.hideCount, 1);
   } finally {
     dom.window.close();
   }

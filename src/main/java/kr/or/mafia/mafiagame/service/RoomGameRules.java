@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.random.RandomGenerator;
 
 import kr.or.mafia.mafiagame.dto.GameFaction;
+import kr.or.mafia.mafiagame.dto.GamePlayer;
 import kr.or.mafia.mafiagame.dto.GameNightAction;
 import kr.or.mafia.mafiagame.dto.GameRole;
 
@@ -196,6 +197,38 @@ public final class RoomGameRules {
         return new NightOutcome(target.userId(), false);
     }
 
+    static List<InvestigationOutcome> resolveInvestigations(
+            Collection<InvestigationInput> investigations,
+            List<GamePlayer> mafiaPlayers) {
+        List<InvestigationOutcome> outcomes = new ArrayList<>();
+        for (InvestigationInput investigation : investigations) {
+            GameNightAction action = investigation.action();
+            if (action != GameNightAction.POLICE_INVESTIGATE
+                    && action != GameNightAction.SPY_INVESTIGATE
+                    && action != GameNightAction.MEDIUM_INVESTIGATE) {
+                continue;
+            }
+            GamePlayer target = investigation.target();
+            if (!investigation.investigatorAlive() || target == null) {
+                continue;
+            }
+
+            GameFaction faction = target.role() != null && target.role().isMafiaTeam()
+                    ? GameFaction.MAFIA
+                    : GameFaction.CITIZEN;
+            boolean spyContact = action == GameNightAction.SPY_INVESTIGATE
+                    && target.role() == GameRole.MAFIA;
+            outcomes.add(new InvestigationOutcome(
+                    investigation.investigatorId(),
+                    action,
+                    target,
+                    faction,
+                    spyContact,
+                    spyContact ? List.copyOf(mafiaPlayers) : List.of()));
+        }
+        return List.copyOf(outcomes);
+    }
+
     private static Long findMafiaTarget(
             Map<Long, ? extends GameRulePlayer> players,
             Collection<? extends GameRuleNightAction> nightActions,
@@ -279,6 +312,38 @@ public final class RoomGameRules {
         }
     }
 
+    static GameNightAction validateNightAction(
+            GameRulePlayer actor,
+            GameRulePlayer target,
+            String requestedAction) {
+        if (actor == null) {
+            throw new IllegalArgumentException("게임 참가자 정보를 찾을 수 없습니다.");
+        }
+
+        GameNightAction action = GameNightAction.from(requestedAction);
+        if (actor.role() != action.requiredRole()) {
+            throw new IllegalArgumentException("현재 역할로는 선택할 수 없는 밤 행동입니다.");
+        }
+        if (action == GameNightAction.MEDIUM_INVESTIGATE) {
+            if (target == null || target.alive()) {
+                throw new IllegalArgumentException("영매는 사망한 참가자만 조사할 수 있습니다.");
+            }
+        } else {
+            if (target == null || !target.alive()) {
+                throw new IllegalArgumentException("밤 행동 대상이 유효하지 않습니다.");
+            }
+            if (action == GameNightAction.SPY_INVESTIGATE && target.userId() == actor.userId()) {
+                throw new IllegalArgumentException("스파이는 다른 참가자를 조사해야 합니다.");
+            }
+            if (action == GameNightAction.MAFIA_KILL
+                    && target.role() != null
+                    && target.role().isMafiaTeam()) {
+                throw new IllegalArgumentException("마피아는 같은 마피아팀을 제거할 수 없습니다.");
+            }
+        }
+        return action;
+    }
+
     interface GameRuleNightAction {
         GameNightAction action();
 
@@ -293,5 +358,21 @@ public final class RoomGameRules {
         NightOutcome(Long killedPlayerId, boolean protectedTarget) {
             this(killedPlayerId, protectedTarget, null);
         }
+    }
+
+    record InvestigationInput(
+            long investigatorId,
+            GameNightAction action,
+            boolean investigatorAlive,
+            GamePlayer target) {
+    }
+
+    record InvestigationOutcome(
+            long investigatorId,
+            GameNightAction action,
+            GamePlayer target,
+            GameFaction faction,
+            boolean unlockMafiaChat,
+            List<GamePlayer> mafiaPlayers) {
     }
 }

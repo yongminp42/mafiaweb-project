@@ -39,8 +39,16 @@ class WebSocketAuthorizationInterceptorTest {
     }
 
     @Test
-    void allowsAnonymousLobbyPresenceRequests() {
+    void requiresLoginForPrivateLobbyPresenceSnapshot() {
         var message = message(StompCommand.SEND, "/app/rooms/presence", null);
+
+        assertThatThrownBy(() -> interceptor.preSend(message, channel))
+                .hasMessage("로그인 후 이용해 주세요.");
+    }
+
+    @Test
+    void allowsAuthenticatedLobbyPresenceSnapshotRequest() {
+        var message = message(StompCommand.SEND, "/app/rooms/presence", () -> "player");
 
         assertThat(interceptor.preSend(message, channel)).isSameAs(message);
     }

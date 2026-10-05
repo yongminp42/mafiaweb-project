@@ -23,6 +23,9 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributesModelMap;
 import kr.or.mafia.mafiagame.domain.User;
 import kr.or.mafia.mafiagame.domain.UserStats;
 import kr.or.mafia.mafiagame.dto.GameRole;
+import kr.or.mafia.mafiagame.dto.GameRoleView;
+import kr.or.mafia.mafiagame.dto.GamePhaseView;
+import kr.or.mafia.mafiagame.dto.GamePhase;
 import kr.or.mafia.mafiagame.dto.RoomParticipant;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.RoomView;
@@ -45,10 +48,11 @@ class RoomControllerTest {
     }
 
     @Test
-    void roomListOverlaysDatabaseCountWithLivePresenceCount() {
+    void roomListKeepsOnlineUsersSeparateFromRoomParticipantCounts() {
         RoomView room = room(1L, 5);
         when(roomService.getRooms()).thenReturn(List.of(room));
         when(roomPresenceService.currentCounts()).thenReturn(Map.of(1L, 2));
+        when(roomPresenceService.currentOnlinePlayerCount()).thenReturn(6);
         ExtendedModelMap model = new ExtendedModelMap();
 
         String view = controller.roomList(model);
@@ -57,7 +61,7 @@ class RoomControllerTest {
         @SuppressWarnings("unchecked")
         List<RoomView> rooms = (List<RoomView>) model.get("rooms");
         assertThat(rooms).singleElement().extracting(RoomView::players).isEqualTo(2);
-        assertThat(model.get("onlinePlayerCount")).isEqualTo(2);
+        assertThat(model.get("onlinePlayerCount")).isEqualTo(6);
     }
 
     @Test
@@ -108,6 +112,36 @@ class RoomControllerTest {
                 .containsEntry(GameRole.SOLDIER, 1)
                 .containsEntry(GameRole.MEDIUM, 1)
                 .doesNotContainKey(GameRole.SPY);
+        @SuppressWarnings("unchecked")
+        List<GameRoleView> roleMetadata = (List<GameRoleView>) model.get("gameRoleMetadata");
+        assertThat(roleMetadata).hasSize(GameRole.values().length);
+        assertThat(roleMetadata).filteredOn(role -> role.code().equals("SPY")).singleElement()
+                .satisfies(role -> {
+                    assertThat(role.label()).isEqualTo("스파이");
+                    assertThat(role.factionLabel()).isEqualTo("마피아팀");
+                    assertThat(role.action()).isEqualTo("SPY_INVESTIGATE");
+                    assertThat(role.actionTitle()).isEqualTo("직업을 조사할 참가자");
+                    assertThat(role.targetType()).isEqualTo("ALIVE_OTHER");
+                    assertThat(role.description()).contains("마피아 채널");
+                });
+        @SuppressWarnings("unchecked")
+        List<GamePhaseView> phaseMetadata = (List<GamePhaseView>) model.get("gamePhaseMetadata");
+        assertThat(phaseMetadata).hasSize(7);
+        assertThat(phaseMetadata).filteredOn(phase -> phase.code().equals("DAY_DISCUSSION"))
+                .singleElement()
+                .satisfies(phase -> {
+                    assertThat(phase.label()).isEqualTo("낮");
+                    assertThat(phase.durationSeconds()).isEqualTo(60L);
+                    assertThat(phase.activeDurationSeconds()).isIn(
+                            GamePhase.DAY_DISCUSSION.standardDurationSeconds(),
+                            GamePhase.DAY_DISCUSSION.durationSeconds());
+                });
+        assertThat(model.get("minimumGamePlayers")).isEqualTo(4);
+        @SuppressWarnings("unchecked")
+        List<RoomController.HelpPhaseStep> helpSteps =
+                (List<RoomController.HelpPhaseStep>) model.get("gamePhaseHelpSteps");
+        assertThat(helpSteps).extracting(RoomController.HelpPhaseStep::durationSeconds)
+                .containsExactly(15L, 35L, 60L, 20L, 20L, 20L, 35L);
         verify(roomService, never()).getMemberNames(1L);
         verify(roomPresenceService, never()).currentCount(1L);
     }

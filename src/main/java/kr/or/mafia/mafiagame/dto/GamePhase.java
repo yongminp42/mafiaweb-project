@@ -29,4 +29,9 @@ public enum GamePhase {
         }
         return durationSeconds;
     }
+
+    /** Standard documented rule duration, independent of a short local test profile. */
+    public long standardDurationSeconds() {
+        return durationSeconds;
+    }
 }

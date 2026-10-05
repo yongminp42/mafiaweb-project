@@ -81,6 +81,7 @@ public class WebSocketAuthorizationInterceptor implements ChannelInterceptor {
             @NonNull StompHeaderAccessor accessor,
             @Nullable String destination) {
         if (LOBBY_SEND.equals(destination)) {
+            requirePrincipal(message, accessor);
             return;
         }
 

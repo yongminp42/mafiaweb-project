@@ -11,12 +11,15 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongConsumer;
 
 import jakarta.annotation.PreDestroy;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.lang.NonNull;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -39,37 +42,45 @@ import kr.or.mafia.mafiagame.security.PrincipalIdentity;
 
 @Service
 public class RoomGameService {
-    private static final String GAME_DESTINATION = "/topic/rooms/%d/game";
-    private static final String ROLE_DESTINATION = "/queue/game-role";
-    private static final String RESULT_DESTINATION = "/queue/game-result";
-    private static final String NIGHT_RESULT_DESTINATION = "/queue/night-result";
-    private static final String MAFIA_CHAT_DESTINATION = "/queue/mafia-chat";
-    private static final String DEAD_CHAT_DESTINATION = "/queue/dead-chat";
-    private static final String CHAT_DESTINATION = "/topic/rooms/%d/chat";
-
-    private final SimpMessagingTemplate messagingTemplate;
-    private final RoomPresenceService roomPresenceService;
+    private final RoomGameMessageService messageService;
+    private final LongConsumer gameFinishedNotifier;
     private final GameResultStatsService gameResultStatsService;
     private final GamePhaseScheduler phaseScheduler;
     private final Map<Long, GameRoom> gamesByRoom = new ConcurrentHashMap<>();
+    private final AtomicLong nextGameNumber = new AtomicLong();
+    private static final long STATISTICS_RETRY_DELAY_MILLIS = 1_000L;
 
     public RoomGameService(SimpMessagingTemplate messagingTemplate) {
-        this(messagingTemplate, null, null);
+        this(new RoomGameMessageService(messagingTemplate), (LongConsumer) ignored -> { }, null);
     }
 
     public RoomGameService(
             SimpMessagingTemplate messagingTemplate,
-            RoomPresenceService roomPresenceService) {
-        this(messagingTemplate, roomPresenceService, null);
+            ApplicationEventPublisher eventPublisher,
+            GameResultStatsService gameResultStatsService) {
+        this(
+                new RoomGameMessageService(messagingTemplate),
+                (LongConsumer) roomId -> eventPublisher.publishEvent(new RoomGameFinishedEvent(roomId)),
+                gameResultStatsService);
     }
 
     @Autowired
     public RoomGameService(
-            SimpMessagingTemplate messagingTemplate,
-            RoomPresenceService roomPresenceService,
+            RoomGameMessageService messageService,
+            ApplicationEventPublisher eventPublisher,
             GameResultStatsService gameResultStatsService) {
-        this.messagingTemplate = messagingTemplate;
-        this.roomPresenceService = roomPresenceService;
+        this(
+                messageService,
+                (LongConsumer) roomId -> eventPublisher.publishEvent(new RoomGameFinishedEvent(roomId)),
+                gameResultStatsService);
+    }
+
+    private RoomGameService(
+            RoomGameMessageService messageService,
+            LongConsumer gameFinishedNotifier,
+            GameResultStatsService gameResultStatsService) {
+        this.messageService = messageService;
+        this.gameFinishedNotifier = gameFinishedNotifier;
         this.gameResultStatsService = gameResultStatsService;
         this.phaseScheduler = new GamePhaseScheduler();
     }
@@ -86,7 +97,7 @@ public class RoomGameService {
             throw new RoomWebSocketException("게임 시작에는 참가자가 필요합니다.");
         }
 
-        GameRoom game = new GameRoom(roomId);
+        GameRoom game = new GameRoom(roomId, nextGameNumber.incrementAndGet());
         for (RoomParticipant participant : participants) {
             game.players.putIfAbsent(
                     participant.userId(),
@@ -104,8 +115,10 @@ public class RoomGameService {
             List<RoleDelivery> roleDeliveries;
             game.lock.lock();
             try {
-                // 같은 방에서 이전 게임의 타이머가 남아 있을 수 있으므로 먼저 취소한다.
-                phaseScheduler.cancel(roomId);
+                GameRoom previousGame = gamesByRoom.get(roomId);
+                if (previousGame != null) {
+                    phaseScheduler.cancel(roomId, previousGame.gameId);
+                }
                 gamesByRoom.put(roomId, game);
                 moveTo(game, GamePhase.ROLE_ASSIGNMENT, System.currentTimeMillis(),
                         "본인의 역할을 확인해 주세요.");
@@ -121,7 +134,7 @@ public class RoomGameService {
             broadcastRoleAssignments(roleDeliveries);
         } catch (RuntimeException | Error startFailure) {
             if (gamesByRoom.remove(roomId, game)) {
-                phaseScheduler.cancel(roomId);
+                phaseScheduler.cancel(roomId, game.gameId);
             }
             throw startFailure;
         }
@@ -132,6 +145,10 @@ public class RoomGameService {
     }
 
     public void broadcastCurrentState(long roomId, Principal principal) {
+        broadcastCurrentState(roomId, principal, null);
+    }
+
+    public void broadcastCurrentState(long roomId, Principal principal, String sessionId) {
         RoomGameState state;
         GameRoleAssignment roleAssignment = null;
         GameResult gameResult = null;
@@ -156,7 +173,8 @@ public class RoomGameService {
                                 && player.role != null
                                 && Objects.equals(assignedPrincipalName, principalName)) {
                             roleAssignment = toRoleAssignment(game, player);
-                            if (game.phase == GamePhase.FINISHED && game.winningFaction != null) {
+                            if (game.phase == GamePhase.FINISHED && game.statisticsRecorded
+                                    && game.winningFaction != null) {
                                 gameResult = toGameResult(game, player);
                             }
                         }
@@ -168,19 +186,45 @@ public class RoomGameService {
         }
 
         if (state != null) {
-            broadcast(state);
+            if (principalName == null || principalName.isBlank()) {
+                broadcast(state);
+            } else {
+                if (sessionId == null || sessionId.isBlank()) {
+                    messageService.sendGameState(principalName, state);
+                } else {
+                    messageService.sendGameState(principalName, state, sessionId);
+                }
+            }
         }
         if (roleAssignment != null && principalName != null) {
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    ROLE_DESTINATION,
-                    roleAssignment);
+            if (sessionId == null || sessionId.isBlank()) {
+                messageService.sendRoleAssignment(principalName, roleAssignment);
+            } else {
+                messageService.sendRoleAssignment(principalName, roleAssignment, sessionId);
+            }
         }
         if (gameResult != null && principalName != null) {
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    RESULT_DESTINATION,
-                    gameResult);
+            if (sessionId == null || sessionId.isBlank()) {
+                messageService.sendGameResult(principalName, gameResult);
+            } else {
+                messageService.sendGameResult(principalName, gameResult, sessionId);
+            }
+        }
+    }
+
+    /** Releases retained results and timers only after the room row was deleted successfully. */
+    void forgetDeletedRoom(long roomId) {
+        GameRoom game = gamesByRoom.get(roomId);
+        if (game == null) {
+            return;
+        }
+        game.lock.lock();
+        try {
+            if (gamesByRoom.remove(roomId, game)) {
+                phaseScheduler.cancel(roomId, game.gameId);
+            }
+        } finally {
+            game.lock.unlock();
         }
     }
 
@@ -212,6 +256,9 @@ public class RoomGameService {
             // 행동 검증과 기록을 같은 잠금 안에서 수행해 중복 제출과 타이머 경계의 경쟁 상태를 막는다.
             if (!isCurrentGame(game)) {
                 throw new RoomWebSocketException("게임 세션이 변경되었습니다.");
+            }
+            if (game.winningFaction != null) {
+                throw new RoomWebSocketException("게임 결과를 저장하고 있습니다. 잠시 후 다시 시도해 주세요.");
             }
             previousPhase = game.phase;
             if (game.phase == GamePhase.FINISHED) {
@@ -266,8 +313,7 @@ public class RoomGameService {
         broadcast(state);
         broadcastPhaseSystemMessage(previousPhase, state);
         if (confirmedRole != null) {
-            messagingTemplate.convertAndSendToUser(principalName, ROLE_DESTINATION,
-                    confirmedRole);
+            messageService.sendRoleAssignment(principalName, confirmedRole);
         }
     }
 
@@ -290,40 +336,16 @@ public class RoomGameService {
             if (!isCurrentGame(game)) {
                 throw new RoomWebSocketException("게임 세션이 변경되었습니다.");
             }
-            if (game.phase == GamePhase.FINISHED) {
-                if (channel != ChatChannel.PUBLIC) {
-                    throw new RoomWebSocketException("게임이 종료되어 전체 채널만 사용할 수 있습니다.");
-                }
-                return;
-            }
             GamePlayerState player = game.players.get(userId);
-            if (player == null) {
-                throw new RoomWebSocketException("게임 참가자 정보를 찾을 수 없습니다.");
-            }
-            if (game.phase == GamePhase.ROLE_ASSIGNMENT) {
-                throw new RoomWebSocketException("역할 확인 중에는 채팅할 수 없습니다.");
-            }
-            if (channel == ChatChannel.DEAD) {
-                if (!player.alive || player.role == GameRole.MEDIUM) {
-                    return;
-                }
-                throw new RoomWebSocketException("사망자 채널을 사용할 수 없습니다.");
-            }
-            if (!player.alive) {
-                if (channel == ChatChannel.MAFIA) {
-                    throw new RoomWebSocketException("사망한 참가자는 마피아 채널을 사용할 수 없습니다.");
-                }
-                return;
-            }
-            if (channel == ChatChannel.MAFIA && !canUseMafiaChat(player)) {
-                throw new RoomWebSocketException("마피아 채팅을 사용할 수 없습니다.");
-            }
-            if (game.phase == GamePhase.FINAL_DEFENSE && channel == ChatChannel.PUBLIC
-                    && !Objects.equals(game.nominatedUserId, userId)) {
-                throw new RoomWebSocketException("최종 변론 중에는 지목된 참가자만 전체 채팅을 할 수 있습니다.");
-            }
-            if (game.phase == GamePhase.NIGHT && channel == ChatChannel.PUBLIC) {
-                throw new RoomWebSocketException("밤에는 마피아 채널만 사용할 수 있습니다.");
+            String error = RoomGameChatPolicy.validationError(
+                    game.phase,
+                    game.winningFaction != null,
+                    channel,
+                    chatMember(player, null),
+                    game.nominatedUserId,
+                    userId);
+            if (error != null) {
+                throw new RoomWebSocketException(error);
             }
         } finally {
             game.lock.unlock();
@@ -346,18 +368,11 @@ public class RoomGameService {
         }
         game.lock.lock();
         try {
-            if (!isCurrentGame(game) || game.phase == GamePhase.FINISHED) {
+            if (!isCurrentGame(game) || game.phase == GamePhase.FINISHED
+                    || game.winningFaction != null) {
                 return;
             }
-            for (Map.Entry<Long, String> entry : game.principalNames.entrySet()) {
-                GamePlayerState player = game.players.get(entry.getKey());
-                if (player != null
-                        && canUseMafiaChat(player)
-                        && entry.getValue() != null
-                        && !entry.getValue().isBlank()) {
-                    recipients.add(entry.getValue());
-                }
-            }
+            recipients.addAll(RoomGameChatPolicy.mafiaChatRecipients(chatMembers(game)));
         } finally {
             game.lock.unlock();
         }
@@ -366,10 +381,7 @@ public class RoomGameService {
             if (principalName == null) {
                 continue;
             }
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    MAFIA_CHAT_DESTINATION,
-                    message);
+            messageService.sendMafiaChat(principalName, message);
         }
     }
 
@@ -389,14 +401,15 @@ public class RoomGameService {
         }
         game.lock.lock();
         try {
-            if (!isCurrentGame(game) || game.phase == GamePhase.FINISHED) {
+            if (!isCurrentGame(game) || game.phase == GamePhase.FINISHED
+                    || game.winningFaction != null) {
                 return;
             }
             GamePlayerState sender = game.players.get(senderId);
-            if (sender == null || (sender.alive && sender.role != GameRole.MEDIUM)) {
+            if (!RoomGameChatPolicy.canSendDeadChat(chatMember(sender, null))) {
                 return;
             }
-            recipients.addAll(deadChatRecipients(game));
+            recipients.addAll(RoomGameChatPolicy.deadChatRecipients(chatMembers(game)));
         } finally {
             game.lock.unlock();
         }
@@ -405,10 +418,7 @@ public class RoomGameService {
             if (principalName == null || principalName.isBlank()) {
                 continue;
             }
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    DEAD_CHAT_DESTINATION,
-                    message);
+            messageService.sendDeadChat(principalName, message);
         }
     }
 
@@ -426,9 +436,7 @@ public class RoomGameService {
         boolean finishedGame = false;
         GameRoom game = gamesByRoom.get(message.roomId());
         if (game == null) {
-            messagingTemplate.convertAndSend(
-                    formatDestination(CHAT_DESTINATION, message.roomId()),
-                    message);
+            messageService.broadcastRoomChat(message);
             return;
         }
 
@@ -439,18 +447,16 @@ public class RoomGameService {
             }
             GamePlayerState sender = game.players.get(senderId);
             deadSender = sender != null && !sender.alive;
-            finishedGame = game.phase == GamePhase.FINISHED;
+            finishedGame = game.phase == GamePhase.FINISHED || game.winningFaction != null;
             if (deadSender) {
-                deadRecipients.addAll(deadChatRecipients(game));
+                deadRecipients.addAll(RoomGameChatPolicy.deadChatRecipients(chatMembers(game)));
             }
         } finally {
             game.lock.unlock();
         }
 
-        if (!deadSender || finishedGame) {
-            messagingTemplate.convertAndSend(
-                    formatDestination(CHAT_DESTINATION, message.roomId()),
-                    message);
+        if (RoomGameChatPolicy.publicMessageUsesRoomTopic(deadSender, finishedGame)) {
+            messageService.broadcastRoomChat(message);
             return;
         }
 
@@ -458,32 +464,28 @@ public class RoomGameService {
             if (principalName == null) {
                 continue;
             }
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    DEAD_CHAT_DESTINATION,
-                    message);
+            messageService.sendDeadChat(principalName, message);
         }
     }
 
-    private static boolean canUseMafiaChat(GamePlayerState player) {
-        return player != null
-                && player.alive
-                && (player.role == GameRole.MAFIA
-                        || (player.role == GameRole.SPY && player.mafiaChatUnlocked));
-    }
-
-    private static List<String> deadChatRecipients(GameRoom game) {
-        List<String> recipients = new ArrayList<>();
+    private List<RoomGameChatPolicy.Member> chatMembers(GameRoom game) {
+        List<RoomGameChatPolicy.Member> members = new ArrayList<>();
         for (Map.Entry<Long, String> entry : game.principalNames.entrySet()) {
             GamePlayerState player = game.players.get(entry.getKey());
-            if (player != null
-                    && (!player.alive || player.role == GameRole.MEDIUM)
-                    && entry.getValue() != null
-                    && !entry.getValue().isBlank()) {
-                recipients.add(entry.getValue());
+            if (player != null) {
+                members.add(chatMember(player, entry.getValue()));
             }
         }
-        return recipients;
+        return List.copyOf(members);
+    }
+
+    private static RoomGameChatPolicy.Member chatMember(GamePlayerState player, String principalName) {
+        return player == null ? null : new RoomGameChatPolicy.Member(
+                player.userId,
+                principalName,
+                player.alive,
+                player.role,
+                player.mafiaChatUnlocked);
     }
 
     public boolean canAccessMafiaChat(long roomId, long userId) {
@@ -497,7 +499,7 @@ public class RoomGameService {
             return isCurrentGame(game)
                     && game.phase != GamePhase.FINISHED
                     && player != null
-                    && canUseMafiaChat(player);
+                    && RoomGameChatPolicy.canUseMafiaChat(chatMember(player, null));
         } finally {
             game.lock.unlock();
         }
@@ -575,8 +577,8 @@ public class RoomGameService {
         broadcast(state);
         broadcastPhaseSystemMessage(previousPhase, state);
         broadcastGameResults(resultDeliveries);
-        if (state.gameOver() && roomPresenceService != null) {
-            roomPresenceService.resetAfterGame(roomId);
+        if (state.gameOver()) {
+            gameFinishedNotifier.accept(roomId);
         }
     }
 
@@ -627,33 +629,12 @@ public class RoomGameService {
             throw new RoomWebSocketException("이번 밤 행동을 이미 제출했습니다.");
         }
 
+        GamePlayerState target = game.players.get(request.targetUserId());
         GameNightAction action;
         try {
-            action = GameNightAction.from(request.action());
+            action = RoomGameRules.validateNightAction(actor, target, request.action());
         } catch (IllegalArgumentException exception) {
             throw new RoomWebSocketException(exception.getMessage());
-        }
-        if (actor.role != action.requiredRole()) {
-            throw new RoomWebSocketException("현재 역할로는 선택할 수 없는 밤 행동입니다.");
-        }
-
-        GamePlayerState target = game.players.get(request.targetUserId());
-        if (action == GameNightAction.MEDIUM_INVESTIGATE) {
-            if (target == null || target.alive) {
-                throw new RoomWebSocketException("영매는 사망한 참가자만 조사할 수 있습니다.");
-            }
-        } else {
-            if (target == null || !target.alive) {
-                throw new RoomWebSocketException("밤 행동 대상이 유효하지 않습니다.");
-            }
-            if (action == GameNightAction.SPY_INVESTIGATE && target.userId == actorId) {
-                throw new RoomWebSocketException("스파이는 다른 참가자를 조사해야 합니다.");
-            }
-            if (action == GameNightAction.MAFIA_KILL
-                    && target.role != null
-                    && target.role.isMafiaTeam()) {
-                throw new RoomWebSocketException("마피아는 같은 마피아팀을 제거할 수 없습니다.");
-            }
         }
 
         // 마피아 제거·의사 보호·경찰 조사는 밤 정산 시점에 함께 확정한다.
@@ -680,30 +661,32 @@ public class RoomGameService {
                 return;
             }
             previousPhase = game.phase;
-            phaseScheduler.complete(game.roomId);
             long now = System.currentTimeMillis();
-            if (now < game.phaseEndsAt) {
+            if (game.winningFaction != null && !game.statisticsRecorded) {
+                // Retry completion before checking the previous phase deadline. A failed
+                // persistence attempt must not replay that phase's resolution.
+                persistGameStatistics(game);
+                moveTo(game, GamePhase.FINISHED, now, game.winningFaction.label() + " 승리!");
+            } else if (now < game.phaseEndsAt) {
                 // 이전 예약이 조금 일찍 실행됐으면 남은 시간만큼 다시 예약한다.
                 scheduleNextPhase(game);
                 return;
-            }
-
-            // 타이머 콜백은 현재 페이즈의 종료 시점에서 다음 페이즈와 결과를 확정한다.
-            switch (game.phase) {
-                case ROLE_ASSIGNMENT -> moveTo(game, GamePhase.NIGHT, now,
-                        "첫 밤이 시작되었습니다.");
-                case DAY_DISCUSSION -> moveTo(
-                        game,
-                        GamePhase.NOMINATION_VOTE,
-                        now,
-                        "지목할 참가자를 선택해 주세요.");
-                case NOMINATION_VOTE -> moveAfterNominationVote(game, now);
-                case FINAL_DEFENSE -> moveTo(game, GamePhase.EXECUTION_VOTE, now,
-                        "지목된 참가자를 처형할지 투표해 주세요.");
-                case EXECUTION_VOTE -> moveAfterExecutionVote(game, now);
-                case NIGHT -> nightDeliveries = moveAfterNight(game, now);
-                case FINISHED -> {
-                    // 종료된 게임은 다음 페이즈로 진행하지 않는다.
+            } else {
+                // 타이머 콜백은 현재 페이즈의 종료 시점에서 다음 페이즈와 결과를 확정한다.
+                switch (game.phase) {
+                    case ROLE_ASSIGNMENT -> moveTo(game, GamePhase.NIGHT, now,
+                            "첫 밤이 시작되었습니다.");
+                    case DAY_DISCUSSION -> moveTo(
+                            game,
+                            GamePhase.NOMINATION_VOTE,
+                            now,
+                            "지목할 참가자를 선택해 주세요.");
+                    case NOMINATION_VOTE -> moveAfterNominationVote(game, now);
+                    case FINAL_DEFENSE -> moveTo(game, GamePhase.EXECUTION_VOTE, now,
+                            "지목된 참가자를 처형할지 투표해 주세요.");
+                    case EXECUTION_VOTE -> moveAfterExecutionVote(game, now);
+                    case NIGHT -> nightDeliveries = moveAfterNight(game, now);
+                    case FINISHED -> persistGameStatistics(game);
                 }
             }
 
@@ -718,6 +701,9 @@ public class RoomGameService {
             game.lock.unlock();
         }
 
+        if (!isCurrentGame(game)) {
+            return;
+        }
         if (state != null) {
             broadcast(state);
             broadcastPhaseSystemMessage(previousPhase, state);
@@ -725,8 +711,8 @@ public class RoomGameService {
         broadcastInvestigationResults(nightDeliveries.investigationDeliveries());
         broadcastSpyContactMessages(nightDeliveries.spyContactDeliveries());
         broadcastGameResults(resultDeliveries);
-        if (state != null && state.gameOver() && roomPresenceService != null) {
-            roomPresenceService.resetAfterGame(game.roomId);
+        if (state != null && state.gameOver()) {
+            gameFinishedNotifier.accept(game.roomId);
         }
     }
 
@@ -804,23 +790,48 @@ public class RoomGameService {
     }
 
     private void finishGame(GameRoom game, long now, GameFaction winner) {
-        if (gameResultStatsService != null) {
-            List<GameResultStatsService.PlayerOutcome> outcomes = game.players.values().stream()
-                    .map(player -> {
-                        boolean mafiaTeam = player.role != null && player.role.isMafiaTeam();
-                        boolean won = (winner == GameFaction.MAFIA) == mafiaTeam;
-                        return new GameResultStatsService.PlayerOutcome(player.userId, won);
-                    })
-                    .toList();
-            gameResultStatsService.recordCompletedGame(game.gameId, game.roomId, winner, outcomes);
+        if (game.winningFaction == null) {
+            game.winningFaction = winner;
         }
-        game.winningFaction = winner;
-        moveTo(game, GamePhase.FINISHED, now, winner.label() + " 승리!");
+        persistGameStatistics(game);
+        if (game.phase != GamePhase.FINISHED) {
+            moveTo(game, GamePhase.FINISHED, now, game.winningFaction.label() + " 승리!");
+        }
+    }
+
+    private void persistGameStatistics(GameRoom game) {
+        if (gameResultStatsService == null || game.statisticsRecorded) {
+            game.statisticsRecorded = true;
+            phaseScheduler.complete(game.roomId, game.gameId);
+            return;
+        }
+
+        List<GameResultStatsService.PlayerOutcome> outcomes = game.players.values().stream()
+                .map(player -> {
+                    boolean mafiaTeam = player.role != null && player.role.isMafiaTeam();
+                    boolean won = (game.winningFaction == GameFaction.MAFIA) == mafiaTeam;
+                    return new GameResultStatsService.PlayerOutcome(player.userId, won);
+                })
+                .toList();
+        try {
+            gameResultStatsService.recordCompletedGame(
+                    game.gameId, game.roomId, game.winningFaction, outcomes);
+            game.statisticsRecorded = true;
+            phaseScheduler.complete(game.roomId, game.gameId);
+        } catch (RuntimeException failure) {
+            phaseScheduler.scheduleRetry(
+                    game.roomId,
+                    game.gameId,
+                    STATISTICS_RETRY_DELAY_MILLIS,
+                    () -> advancePhase(game));
+            throw failure;
+        }
     }
 
     private void moveTo(GameRoom game, GamePhase phase, long now, String message) {
         // 페이즈 전환 시 새 페이즈에서만 유효한 투표와 행동을 초기화한다.
         game.phase = phase;
+        game.phaseSequence++;
         game.phaseEndsAt = now + phase.durationSeconds() * 1_000L;
         game.message = message;
         if (phase == GamePhase.ROLE_ASSIGNMENT) {
@@ -852,7 +863,7 @@ public class RoomGameService {
     private void scheduleNextPhase(GameRoom game) {
         // 방마다 하나의 타이머만 유지해 이전 페이즈 콜백이 중복 실행되지 않게 한다.
         long delay = Math.max(1L, game.phaseEndsAt - System.currentTimeMillis());
-        phaseScheduler.schedule(game.roomId, delay, () -> advancePhase(game));
+        phaseScheduler.schedule(game.roomId, game.gameId, delay, () -> advancePhase(game));
     }
 
     private boolean isCurrentGame(GameRoom game) {
@@ -863,8 +874,9 @@ public class RoomGameService {
         // 공개 상태에는 역할을 포함하지 않는다. 역할과 결과는 개인 큐에서 별도로 전달한다.
         List<GamePlayer> players = new ArrayList<>(game.players.size());
         int eligibleVoters = 0;
+        boolean publishFinished = game.phase == GamePhase.FINISHED && game.statisticsRecorded;
         for (GamePlayerState player : game.players.values()) {
-            GameRole publicRole = game.phase == GamePhase.FINISHED ? player.role : null;
+            GameRole publicRole = publishFinished ? player.role : null;
             players.add(new GamePlayer(player.userId, player.nickname, player.alive, publicRole));
             if (player.alive) {
                 eligibleVoters++;
@@ -891,78 +903,21 @@ public class RoomGameService {
                 submittedVotes,
                 eligibleVoters,
                 game.message,
-                game.phase == GamePhase.FINISHED,
-                game.winningFaction == null ? null : game.winningFaction.name());
+                publishFinished,
+                publishFinished && game.winningFaction != null ? game.winningFaction.name() : null,
+                game.gameId,
+                game.gameNumber,
+                game.phaseSequence,
+                ++game.stateVersion,
+                game.winningFaction != null && !game.statisticsRecorded);
     }
 
     private void broadcastPhaseSystemMessage(GamePhase previousPhase, RoomGameState state) {
-        if (state == null || state.phase() == null
-                || (previousPhase != null && previousPhase.name().equals(state.phase()))) {
-            return;
-        }
-
-        messagingTemplate.convertAndSend(
-                formatDestination(CHAT_DESTINATION, state.roomId()),
-                ChatMessage.system(state.roomId(), phaseSystemMessage(state)));
-    }
-
-    private static String phaseSystemMessage(RoomGameState state) {
-        String title;
-        String guidance;
-        switch (state.phase()) {
-            case "ROLE_ASSIGNMENT" -> {
-                title = "역할 확인";
-                guidance = "각자에게 전달된 역할을 확인하고 역할 확인 완료를 눌러 주세요. "
-                        + "자신의 역할은 다른 참가자에게 공개하지 마세요.";
-            }
-            case "DAY_DISCUSSION" -> {
-                title = "낮 토론";
-                guidance = "생존자들은 자유롭게 토론하세요. 밤의 결과와 참가자들의 발언을 근거로 "
-                        + "마피아를 추리합니다. 시간이 끝나면 지목 투표가 시작됩니다.";
-            }
-            case "NOMINATION_VOTE" -> {
-                title = "지목 투표";
-                guidance = "살아있는 참가자 중 의심되는 한 명을 지목하세요. 최다 득표자가 최종 변론을 하며, "
-                        + "동률이면 처형 없이 밤으로 넘어갑니다.";
-            }
-            case "FINAL_DEFENSE" -> {
-                title = "최종 변론";
-                guidance = "지목된 참가자만 전체 채널에서 최종 변론을 할 수 있습니다. "
-                        + "다른 생존자는 변론을 들은 뒤 처형 여부를 판단하세요.";
-            }
-            case "EXECUTION_VOTE" -> {
-                title = "처형 투표";
-                guidance = "지목된 참가자를 처형할지 찬반 투표하세요. 지목된 참가자는 투표할 수 없으며, "
-                        + "찬성이 반대보다 많으면 처형됩니다.";
-            }
-            case "NIGHT" -> {
-                title = "밤";
-                guidance = "밤 행동을 제출하세요. 마피아는 제거, 스파이는 직업 조사, 의사는 보호, "
-                        + "경찰은 진영 조사, 영매사는 사망자 직업 조사를 선택합니다. "
-                        + "군인은 마피아 공격을 한 번 막을 수 있고, 시민은 행동 없이 기다립니다. "
-                        + "역할별 밤 행동은 한 번만 제출할 수 있습니다.";
-            }
-            case "FINISHED" -> {
-                title = "게임 종료";
-                guidance = "게임이 종료되었습니다. 공개된 역할과 승리 진영을 확인하고 다음 게임을 준비하세요.";
-            }
-            default -> {
-                title = "게임 안내";
-                guidance = "현재 게임 진행 상황을 확인해 주세요.";
-            }
-        }
-
-        String transition = state.message();
-        if (transition == null || transition.isBlank()) {
-            transition = title + " 페이즈가 시작되었습니다.";
-        }
-        return "【" + title + " 안내】\n" + transition + "\n" + guidance;
+        messageService.broadcastPhaseNotice(previousPhase, state);
     }
 
     private void broadcast(RoomGameState state) {
-        messagingTemplate.convertAndSend(
-                formatDestination(GAME_DESTINATION, state.roomId()),
-                state);
+        messageService.broadcastGameState(state);
     }
 
     private List<RoleDelivery> roleDeliveries(GameRoom game) {
@@ -981,13 +936,15 @@ public class RoomGameService {
     }
 
     private GameRoleAssignment toRoleAssignment(GameRoom game, GamePlayerState player) {
-        return new GameRoleAssignment(
+        return RoomGameMessageFactory.roleAssignment(
                 game.roomId,
-                player.role.name(),
-                player.role.label(),
+                player.role,
                 game.confirmedRoleUserIds.contains(player.userId),
                 player.mafiaChatUnlocked,
-                mafiaTeammates(game, player));
+                mafiaTeammates(game, player),
+                game.gameId,
+                game.gameNumber,
+                ++game.roleVersion);
     }
 
     private List<String> mafiaTeammates(GameRoom game, GamePlayerState player) {
@@ -1003,17 +960,18 @@ public class RoomGameService {
     }
 
     private GameResult toGameResult(GameRoom game, GamePlayerState player) {
-        return new GameResult(
+        return RoomGameMessageFactory.gameResult(
                 game.roomId,
-                game.winningFaction.name(),
-                game.winningFaction.label(),
-                player.role.name(),
-                player.role.label(),
-                player.alive);
+                game.winningFaction,
+                player.role,
+                player.alive,
+                game.gameId,
+                game.gameNumber);
     }
 
     private List<GameResultDelivery> gameResultDeliveries(GameRoom game) {
-        if (game.winningFaction == null) {
+        if (game.winningFaction == null || !game.statisticsRecorded
+                || game.phase != GamePhase.FINISHED) {
             return List.of();
         }
 
@@ -1038,10 +996,7 @@ public class RoomGameService {
             if (principalName == null || assignment == null) {
                 continue;
             }
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    ROLE_DESTINATION,
-                    assignment);
+            messageService.sendRoleAssignment(principalName, assignment);
         }
     }
 
@@ -1052,64 +1007,53 @@ public class RoomGameService {
             if (principalName == null || result == null) {
                 continue;
             }
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    RESULT_DESTINATION,
-                    result);
+            messageService.sendGameResult(principalName, result);
         }
     }
 
     private NightDeliveries buildInvestigationDeliveries(GameRoom game) {
         List<InvestigationDelivery> investigationDeliveries = new ArrayList<>();
         List<SpyContactDelivery> spyContactDeliveries = new ArrayList<>();
+        List<RoomGameRules.InvestigationInput> investigationInputs = new ArrayList<>();
         for (NightAction action : game.nightActions.values()) {
-            if (action.action != GameNightAction.POLICE_INVESTIGATE
-                    && action.action != GameNightAction.SPY_INVESTIGATE
-                    && action.action != GameNightAction.MEDIUM_INVESTIGATE) {
-                continue;
-            }
-
             GamePlayerState investigator = game.players.get(action.actorId);
             GamePlayerState target = game.players.get(action.targetUserId);
-            String principalName = game.principalNames.get(action.actorId);
-            if (investigator == null
-                    || !investigator.alive
-                    || target == null
-                    || principalName == null
-                    || principalName.isBlank()) {
+            investigationInputs.add(new RoomGameRules.InvestigationInput(
+                    action.actorId,
+                    action.action,
+                    investigator != null && investigator.alive,
+                    target == null ? null : new GamePlayer(
+                            target.userId,
+                            target.nickname,
+                            target.alive,
+                            target.role)));
+        }
+
+        List<RoomGameRules.InvestigationOutcome> outcomes = RoomGameRules.resolveInvestigations(
+                investigationInputs,
+                mafiaPlayers(game));
+        for (RoomGameRules.InvestigationOutcome outcome : outcomes) {
+            String principalName = game.principalNames.get(outcome.investigatorId());
+            if (principalName == null || principalName.isBlank()) {
                 continue;
             }
 
-            GameFaction faction = target.role != null && target.role.isMafiaTeam()
-                    ? GameFaction.MAFIA
-                    : GameFaction.CITIZEN;
-            GameInvestigationResult result;
-            if (action.action == GameNightAction.POLICE_INVESTIGATE) {
-                result = new GameInvestigationResult(
-                        game.roomId,
-                        target.userId,
-                        target.nickname,
-                        faction.name(),
-                        faction.investigationLabel());
-            } else {
-                result = new GameInvestigationResult(
-                        game.roomId,
-                        target.userId,
-                        target.nickname,
-                        faction.name(),
-                        faction.investigationLabel(),
-                        target.role == null ? null : target.role.name(),
-                        target.role == null ? null : target.role.label(),
-                        action.action == GameNightAction.SPY_INVESTIGATE
-                                && target.role == GameRole.MAFIA
-                                        ? mafiaPlayers(game)
-                                        : null);
+            GamePlayerState investigator = game.players.get(outcome.investigatorId());
+            if (outcome.unlockMafiaChat()) {
+                if (investigator != null) {
+                    // GamePlayerState is protected by GameRoom.lock throughout phase settlement.
+                    investigator.mafiaChatUnlocked = true;
+                }
             }
-            investigationDeliveries.add(new InvestigationDelivery(principalName, result));
-
-            if (action.action == GameNightAction.SPY_INVESTIGATE
-                    && target.role == GameRole.MAFIA) {
-                investigator.mafiaChatUnlocked = true;
+            investigationDeliveries.add(new InvestigationDelivery(
+                    principalName,
+                    RoomGameMessageFactory.investigationResult(
+                            game.roomId,
+                            outcome,
+                            game.gameId,
+                            game.gameNumber,
+                            game.phaseSequence)));
+            if (outcome.unlockMafiaChat() && investigator != null) {
                 spyContactDeliveries.add(new SpyContactDelivery(
                         game.roomId,
                         investigator.nickname));
@@ -1141,28 +1085,16 @@ public class RoomGameService {
             if (principalName == null || result == null) {
                 continue;
             }
-            messagingTemplate.convertAndSendToUser(
-                    principalName,
-                    NIGHT_RESULT_DESTINATION,
-                    result);
+            messageService.sendInvestigationResult(principalName, result);
         }
     }
 
     private void broadcastSpyContactMessages(List<SpyContactDelivery> deliveries) {
         for (SpyContactDelivery delivery : deliveries) {
-            broadcastMafiaChat(ChatMessage.system(
+            broadcastMafiaChat(RoomGameMessageFactory.spyContactNotice(
                     delivery.roomId(),
-                    delivery.nickname() + "님이 마피아를 찾아 접선했습니다. 이제 마피아 채널을 사용할 수 있습니다.",
-                    ChatChannel.MAFIA));
+                    delivery.nickname()));
         }
-    }
-
-    private static @NonNull String formatDestination(String template, long roomId) {
-        String destination = template.formatted(roomId);
-        if (destination == null) {
-            throw new IllegalStateException("WebSocket destination must not be null.");
-        }
-        return destination;
     }
 
     @PreDestroy
@@ -1170,9 +1102,26 @@ public class RoomGameService {
         phaseScheduler.close();
     }
 
+    int retainedGameCount() {
+        return gamesByRoom.size();
+    }
+
+    int pendingPhaseTaskCount() {
+        return phaseScheduler.pendingTaskCount();
+    }
+
+    int queuedTimerTaskCount() {
+        return phaseScheduler.queuedTimerTaskCount();
+    }
+
+    int queuedPhaseWorkCount() {
+        return phaseScheduler.queuedPhaseWorkCount();
+    }
+
     private static final class GameRoom {
         private final ReentrantLock lock = new ReentrantLock();
         private final String gameId = UUID.randomUUID().toString();
+        private final long gameNumber;
         private final long roomId;
         private final Map<Long, GamePlayerState> players = new LinkedHashMap<>();
         private final Map<Long, String> principalNames = new HashMap<>();
@@ -1185,9 +1134,14 @@ public class RoomGameService {
         private Long nominatedUserId;
         private String message;
         private GameFaction winningFaction;
+        private long phaseSequence;
+        private long stateVersion;
+        private long roleVersion;
+        private boolean statisticsRecorded;
 
-        private GameRoom(long roomId) {
+        private GameRoom(long roomId, long gameNumber) {
             this.roomId = roomId;
+            this.gameNumber = gameNumber;
         }
     }
 

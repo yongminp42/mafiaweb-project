@@ -1,3 +1,6 @@
+export const E2E_BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080';
+export const E2E_PASSWORD = process.env.E2E_PASSWORD || 'MafiaTest2026!';
+
 const PROFILE_DEFINITIONS = Object.freeze({
   smoke: Object.freeze({
     playerCounts: Object.freeze([4]),
@@ -11,8 +14,10 @@ const PROFILE_DEFINITIONS = Object.freeze({
     trace: 'retain-on-failure',
     captureScreenshots: false,
     captureCoreVideo: true,
-    captureVideo: false,
+    captureVideo: true,
     runChatScroll: false,
+    verifyNightTheme: true,
+    verifyNightDeadBadge: true,
     coreTimeoutMs: 5 * 60 * 1000
   }),
   regression: Object.freeze({
@@ -27,8 +32,10 @@ const PROFILE_DEFINITIONS = Object.freeze({
     trace: 'retain-on-failure',
     captureScreenshots: true,
     captureCoreVideo: true,
-    captureVideo: false,
+    captureVideo: true,
     runChatScroll: true,
+    verifyNightTheme: true,
+    verifyNightDeadBadge: true,
     coreTimeoutMs: 12 * 60 * 1000
   }),
   full: Object.freeze({
@@ -45,6 +52,8 @@ const PROFILE_DEFINITIONS = Object.freeze({
     captureCoreVideo: true,
     captureVideo: true,
     runChatScroll: true,
+    verifyNightTheme: true,
+    verifyNightDeadBadge: true,
     coreTimeoutMs: 20 * 60 * 1000
   })
 });
@@ -163,6 +172,14 @@ export function shouldCaptureVideo() {
 
 export function shouldCaptureCoreGameplayVideo() {
   return PROFILE_CONFIG.captureCoreVideo;
+}
+
+export function shouldVerifyNightTheme() {
+  return PROFILE_CONFIG.verifyNightTheme;
+}
+
+export function shouldVerifyNightDeadBadge() {
+  return PROFILE_CONFIG.verifyNightDeadBadge;
 }
 
 export function usesCenteredRoomLayout() {
