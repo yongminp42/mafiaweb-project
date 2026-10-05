@@ -39,11 +39,17 @@ class WebSocketAuthorizationInterceptorTest {
     }
 
     @Test
-    void requiresLoginForPrivateLobbyPresenceSnapshot() {
+    void allowsAnonymousLobbySnapshotSubscription() {
+        var message = message(StompCommand.SUBSCRIBE, "/user/queue/rooms/presence-snapshot", null);
+
+        assertThat(interceptor.preSend(message, channel)).isSameAs(message);
+    }
+
+    @Test
+    void allowsAnonymousLobbyPresenceSnapshotRequest() {
         var message = message(StompCommand.SEND, "/app/rooms/presence", null);
 
-        assertThatThrownBy(() -> interceptor.preSend(message, channel))
-                .hasMessage("로그인 후 이용해 주세요.");
+        assertThat(interceptor.preSend(message, channel)).isSameAs(message);
     }
 
     @Test
@@ -111,6 +117,9 @@ class WebSocketAuthorizationInterceptorTest {
     void onlyAuthenticatedSessionsCanSubscribeToUserQueue() {
         assertThatThrownBy(() -> interceptor.preSend(
                 message(StompCommand.SUBSCRIBE, "/user/queue/errors", null), channel))
+                .hasMessage("로그인 후 이용해 주세요.");
+        assertThatThrownBy(() -> interceptor.preSend(
+                message(StompCommand.SUBSCRIBE, "/user/queue/other-public-looking-destination", null), channel))
                 .hasMessage("로그인 후 이용해 주세요.");
     }
 

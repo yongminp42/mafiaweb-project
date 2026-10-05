@@ -29,6 +29,7 @@ public class WebSocketAuthorizationInterceptor implements ChannelInterceptor {
             "^/app/rooms/(\\d+)/(join|ready|start|chat|mafia-chat|dead-chat|presence/sync|game(?:/sync)?)$");
     private static final String LOBBY_TOPIC = "/topic/rooms/presence";
     private static final String LOBBY_SEND = "/app/rooms/presence";
+    private static final String LOBBY_SNAPSHOT_SUBSCRIPTION = "/user/queue/rooms/presence-snapshot";
 
     private final RoomPresenceService roomPresenceService;
 
@@ -59,6 +60,9 @@ public class WebSocketAuthorizationInterceptor implements ChannelInterceptor {
         if (LOBBY_TOPIC.equals(destination)) {
             return;
         }
+        if (LOBBY_SNAPSHOT_SUBSCRIPTION.equals(destination)) {
+            return;
+        }
         if (destination != null && destination.startsWith("/user/")) {
             requirePrincipal(message, accessor);
             return;
@@ -81,7 +85,7 @@ public class WebSocketAuthorizationInterceptor implements ChannelInterceptor {
             @NonNull StompHeaderAccessor accessor,
             @Nullable String destination) {
         if (LOBBY_SEND.equals(destination)) {
-            requirePrincipal(message, accessor);
+            // RoomLobbySnapshot contains only public room-card and online-count data.
             return;
         }
 

@@ -852,7 +852,7 @@ if ($javaStage.Status -eq 'FAIL' -or ($null -ne $javaTestExitCode -and $javaTest
 
 If Java exits nonzero, retain its failure details and leave JavaScript, coverage, server startup, and browser suites as `NOT RUN` for this attempt. Do not alter or erase its exit code.
 
-모든 프로필의 Java 단계는 위 공통 실행기로 최대 900초 동안 기다린다. 제한은 실행 전에 조정할 수 있지만 제거하지 않는다. 실행기는 별도 stdout/stderr 파일, `java-progress.jsonl`, `java-stage.json`을 실행 중 저장하며, 실행별 Gradle init script로 suite/test 시작·종료를 기록한다. 테스트 등록·시작만으로 통과 처리하지 않는다. PID·부모 PID·생성 시각으로 추적한 Gradle launcher/daemon/worker만 정리하고 추적 권한이나 정리 확인이 부족하면 BLOCKED로 유지한다. 제한 시간 중단 시 실제 Gradle 종료 코드는 null이며 강제 종료 코드를 테스트 assertion 실패로 해석하지 않는다.
+모든 프로필의 Java 단계는 위 공통 실행기로 최대 900초 동안 기다린다. 제한은 실행 전에 조정할 수 있지만 제거하지 않는다. 실행기는 별도 stdout/stderr 파일, `java-progress.jsonl`, `java-stage.json`을 실행 중 저장하며, 실행별 Gradle init script로 suite/test 시작·종료를 기록한다. Gradle stdout/stderr는 콘솔에 직접 표시하지 않고 로그 파일에 보존한다. 실행 시작 안내, 필터된 suite/test 시작·종료 표식, 15초 간격의 로그 크기 heartbeat를 콘솔에 표시한다. runner는 현재 `GRADLE_USER_HOME` 또는 프로젝트 `.gradle-test` 경로의 쓰기 가능 여부를 실행별 probe 파일로 확인하고, 쓸 수 없으면 무시 대상인 `build/qa-gradle-user-home`을 사용한다. 자식 프로세스 시작 직후 기존 환경값을 복구한다. 테스트 등록·시작만으로 통과 처리하지 않는다. PID·부모 PID·생성 시각으로 추적한 Gradle launcher/daemon/worker만 정리하고 추적 권한이나 정리 확인이 부족하면 BLOCKED로 유지한다. 제한 시간 중단 시 실제 Gradle 종료 코드는 null이며 강제 종료 코드를 테스트 assertion 실패로 해석하지 않는다.
 
 모든 프로필은 Java 단계보다 앞서 현재 PowerShell PID와 시작 시각으로 읽기 전용 Win32_Process 트리 사전 점검을 수행한다. 사전 점검이 PASS일 때만 그 PID/시각을 Java runner에 넘긴다. runner는 같은 PowerShell 프로세스 인스턴스인지 다시 확인하고 일치하면 동일 CIM 사전 조회를 중복하지 않는다. 사전 점검이 BLOCKED이면 Gradle을 시작하지 않고 Java와 종속 coverage를 BLOCKED/NOT RUN으로 남기며, 독립 JavaScript·브라우저 단계는 계속할 수 있다. 권한 경계가 원인이면 승인된 실행 컨텍스트에서 미실행 Java 단계만 진행한다. ACL·서비스·영구 실행 정책을 변경하지 않으며, 최초 차단과 승인 컨텍스트 결과를 각각 보존한다.
 

@@ -30,12 +30,14 @@ $known = @{}
 $issues = [Collections.Generic.List[string]]::new()
 $processPreflightStatus = 'NOT RUN'
 $processPreflightProcessId = $null
+$gradleUserHomeMode = 'NOT RUN'
 $launcher = $null
 $launcherStart = $null
 $startedAt = [DateTimeOffset]::UtcNow
 $stage = [ordered]@{ RunId = $RunId; Stage = 'Java'; Status = 'RUNNING'; StartedAt = $startedAt.ToString('o');
     TimeoutSeconds = $TimeoutSeconds; GradleExitCode = $null; TimedOut = $false; Cleanup = 'NOT RUN';
     ProcessPreflightStatus = 'NOT RUN'; ProcessPreflightId = $null
+    GradleUserHomeMode = 'NOT RUN'
     ThreadDump = 'NOT RUN'; ThreadDumpAttempts = @(); Processes = @(); Issues = @(); Stdout = 'java-tests.log'; Stderr = 'java-tests.stderr.log' }
 function Save-Stage {
     $stage.Processes = @($known.Values)
@@ -46,6 +48,40 @@ function Add-Progress([string]$Event) {
     [IO.File]::AppendAllText($progressPath, ((@{ At = [DateTimeOffset]::UtcNow.ToString('o'); Event = $Event } |
         ConvertTo-Json -Compress) + [Environment]::NewLine), $utf8)
     Save-Stage
+}
+function Read-NewGradleProgress([string]$Path, [long]$Offset, [string]$Carry) {
+    $nextOffset = $Offset
+    $nextCarry = $Carry
+    $stream = $null
+    try {
+        if (-not [IO.File]::Exists($Path)) {
+            return [pscustomobject]@{ Offset = $nextOffset; Carry = $nextCarry }
+        }
+        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        if ($stream.Length -le $Offset) {
+            return [pscustomobject]@{ Offset = $nextOffset; Carry = $nextCarry }
+        }
+        $stream.Position = $Offset
+        $buffer = [byte[]]::new(16384)
+        $read = $stream.Read($buffer, 0, $buffer.Length)
+        $nextOffset = $stream.Position
+        $text = $Carry + [Text.Encoding]::UTF8.GetString($buffer, 0, $read)
+        $lines = $text.Split([char]10)
+        $completeLineCount = $lines.Length - 1
+        if ($text.EndsWith("`n")) { $nextCarry = '' }
+        else { $nextCarry = $lines[$lines.Length - 1] }
+        for ($index = 0; $index -lt $completeLineCount; $index++) {
+            $line = $lines[$index].TrimEnd([char]13)
+            if ($line -match '^\[QA_JAVA_(SUITE_START|TEST_START|TEST_END)\]') {
+                Write-Host "[Gradle] $line" -ForegroundColor DarkGray
+            }
+        }
+    } catch {
+        # The Gradle process may have the log open while flushing; retry on the next poll.
+    } finally {
+        if ($null -ne $stream) { $stream.Dispose() }
+    }
+    [pscustomobject]@{ Offset = $nextOffset; Carry = $nextCarry }
 }
 function Update-OwnedProcesses {
     $all = @(Get-CimInstance Win32_Process -OperationTimeoutSec 3 -ErrorAction Stop)
@@ -68,6 +104,25 @@ function Update-OwnedProcesses {
             $added = $true
         }
     } while ($added)
+}
+function Test-WritableGradleHome([string]$Path) {
+    $probe = $null
+    $probePath = $null
+    try {
+        $resolvedPath = [IO.Path]::GetFullPath($Path)
+        [IO.Directory]::CreateDirectory($resolvedPath) | Out-Null
+        $probePath = Join-Path $resolvedPath ('.qa-gradle-write-{0}-{1}.tmp' -f $RunId, $PID)
+        $probe = [IO.File]::Open($probePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $probe.Dispose()
+        [IO.File]::Delete($probePath)
+        return $resolvedPath
+    } catch {
+        if ($null -ne $probe) { $probe.Dispose() }
+        if ($null -ne $probePath -and [IO.File]::Exists($probePath)) {
+            try { [IO.File]::Delete($probePath) } catch { }
+        }
+        return $null
+    }
 }
 
 # A run-specific init script adds progress events without changing tests or build configuration.
@@ -111,10 +166,42 @@ try {
     }
     $stage.ProcessPreflightStatus = $processPreflightStatus
     $stage.ProcessPreflightId = $processPreflightProcessId
+    $configuredGradleHome = if (-not [string]::IsNullOrWhiteSpace($env:GRADLE_USER_HOME)) {
+        $env:GRADLE_USER_HOME
+    } else {
+        Join-Path $ProjectPath '.gradle-test'
+    }
+    $selectedGradleHome = Test-WritableGradleHome $configuredGradleHome
+    if ($null -ne $selectedGradleHome) {
+        $gradleUserHomeMode = if ([string]::IsNullOrWhiteSpace($env:GRADLE_USER_HOME)) { 'project-local' } else { 'configured' }
+    } else {
+        $selectedGradleHome = Test-WritableGradleHome (Join-Path $ProjectPath 'build/qa-gradle-user-home')
+        if ($null -eq $selectedGradleHome) {
+            throw 'The configured and project-local Gradle user homes are not writable.'
+        }
+        $gradleUserHomeMode = 'workspace-fallback'
+        $issues.Add('Configured Gradle user home was not writable; using the ignored workspace-local fallback.')
+    }
+    $stage.GradleUserHomeMode = $gradleUserHomeMode
+    Write-Host "[QA_PROGRESS] Gradle user home mode=$gradleUserHomeMode." -ForegroundColor DarkCyan
     $arguments = '/d /s /c ""' + (Join-Path $ProjectPath 'gradlew.bat') + '" test --no-daemon --rerun-tasks -x jsTest --max-workers=1 --console=plain -I "' + $initPath + '""'
-    $launcher = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $ProjectPath `
-        -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $ArtifactDirectory 'java-tests.log') `
-        -RedirectStandardError (Join-Path $ArtifactDirectory 'java-tests.stderr.log')
+    $previousGradleUserHome = $env:GRADLE_USER_HOME
+    try {
+        $env:GRADLE_USER_HOME = $selectedGradleHome
+        $launcher = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $ProjectPath `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $ArtifactDirectory 'java-tests.log') `
+            -RedirectStandardError (Join-Path $ArtifactDirectory 'java-tests.stderr.log')
+    } finally {
+        if ($null -eq $previousGradleUserHome) {
+            Remove-Item Env:GRADLE_USER_HOME -ErrorAction SilentlyContinue
+        } else {
+            $env:GRADLE_USER_HOME = $previousGradleUserHome
+        }
+    }
+    Write-Host '[QA_PROGRESS] Gradle launched; stdout/stderr are captured in java-tests.log and java-tests.stderr.log.' -ForegroundColor Cyan
+    $gradleStdoutPath = Join-Path $ArtifactDirectory 'java-tests.log'
+    $gradleOutputOffset = [long]0
+    $gradleOutputCarry = ''
     $launcherStart = $launcher.StartTime
     $root = Get-CimInstance Win32_Process -Filter "ProcessId = $($launcher.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
     if ($null -eq $root) { throw 'Launcher identity unavailable; process tracking blocked.' }
@@ -126,9 +213,21 @@ try {
         CreatedAt = $root.CreationDate.ToUniversalTime().ToString('o'); Name = $root.Name; Role = 'gradle-launcher'; Depth = 0 }
     Add-Progress 'started'
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
+    $lastConsoleHeartbeat = [DateTimeOffset]::UtcNow
     while (-not $launcher.WaitForExit(500)) {
         Update-OwnedProcesses
         Add-Progress 'waiting'
+        $progressRead = Read-NewGradleProgress $gradleStdoutPath $gradleOutputOffset $gradleOutputCarry
+        $gradleOutputOffset = $progressRead.Offset
+        $gradleOutputCarry = $progressRead.Carry
+        if ([DateTimeOffset]::UtcNow - $lastConsoleHeartbeat -ge [TimeSpan]::FromSeconds(15)) {
+            $stdoutBytes = 0
+            $stderrBytes = 0
+            try { $stdoutBytes = (Get-Item -LiteralPath (Join-Path $ArtifactDirectory 'java-tests.log')).Length } catch { $stdoutBytes = -1 }
+            try { $stderrBytes = (Get-Item -LiteralPath (Join-Path $ArtifactDirectory 'java-tests.stderr.log')).Length } catch { $stderrBytes = -1 }
+            Write-Host "[QA_PROGRESS] Java Gradle still running; captured stdout=${stdoutBytes}B stderr=${stderrBytes}B." -ForegroundColor DarkCyan
+            $lastConsoleHeartbeat = [DateTimeOffset]::UtcNow
+        }
         if ([DateTimeOffset]::UtcNow -ge $deadline) { $stage.TimedOut = $true; break }
     }
     if ($stage.TimedOut) {
@@ -178,6 +277,14 @@ try {
         $stage.GradleExitCode = $launcher.ExitCode
         $stage.Status = if ($null -eq $stage.GradleExitCode) { 'BLOCKED' }
             elseif ($stage.GradleExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        while ($true) {
+            $previousOutputOffset = $gradleOutputOffset
+            $progressRead = Read-NewGradleProgress $gradleStdoutPath $gradleOutputOffset $gradleOutputCarry
+            $gradleOutputOffset = $progressRead.Offset
+            $gradleOutputCarry = $progressRead.Carry
+            $outputLength = if ([IO.File]::Exists($gradleStdoutPath)) { (Get-Item -LiteralPath $gradleStdoutPath).Length } else { 0 }
+            if ($gradleOutputOffset -ge $outputLength -or $gradleOutputOffset -le $previousOutputOffset) { break }
+        }
     }
 } catch {
     $stage.Status = 'BLOCKED'
