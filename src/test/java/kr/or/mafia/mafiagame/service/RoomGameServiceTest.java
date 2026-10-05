@@ -11,10 +11,12 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.management.ManagementFactory;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.List;
@@ -201,6 +203,22 @@ class RoomGameServiceTest {
     }
 
     @Test
+    void forgetsTheGameOnlyAfterTheRoomDeletionCoordinatorConfirmsDeletion() throws Exception {
+        gameService.startGame(ROOM_ID, nightParticipants(), principalNamesForFourPlayers());
+        RoomGameState deletedGameState = latestPublicState();
+
+        gameService.forgetDeletedRoom(ROOM_ID);
+
+        assertThat(gamesByRoom()).doesNotContainKey(ROOM_ID);
+        gameService.startGame(ROOM_ID, nightParticipants(), principalNamesForFourPlayers());
+        RoomGameState nextGameState = latestPublicState();
+        assertThat(nextGameState.gameId()).isNotEqualTo(deletedGameState.gameId());
+        assertThat(nextGameState.gameNumber()).isGreaterThan(deletedGameState.gameNumber());
+        gameService.forgetDeletedRoom(ROOM_ID);
+        assertThat(gamesByRoom()).doesNotContainKey(ROOM_ID);
+    }
+
+    @Test
     void confirmsRolesPrivatelyAndStartsTheFirstNightWhenEveryLivingPlayerConfirms() throws Exception {
         gameService.startGame(ROOM_ID, nightParticipants(), principalNamesForFourPlayers());
         RoomGameState initial = latestPublicState();
@@ -291,6 +309,68 @@ class RoomGameServiceTest {
                 new GameResultStatsService.PlayerOutcome(2L, true),
                 new GameResultStatsService.PlayerOutcome(3L, true),
                 new GameResultStatsService.PlayerOutcome(4L, true));
+    }
+
+    @Test
+    void retriesFailedCompletionStatisticsWithoutPublishingAnIncompleteResult() throws Exception {
+        doThrow(new IllegalStateException("statistics storage unavailable"))
+                .doNothing()
+                .when(gameResultStatsService)
+                .recordCompletedGame(anyString(), eq(ROOM_ID), eq(GameFaction.CITIZEN), any());
+        gameService.startGame(ROOM_ID, participantsForCount(4), principalNamesForFourPlayers());
+        setRole(1L, GameRole.MAFIA);
+        setRole(2L, GameRole.POLICE);
+        setRole(3L, GameRole.DOCTOR);
+        setRole(4L, GameRole.CITIZEN);
+
+        assertThatThrownBy(() -> gameService.handlePlayerDeparture(ROOM_ID, 1L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("statistics storage unavailable");
+        assertThat(currentPhase()).isEqualTo("ROLE_ASSIGNMENT");
+        gameService.broadcastCurrentState(ROOM_ID);
+        RoomGameState pendingCompletion = latestPublicState();
+        assertThat(pendingCompletion.completionPending()).isTrue();
+        assertThat(pendingCompletion.gameOver()).isFalse();
+        assertThat(pendingCompletion.winningFaction()).isNull();
+        assertThat(pendingCompletion.players()).allSatisfy(player -> assertThat(player.role()).isNull());
+        verify(gameResultStatsService).recordCompletedGame(
+                anyString(), eq(ROOM_ID), eq(GameFaction.CITIZEN), any());
+
+        verify(gameResultStatsService, timeout(4_000).times(2)).recordCompletedGame(
+                anyString(), eq(ROOM_ID), eq(GameFaction.CITIZEN), any());
+        verify(eventPublisher, timeout(4_000)).publishEvent(new RoomGameFinishedEvent(ROOM_ID));
+        assertThat(latestPublicState().gameOver()).isTrue();
+        gameService.handlePlayerDeparture(ROOM_ID, 1L);
+        verify(gameResultStatsService, times(2)).recordCompletedGame(
+                anyString(), eq(ROOM_ID), eq(GameFaction.CITIZEN), any());
+    }
+
+    @Test
+    void repeatedDeletedGamesReleaseRetainedStateAndCancelledTimerQueueEntries() {
+        List<Long> usedHeapSamples = new java.util.ArrayList<>();
+        usedHeapSamples.add(usedHeapAfterGc());
+        for (long roomId = 100L; roomId < 200L; roomId++) {
+            gameService.startGame(roomId, participantsForCount(4), principalNamesForFourPlayers());
+            assertThat(gameService.retainedGameCount()).isEqualTo(1);
+            gameService.forgetDeletedRoom(roomId);
+            if ((roomId - 99L) % 25L == 0L) {
+                clearInvocations(messagingTemplate);
+                usedHeapSamples.add(usedHeapAfterGc());
+                assertThat(gameService.retainedGameCount()).isZero();
+                assertThat(gameService.pendingPhaseTaskCount()).isZero();
+                assertThat(gameService.queuedTimerTaskCount()).isZero();
+            }
+        }
+
+        assertThat(gameService.retainedGameCount()).isZero();
+        assertThat(gameService.pendingPhaseTaskCount()).isZero();
+        assertThat(gameService.queuedTimerTaskCount()).isZero();
+        assertThat(gameService.queuedPhaseWorkCount()).isZero();
+        System.out.println("ROOM_DELETE_STRESS {\"iterations\":100,\"retainedGames\":"
+                + gameService.retainedGameCount()
+                + ",\"pendingPhaseTasks\":" + gameService.pendingPhaseTaskCount()
+                + ",\"queuedTimerTasks\":" + gameService.queuedTimerTaskCount()
+                + ",\"heapUsedBytesAfterGc\":" + usedHeapSamples + "}");
     }
 
     @Test
@@ -1146,6 +1226,46 @@ class RoomGameServiceTest {
     }
 
     @Test
+    void oneSubmittedMafiaAttackIsResolvedAgainstTheDoctorsProtectionWhenTheOtherMafiaAbstains()
+            throws Exception {
+        startNightVote(participantsForCount(7), principalNamesForCount(7));
+        assignExactRolesForCount(7);
+
+        gameService.submitAction(ROOM_ID, principal(1L, "user1"),
+                new GameActionRequest(7L, null, "MAFIA_KILL"));
+        gameService.submitAction(ROOM_ID, principal(4L, "user4"),
+                new GameActionRequest(7L, null, "DOCTOR_PROTECT"));
+        assertThat(pendingNightActionActorIds()).containsOnlyKeys(1L, 4L);
+        advanceCurrentPhase();
+
+        RoomGameState result = latestPublicState();
+        assertThat(result.phase()).isEqualTo("DAY_DISCUSSION");
+        assertThat(result.message()).contains("의사의 보호");
+        assertThat(result.players())
+                .filteredOn(player -> player.userId() == 7L)
+                .singleElement()
+                .satisfies(player -> assertThat(player.alive()).isTrue());
+        assertThat(isAlive(6L)).isTrue();
+    }
+
+    @Test
+    void doesNotSaveAMafiaActionAcceptedAtOrAfterTheNightDeadline() throws Exception {
+        startNightVote(participantsForCount(7), principalNamesForCount(7));
+        assignExactRolesForCount(7);
+        expireCurrentPhase();
+
+        assertThatThrownBy(() -> gameService.submitAction(ROOM_ID, principal(1L, "user1"),
+                new GameActionRequest(7L, null, "MAFIA_KILL")))
+                .isInstanceOf(RoomWebSocketException.class)
+                .hasMessage("현재 페이즈가 종료되었습니다.");
+        assertThat(pendingNightActionActorIds()).doesNotContainKey(1L);
+
+        advanceCurrentPhase();
+        assertThat(latestPublicState().phase()).isEqualTo("DAY_DISCUSSION");
+        assertThat(latestPublicState().players()).allSatisfy(player -> assertThat(player.alive()).isTrue());
+    }
+
+    @Test
     void appliesMafiaKillWhenDoctorAndPoliceSubmitNoAction() throws Exception {
         startNightVote(nightParticipants(), principalNamesForFourPlayers());
         setRole(1L, GameRole.MAFIA);
@@ -1343,6 +1463,19 @@ class RoomGameServiceTest {
 
         assertThat(isAlive(7L)).isFalse();
         assertThat(isAlive(6L)).isTrue();
+    }
+
+    @Test
+    void rejectsNightActionAtTheExactPhaseDeadlineWithoutRecordingIt() throws Exception {
+        startNightVote(participantsForCount(7), principalNamesForCount(7));
+        assignExactRolesForCount(7);
+        expireCurrentPhase();
+
+        assertThatThrownBy(() -> gameService.submitAction(ROOM_ID, principal(1L, "user1"),
+                new GameActionRequest(7L, null, "MAFIA_KILL")))
+                .isInstanceOf(RoomWebSocketException.class)
+                .hasMessage("현재 페이즈가 종료되었습니다.");
+        assertThat(pendingNightActionActorIds()).isEmpty();
     }
 
     @Test
@@ -1562,6 +1695,11 @@ class RoomGameServiceTest {
         Field phaseEndsAt = game.getClass().getDeclaredField("phaseEndsAt");
         phaseEndsAt.setAccessible(true);
         phaseEndsAt.setLong(game, 0L);
+    }
+
+    private static long usedHeapAfterGc() {
+        System.gc();
+        return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
     }
 
     private void advanceCurrentPhase() throws Exception {

@@ -14,6 +14,7 @@
       deadChat: '/user/queue/dead-chat',
       game: `/topic/rooms/${roomId}/game`,
       gameSync: `/app/rooms/${roomId}/game/sync`,
+      gameSyncState: '/user/queue/game-state',
       gameRole: '/user/queue/game-role',
       gameResult: '/user/queue/game-result',
       nightResult: '/user/queue/night-result'
@@ -51,6 +52,7 @@
         ['room-presence', destinations.presence],
         ['room-chat', destinations.chat],
         ['room-game', destinations.game],
+        ['game-state', destinations.gameSyncState],
         ['game-role', destinations.gameRole],
         ['game-result', destinations.gameResult],
         ['night-result', destinations.nightResult],
@@ -92,6 +94,14 @@
             return;
           }
           const headers = frame.headers || {};
+          if (message.roomId != null && Number(message.roomId) !== Number(roomId)
+              && (headers.destination === destinations.game
+                || headers.destination === destinations.gameSyncState
+                || headers.destination === destinations.gameRole
+                || headers.destination === destinations.gameResult
+                || headers.destination === destinations.nightResult)) {
+            return;
+          }
           const isErrorMessage = message.type === 'ERROR'
             || headers.destination === destinations.errors
             || headers.subscription === 'chat-errors';
@@ -112,7 +122,7 @@
           const isJoinedMessage = headers.destination === destinations.joined
             || headers.subscription === 'room-joined';
           if (isJoinedMessage) {
-            callbacks.renderParticipants(message.participants, message.status, message.capacity, message.locked);
+            callbacks.renderParticipants(message.participants, message.status, message.capacity, message.locked, message.version);
             if (state.joinedRoom) {
               subscribeRoomTopics(connection);
             } else {
@@ -121,10 +131,15 @@
             return;
           }
           if (headers.destination === destinations.presenceSync) {
-            callbacks.renderParticipants(message.participants, message.status, message.capacity, message.locked);
+            callbacks.renderParticipants(message.participants, message.status, message.capacity, message.locked, message.version);
             return;
           }
           if (headers.destination === destinations.game) {
+            callbacks.renderGameState(message);
+            return;
+          }
+          if (headers.destination === destinations.gameSyncState
+              || headers.subscription === 'game-state') {
             callbacks.renderGameState(message);
             return;
           }
@@ -141,7 +156,7 @@
             return;
           }
           if (headers.destination === destinations.presence || Array.isArray(message.participants)) {
-            callbacks.renderParticipants(message.participants, message.status, message.capacity, message.locked);
+            callbacks.renderParticipants(message.participants, message.status, message.capacity, message.locked, message.version);
             return;
           }
           if (message.type === 'CHAT' || message.type === 'SYSTEM') {

@@ -62,9 +62,6 @@
   if (patchNotesModalElement && PatchNotesModal && !isHiddenToday()) {
     patchNotesModal = PatchNotesModal.getOrCreateInstance(patchNotesModalElement);
     let patchNotesCloseRequested = false;
-    const patchNotesCloseButton = patchNotesModalElement.querySelector(
-      '[data-bs-dismiss="modal"]'
-    );
 
     // Bootstrap ignores hide() while the opening fade transition is running. Keep a close
     // request and replay it after shown.bs.modal so a fast click cannot leave the dialog open.
@@ -78,10 +75,12 @@
     patchNotesModalElement.addEventListener('hidden.bs.modal', () => {
       patchNotesCloseRequested = false;
     });
-    patchNotesCloseButton?.addEventListener('click', () => {
+    patchNotesModalElement.addEventListener('click', event => {
+      const closeButton = event.target.closest?.('[data-bs-dismiss="modal"]');
+      if (!closeButton || !patchNotesModalElement.contains(closeButton)) return;
       patchNotesCloseRequested = true;
       patchNotesModal.hide();
-    });
+    }, true);
     window.setTimeout(() => patchNotesModal.show(), 150);
   }
 
@@ -114,6 +113,8 @@
   const pendingRoomCards = new Set();
   let applyingRoomCountSnapshot = false;
   let roomListRefreshQueued = false;
+  let lobbyConnectionGeneration = 0;
+  let onlineCountVersion = 0;
 
   function refreshRoomList() {
     const query = roomSearch?.value.trim().toLowerCase() || '';
@@ -146,6 +147,7 @@
       return;
     }
     pendingRoomCards.add(roomId);
+    const requestGeneration = lobbyConnectionGeneration;
     try {
       const response = await fetch(`/rooms/${encodeURIComponent(roomId)}/card`, {
         cache: 'no-store',
@@ -156,12 +158,13 @@
       const markup = await response.text();
       const documentFragment = new DOMParser().parseFromString(markup, 'text/html');
       const card = documentFragment.querySelector('.room-card');
-      const currentCount = liveCounts.get(roomId) || 0;
-      if (!card || currentCount <= 0 || cards.has(roomId) || navigatingAway || !shouldReconnect) {
+      const currentSummary = liveRooms.get(roomId);
+      if (!card || !currentSummary || currentSummary.currentPlayers <= 0
+          || requestGeneration !== lobbyConnectionGeneration
+          || cards.has(roomId) || navigatingAway || !shouldReconnect) {
         return;
       }
-      const countElement = card.querySelector('[data-room-player-count]');
-      if (countElement) countElement.textContent = String(currentCount);
+      applyRoomSummary(card, currentSummary);
       const firstPlayingCard = card.dataset.status === 'WAITING'
         ? [...cards.values()].find(existingCard => existingCard.dataset.status === 'PLAYING')
         : null;
@@ -187,7 +190,9 @@
   const lobbyDestination = '/topic/rooms/presence';
   const onlinePlayerCount = document.querySelector('#onlinePlayerCount');
   const { createFrame, createFrameParser, startHeartbeat, createReconnectController } = window.MafiaStomp;
-  const liveCounts = new Map();
+  const liveRooms = new Map();
+  const roomVersions = new Map();
+  const roomTombstones = new Map();
   let socket;
   let onlinePlayerTotal = 0;
   let navigatingAway = false;
@@ -202,14 +207,50 @@
     }
   }
 
-  function replaceOnlinePlayerCount(count) {
+  function replaceOnlinePlayerCount(count, version = 0) {
     const normalizedCount = Number(count);
     if (!Number.isFinite(normalizedCount)) {
       return;
     }
 
+    const normalizedVersion = Number(version) || 0;
+    if (onlineCountVersion > 0 && normalizedVersion < onlineCountVersion) return;
+    if (onlineCountVersion > 0 && normalizedVersion === 0) return;
+    if (normalizedVersion > 0) onlineCountVersion = normalizedVersion;
+
     onlinePlayerTotal = Math.max(0, Math.trunc(normalizedCount));
     updateOnlinePlayerCount();
+  }
+
+  function applyRoomSummary(card, summary, refresh = true) {
+    const countElement = card.querySelector('[data-room-player-count]');
+    if (countElement) countElement.textContent = String(summary.currentPlayers);
+
+    const previousStatus = card.dataset.status;
+    const status = summary.status === 'PLAYING' ? 'PLAYING' : 'WAITING';
+    card.dataset.status = status;
+    if (Number.isFinite(Number(summary.capacity)) && Number(summary.capacity) > 0) {
+      card.dataset.capacity = String(summary.capacity);
+      const capacityElement = card.querySelector('[data-room-capacity]');
+      if (capacityElement) capacityElement.textContent = String(summary.capacity);
+    }
+    card.dataset.locked = String(summary.locked === true);
+    const lockIndicator = card.querySelector('[data-room-lock]');
+    if (lockIndicator) lockIndicator.hidden = summary.locked !== true;
+
+    const statusBadge = card.querySelector('[data-room-status]');
+    if (statusBadge) {
+      const isPlaying = status === 'PLAYING';
+      statusBadge.textContent = isPlaying ? '게임 중' : '대기 중';
+      statusBadge.classList.toggle('bg-success-subtle', !isPlaying);
+      statusBadge.classList.toggle('text-success-emphasis', !isPlaying);
+      statusBadge.classList.toggle('bg-secondary-subtle', isPlaying);
+      statusBadge.classList.toggle('text-secondary-emphasis', isPlaying);
+    }
+    if (previousStatus !== status) {
+      if (refresh) refreshRoomList();
+      else roomListRefreshQueued = true;
+    }
   }
 
   // 로비에서 다른 화면으로 이동하기 시작하면 예약된 목록 갱신이
@@ -244,19 +285,7 @@
     }
   }
 
-  function replaceLiveCount(roomId, count) {
-    const previousCount = liveCounts.get(roomId) || 0;
-    if (count <= 0) {
-      liveCounts.delete(roomId);
-      onlinePlayerTotal = Math.max(0, onlinePlayerTotal - previousCount);
-      return;
-    }
-
-    liveCounts.set(roomId, count);
-    onlinePlayerTotal += count - previousCount;
-  }
-
-  function updateRoomCount(update, refreshTotal = true) {
+  function updateRoomSummary(update) {
     if (!update || !Number.isFinite(Number(update.roomId))) {
       return;
     }
@@ -267,64 +296,74 @@
       return;
     }
 
-    const card = cards.get(roomId);
-    if (count <= 0) {
-      replaceLiveCount(roomId, count);
+    const version = Number(update.version) || 0;
+    const latestVersion = roomVersions.get(roomId) || 0;
+    const tombstoneVersion = roomTombstones.get(roomId) || 0;
+    if (version > 0 && latestVersion > 0 && version < latestVersion) {
+      return;
+    }
+
+    const removed = update.removed === true || count <= 0;
+    if (removed) {
+      if (tombstoneVersion > 0 && version > 0 && version < tombstoneVersion) return;
+      if (version > 0) roomVersions.set(roomId, Math.max(latestVersion, version));
+      roomTombstones.set(roomId, Math.max(tombstoneVersion, version));
+      liveRooms.delete(roomId);
+      const card = cards.get(roomId);
       if (card) {
         card.remove();
         cards.delete(roomId);
-        document.dispatchEvent(new CustomEvent('room:removed', {
-          detail: { roomId }
-        }));
-      }
-      if (refreshTotal) {
-        updateOnlinePlayerCount();
+        document.dispatchEvent(new CustomEvent('room:removed', { detail: { roomId } }));
       }
       return;
     }
 
-    replaceLiveCount(roomId, count);
+    if (tombstoneVersion > 0 && version <= tombstoneVersion) return;
+    if (version > 0) roomVersions.set(roomId, version);
+    if (tombstoneVersion > 0) roomTombstones.delete(roomId);
 
-    const countElement = card?.querySelector('[data-room-player-count]');
-    if (!countElement) {
+    const summary = {
+      roomId,
+      currentPlayers: count,
+      status: update.status === 'PLAYING' ? 'PLAYING' : 'WAITING',
+      capacity: Number(update.capacity) || 0,
+      locked: update.locked === true,
+      version,
+      removed: false
+    };
+
+    const card = cards.get(roomId);
+    liveRooms.set(roomId, summary);
+    if (!card) {
       loadRoomCard(roomId);
-      if (refreshTotal) {
-        updateOnlinePlayerCount();
-      }
       return;
     }
 
-    countElement.textContent = String(Math.max(0, count));
-    // 인원수만 바뀌면 검색·필터·정렬·카드 번호는 그대로라 목록 전체를 다시 훑지 않는다.
-    if (refreshTotal) {
-      updateOnlinePlayerCount();
+    applyRoomSummary(card, summary, !applyingRoomCountSnapshot);
+  }
+
+  function updateLobbySnapshot(message) {
+    if (!message || !Array.isArray(message.rooms)) return;
+    applyingRoomCountSnapshot = true;
+    try {
+      message.rooms.forEach(updateRoomSummary);
+    } finally {
+      applyingRoomCountSnapshot = false;
+      if (roomListRefreshQueued) {
+        roomListRefreshQueued = false;
+        refreshRoomList();
+      }
     }
+    replaceOnlinePlayerCount(message.onlinePlayers, message.onlineVersion);
   }
 
   function updateRoomCounts(message) {
-    if (Array.isArray(message)) {
-      liveCounts.clear();
-      onlinePlayerTotal = 0;
-      applyingRoomCountSnapshot = true;
-      try {
-        message.forEach(update => updateRoomCount(update, false));
-      } finally {
-        applyingRoomCountSnapshot = false;
-        if (roomListRefreshQueued) {
-          roomListRefreshQueued = false;
-          refreshRoomList();
-        }
-        updateOnlinePlayerCount();
-      }
-      return;
-    }
-
     if (message && Number.isFinite(Number(message.onlinePlayers))) {
-      replaceOnlinePlayerCount(message.onlinePlayers);
+      replaceOnlinePlayerCount(message.onlinePlayers, message.version);
       return;
     }
 
-    updateRoomCount(message);
+    updateRoomSummary(message);
   }
 
   function handleFrame(frame, connection) {
@@ -333,12 +372,20 @@
     }
 
     if (frame.command === 'CONNECTED') {
+      roomVersions.clear();
+      roomTombstones.clear();
+      onlineCountVersion = 0;
       reconnectController.reset();
       stopHeartbeat();
       stopHeartbeat = startHeartbeat(connection, frame);
       connection.send(createFrame('SUBSCRIBE', {
         id: 'lobby-presence',
         destination: lobbyDestination,
+        ack: 'auto'
+      }));
+      connection.send(createFrame('SUBSCRIBE', {
+        id: 'lobby-snapshot',
+        destination: '/user/queue/rooms/presence-snapshot',
         ack: 'auto'
       }));
       connection.send(createFrame('SEND', {
@@ -348,10 +395,14 @@
       return;
     }
 
-    if (frame.command === 'MESSAGE'
-        && frame.headers.destination === lobbyDestination) {
+    if (frame.command === 'MESSAGE') {
       try {
-        updateRoomCounts(JSON.parse(frame.body));
+        const message = JSON.parse(frame.body);
+        if (frame.headers.destination === '/user/queue/rooms/presence-snapshot') {
+          updateLobbySnapshot(message);
+        } else if (frame.headers.destination === lobbyDestination) {
+          updateRoomCounts(message);
+        }
       } catch (error) {
         console.error('Invalid room presence count', error);
       }
@@ -364,6 +415,7 @@
     }
 
     const connection = new WebSocket(socketUrl);
+    lobbyConnectionGeneration += 1;
     const frameParser = createFrameParser(frame => handleFrame(frame, connection));
     socket = connection;
     connection.addEventListener('open', () => {

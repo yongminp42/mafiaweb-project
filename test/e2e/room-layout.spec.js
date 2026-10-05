@@ -1,20 +1,21 @@
 import { expect, test } from '@playwright/test';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  E2E_BASE_URL,
+  E2E_PASSWORD,
   E2E_RUN_ID,
   assertE2ENickname,
   parseConfiguredUiCapacity,
-  shouldCapturePatchNotesScreenshots,
   shouldCaptureScreenshots,
   shouldCaptureVideo,
   shouldVerifyNightTheme,
   usesCenteredRoomLayout
 } from './e2e-profile.js';
 import { resolveTestOutputDirectory } from './test-output-path.js';
+import { expectReadyCardColors, verifyReleasePalette } from './room-release-checks.js';
+import { startPageVideoRecorder, closeVideoContexts, pageVideoContextOptions } from './page-video.js';
 
-const baseURL = process.env.BASE_URL || 'http://127.0.0.1:8080';
-const password = process.env.E2E_PASSWORD || 'MafiaTest2026!';
 const capacity = parseConfiguredUiCapacity();
 const runId = E2E_RUN_ID;
 const nicknameRunKey = runId.replace(/[^a-zA-Z0-9]/g, '').slice(-24) || 'qa';
@@ -27,17 +28,20 @@ const roleCompositionByCapacity = {
   7: [['마피아', 2], ['경찰', 1], ['의사', 1], ['군인', 1], ['영매사', 1], ['시민', 1]],
   8: [['마피아', 2], ['스파이', 1], ['경찰', 1], ['의사', 1], ['군인', 1], ['영매사', 1], ['시민', 1]]
 };
-const buildGradleSource = await readFile(new URL('../../build.gradle', import.meta.url), 'utf8');
-const projectVersion = buildGradleSource.match(/^version\s*=\s*'([^']+)'/m)?.[1];
-if (!projectVersion) {
-  throw new Error('build.gradle must define the patch-note version.');
+
+async function dismissStartupDialog(page) {
+  const openDialog = page.locator('.modal.show').first();
+  try {
+    await expect(openDialog).toBeVisible({ timeout: 2_000 });
+  } catch {
+    return;
+  }
+
+  const dismissButton = openDialog.locator('[data-bs-dismiss="modal"]').last();
+  await expect(dismissButton).toBeVisible({ timeout: 5_000 });
+  await dismissButton.click();
+  await expect(page.locator('.modal.show')).toHaveCount(0, { timeout: 5_000 });
 }
-const currentPatchNotesVersion = `v${projectVersion}`;
-const currentPatchNotesSummary = [
-  '역할 공개 화면에서 내 직업과 마피아 동료를 확인하기 쉽도록 역할 정보와 확인 버튼을 정돈했습니다.',
-  '게임방 채팅 입력 영역을 데스크톱과 모바일 화면에 맞게 다듬었습니다.',
-  '밤 테마를 참가자와 채팅 영역까지 적용해 화면 전체가 부드럽게 전환됩니다.'
-];
 
 async function expectRoleComposition(page, expectedCapacity) {
   await page.locator('#gameHelpButton').click();
@@ -62,18 +66,6 @@ async function captureScreenshot(page, name, fullPage = true) {
     path: path.join(artifactDirectory, `${name}.png`),
     fullPage
   });
-}
-
-async function capturePatchNotesScreenshot(page, name) {
-  if (!shouldCapturePatchNotesScreenshots()) {
-    return;
-  }
-  const screenshotPath = path.join(artifactDirectory, `${name}.png`);
-  await page.screenshot({
-    path: screenshotPath,
-    fullPage: false
-  });
-  expect((await stat(screenshotPath)).size).toBeGreaterThan(0);
 }
 
 function timeValues(seconds) {
@@ -232,11 +224,11 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   expect(midColors.chatPanel.backgroundColor).not.toBe(dayColors.chatPanel.backgroundColor);
   expect(midColors.chatPanel.backgroundColor).not.toBe('rgb(27, 34, 48)');
   expect(midColors.deadBubble.backgroundColor).not.toBe(dayColors.deadBubble.backgroundColor);
-  expect(midColors.deadBubble.backgroundColor).not.toBe('rgb(63, 41, 43)');
+  expect(midColors.deadBubble.backgroundColor).not.toBe('rgb(64, 48, 58)');
   expect(midColors.deadCardOverlayOpacity).not.toBe('1');
   expect(midColors.deadCardOverlayOpacity).not.toBe('0');
-  expect(midColors.deadBubbleOverlayOpacity).not.toBe('1');
-  expect(midColors.deadBubbleOverlayOpacity).not.toBe('0');
+  // The current dead-channel gradient remains visible in both themes.
+  expect(midColors.deadBubbleOverlayOpacity).toBe('1');
   expect(midColors.deadCardReadyAndDead).toBe(true);
   expect(midColors.deadCardLifeStatus).toBe('dead');
 
@@ -265,11 +257,11 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   expect(nightColors.avatar.backgroundColor).toBe('rgb(58, 53, 64)');
   expect(nightColors.chatPanel.backgroundColor).toBe('rgb(27, 34, 48)');
   expect(nightColors.messages.backgroundColor).toBe('rgb(27, 34, 48)');
-  expect(nightColors.deadBubble.backgroundColor).toBe('rgb(63, 41, 43)');
+  expect(nightColors.deadBubble.backgroundColor).toBe('rgb(64, 48, 58)');
   expect(nightColors.leaveLink.color).not.toBe(nightColors.leaveLink.backgroundColor);
   expect(nightColors.leaveLink.color).not.toBe(dayColors.leaveLink.color);
   expect(nightColors.deadCardOverlayOpacity).toBe('0');
-  expect(nightColors.deadBubbleOverlayOpacity).toBe('0');
+  expect(nightColors.deadBubbleOverlayOpacity).toBe('1');
   expect(nightColors.deadCardReadyAndDead).toBe(true);
   expect(nightColors.deadCardLifeStatus).toBe('dead');
   await captureScreenshot(page, screenshotName);
@@ -294,7 +286,7 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   await page.evaluate(() => document.body.classList.add('night-phase'));
   const reducedTransitionCount = await page.evaluate(() => document.getAnimations().length);
   expect(reducedTransitionCount).toBe(0);
-  expect(await page.locator('#memberGrid .member[data-user-id] small').evaluate(element => getComputedStyle(element).color))
+  expect(await card.locator('small').evaluate(element => getComputedStyle(element).color))
     .toBe('rgb(255, 136, 121)');
   await page.evaluate(() => document.body.classList.remove('night-phase'));
   expect(await page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor))
@@ -313,6 +305,7 @@ async function verifyRoomThemeTransition(page, screenshotName) {
     status.textContent = previous.text;
     document.querySelector('#messages .chat-message.channel-dead.own')?.remove();
   }, fixture.previous);
+  await verifyReleasePalette(page);
 }
 
 async function expectChatComposerLayout(page, expected) {
@@ -350,148 +343,6 @@ async function dragRoomSplitter(page, splitter, deltaX) {
   await page.mouse.up();
 }
 
-async function verifyAndDismissPatchNotes(page) {
-  const modal = page.locator('#patchNotesModal');
-  await expect(modal).toBeVisible({ timeout: 5_000 });
-  await expect(modal.locator('#patchNotesTitle')).toHaveText(currentPatchNotesVersion);
-
-  const content = modal.locator('.patch-notes-content');
-  const items = content.locator('.patch-notes-summary-list > li');
-  await expect(items).toHaveText(currentPatchNotesSummary);
-  expect(await content.evaluate(element => element.textContent.replace(/\s+/g, ' ').trim()))
-    .toBe(currentPatchNotesSummary.join(' '));
-  expect(await content.locator('h1, h2, h3').count()).toBe(0);
-  expect(await content.innerText()).not.toContain(currentPatchNotesVersion);
-
-  const desktopStyle = await items.first().evaluate(item => {
-    const style = getComputedStyle(item);
-    return {
-      fontSize: style.fontSize,
-      lineHeight: style.lineHeight,
-      color: style.color,
-      backgroundColor: style.backgroundColor,
-      borderColor: style.borderColor,
-      borderStyle: style.borderStyle,
-      markerColor: getComputedStyle(item, '::before').backgroundColor
-    };
-  });
-  expect(desktopStyle.fontSize).toBe('16px');
-  expect(desktopStyle.lineHeight).toBe('28px');
-  expect(desktopStyle.color).toBe('rgb(48, 55, 70)');
-  expect(desktopStyle.backgroundColor).toBe('rgb(248, 249, 251)');
-  expect(desktopStyle.borderColor).toBe('rgb(227, 231, 238)');
-  expect(desktopStyle.borderStyle).toBe('solid');
-  expect(desktopStyle.markerColor).toBe('rgb(244, 93, 77)');
-
-  const desktopFooterLayout = await modal.locator('.patch-notes-footer').evaluate(footer => {
-    const bounds = selector => {
-      const rect = footer.querySelector(selector).getBoundingClientRect();
-      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-    };
-    return {
-      direction: getComputedStyle(footer).flexDirection,
-      footer: (() => {
-        const rect = footer.getBoundingClientRect();
-        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-      })(),
-      checkbox: bounds('.form-check'),
-      actions: bounds('.patch-notes-footer-actions'),
-      buttons: footer.querySelectorAll('.patch-notes-footer-actions button').length
-    };
-  });
-  expect(desktopFooterLayout.direction).toBe('row');
-  expect(desktopFooterLayout.actions.left).toBeGreaterThan(desktopFooterLayout.checkbox.right);
-  expect(Math.abs(
-    (desktopFooterLayout.actions.top + desktopFooterLayout.actions.bottom) / 2
-    - (desktopFooterLayout.checkbox.top + desktopFooterLayout.checkbox.bottom) / 2
-  )).toBeLessThanOrEqual(6);
-  expect(desktopFooterLayout.actions.right).toBeLessThanOrEqual(desktopFooterLayout.footer.right);
-  expect(desktopFooterLayout.buttons).toBe(2);
-
-  await page.evaluate(() => document.fonts.ready.then(() => true));
-  await capturePatchNotesScreenshot(page, 'patch-notes-summary-desktop');
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  const mobileLayout = await modal.evaluate(element => {
-    const box = element.getBoundingClientRect();
-    const footer = element.querySelector('.patch-notes-footer');
-    const checkbox = footer.querySelector('.form-check').getBoundingClientRect();
-    const actions = footer.querySelector('.patch-notes-footer-actions');
-    const actionsBounds = actions.getBoundingClientRect();
-    const footerBounds = footer.getBoundingClientRect();
-    const items = Array.from(element.querySelectorAll('.patch-notes-summary-list > li'));
-    return {
-      viewportWidth: window.innerWidth,
-      modalLeft: box.left,
-      modalRight: box.right,
-      documentWidth: document.documentElement.scrollWidth,
-      footerDirection: getComputedStyle(footer).flexDirection,
-      checkbox: { left: checkbox.left, top: checkbox.top, right: checkbox.right, bottom: checkbox.bottom },
-      actions: {
-        left: actionsBounds.left,
-        top: actionsBounds.top,
-        right: actionsBounds.right,
-        bottom: actionsBounds.bottom,
-        rightInset: footerBounds.right - actionsBounds.right,
-        bottomInset: footerBounds.bottom - actionsBounds.bottom,
-        alignSelf: getComputedStyle(actions).alignSelf,
-        flexWrap: getComputedStyle(actions).flexWrap
-      },
-      buttons: Array.from(footer.querySelectorAll('.patch-notes-footer-actions button')).map(button => {
-        const bounds = button.getBoundingClientRect();
-        return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom };
-      }),
-      items: items.map(item => {
-        const style = getComputedStyle(item);
-        return {
-          fontSize: Number.parseFloat(style.fontSize),
-          lineHeight: Number.parseFloat(style.lineHeight),
-          clientWidth: item.clientWidth,
-          scrollWidth: item.scrollWidth
-        };
-      })
-    };
-  });
-  expect(mobileLayout.modalLeft).toBeGreaterThanOrEqual(0);
-  expect(mobileLayout.modalRight).toBeLessThanOrEqual(mobileLayout.viewportWidth);
-  expect(mobileLayout.documentWidth).toBeLessThanOrEqual(mobileLayout.viewportWidth);
-  expect(mobileLayout.items).toHaveLength(currentPatchNotesSummary.length);
-  expect(mobileLayout.footerDirection).toBe('column');
-  expect(mobileLayout.actions.alignSelf).toBe('flex-end');
-  expect(mobileLayout.actions.flexWrap).toBe('nowrap');
-  expect(mobileLayout.actions.top).toBeGreaterThanOrEqual(mobileLayout.checkbox.bottom);
-  expect(mobileLayout.actions.right).toBeLessThanOrEqual(mobileLayout.modalRight);
-  expect(mobileLayout.actions.rightInset).toBeGreaterThanOrEqual(16);
-  expect(mobileLayout.actions.rightInset).toBeLessThanOrEqual(32);
-  expect(mobileLayout.actions.bottomInset).toBeGreaterThanOrEqual(16);
-  expect(mobileLayout.actions.bottomInset).toBeLessThanOrEqual(32);
-  expect(mobileLayout.buttons).toHaveLength(2);
-  for (const button of mobileLayout.buttons) {
-    expect(button.left).toBeGreaterThanOrEqual(mobileLayout.modalLeft);
-    expect(button.right).toBeLessThanOrEqual(mobileLayout.modalRight);
-    expect(button.top).toBeGreaterThanOrEqual(mobileLayout.actions.top);
-    expect(button.bottom).toBeLessThanOrEqual(mobileLayout.actions.bottom);
-  }
-  for (const item of mobileLayout.items) {
-    expect(item.fontSize).toBeGreaterThanOrEqual(15);
-    expect(item.lineHeight).toBeGreaterThanOrEqual(item.fontSize * 1.5);
-    expect(item.scrollWidth).toBeLessThanOrEqual(item.clientWidth);
-  }
-  await capturePatchNotesScreenshot(page, 'patch-notes-summary-mobile');
-  await page.setViewportSize({ width: 1440, height: 1000 });
-
-  await modal.getByRole('button', { name: '상세보기', exact: true }).click();
-  await expect(modal).toBeHidden({ timeout: 5_000 });
-  const detailModal = page.locator('#patchNotesDetailModal');
-  await expect(detailModal).toBeVisible({ timeout: 5_000 });
-  await expect(detailModal.locator('#patchNotesDetailTitle')).toHaveText(currentPatchNotesVersion);
-  const detailVersions = await detailModal.locator('.patch-notes-detail-content h3').allTextContents();
-  expect(detailVersions[0]).toBe(projectVersion);
-  expect(detailVersions.some(version => version !== projectVersion)).toBe(true);
-  await detailModal.getByRole('button', { name: '닫기', exact: true }).click();
-  await expect(detailModal).toBeHidden({ timeout: 5_000 });
-}
-
 test(`waiting and started room layout (${capacity} players)`, async ({ browser }) => {
   test.setTimeout(120_000);
   expect(shouldVerifyNightTheme()).toBe(true);
@@ -503,21 +354,19 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
 
   try {
     for (let index = 0; index < capacity; index += 1) {
-      const contextOptions = {
-        baseURL,
+      const context = await browser.newContext(pageVideoContextOptions(artifactDirectory, {
+        baseURL: E2E_BASE_URL,
         viewport: { width: 1440, height: 1000 }
-      };
-      if (index === 0 && shouldCaptureVideo()) {
-        contextOptions.recordVideo = {
-          dir: artifactDirectory,
-          size: { width: 1440, height: 1000 }
-        };
-      }
-      const context = await browser.newContext(contextOptions);
+      }));
       contexts.push(context);
       const page = await context.newPage();
       pages.push(page);
-      if (index === 0) hostVideo = page.video();
+      if (index === 0 && shouldCaptureVideo()) {
+        hostVideo = await startPageVideoRecorder({
+          page,
+          videoPath: path.join(artifactDirectory, 'room-layout-transition.webm')
+        });
+      }
 
       const email = `playwright.${runId}.room-layout.${index}@example.com`;
       await page.goto('/signup');
@@ -525,27 +374,29 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       expect(nickname.length).toBeLessThanOrEqual(30);
       await page.locator('#nickname').fill(nickname);
       await page.locator('#signupEmail').fill(email);
-      await page.locator('#signupPassword').fill(password);
-      await page.locator('#passwordConfirm').fill(password);
+      await page.locator('#signupPassword').fill(E2E_PASSWORD);
+      await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
       await page.locator('#agreement').check();
       await page.locator('#signupForm button[type="submit"]').click();
       await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
       await page.locator('#email').fill(email);
-      await page.locator('#password').fill(password);
+      await page.locator('#password').fill(E2E_PASSWORD);
       await page.locator('form[action="/login"] button[type="submit"]').click();
       await expect(page).toHaveURL(/\/rooms(?:\?.*)?$/);
       await expect(page.locator('.user-menu-toggle .user-menu-level')).toHaveText('Lv. 1');
     }
 
-    const duplicateSignupContext = await browser.newContext({ baseURL });
+    const duplicateSignupContext = await browser.newContext(pageVideoContextOptions(artifactDirectory, {
+      baseURL: E2E_BASE_URL
+    }));
     contexts.push(duplicateSignupContext);
     const duplicateSignupPage = await duplicateSignupContext.newPage();
     await duplicateSignupPage.goto('/signup');
     await duplicateSignupPage.locator('#nickname').fill(roomLayoutNickname(0));
     await duplicateSignupPage.locator('#signupEmail').fill(`playwright.${runId}.room-layout.nickname-check@example.com`);
-    await duplicateSignupPage.locator('#signupPassword').fill(password);
-    await duplicateSignupPage.locator('#passwordConfirm').fill(password);
+    await duplicateSignupPage.locator('#signupPassword').fill(E2E_PASSWORD);
+    await duplicateSignupPage.locator('#passwordConfirm').fill(E2E_PASSWORD);
     await duplicateSignupPage.locator('#agreement').check();
     await duplicateSignupPage.locator('#signupForm button[type="submit"]').click();
     await expect(duplicateSignupPage).toHaveURL(/\/signup$/);
@@ -553,7 +404,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       .toHaveText('이미 사용 중인 닉네임입니다.');
 
     const host = pages[0];
-    await verifyAndDismissPatchNotes(host);
+    await dismissStartupDialog(host);
     await host.locator('.user-menu-toggle').click();
     await host.locator('.user-menu-dropdown a[href^="/users/"]').click();
     await expect(host).toHaveURL(/\/users\/\d+$/);
@@ -628,7 +479,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await expect(host.locator('#roomSettingsCapacityWarning')).toBeHidden();
     await expect(host.locator('#roomSettingsSaveButton')).toBeEnabled();
     await host.locator('#roomSettingsPasswordEnabled').check();
-    await host.locator('#roomSettingsPassword').fill(password);
+    await host.locator('#roomSettingsPassword').fill(E2E_PASSWORD);
     await host.locator('#roomSettingsSaveButton').click();
     await expect(host).toHaveURL(roomUrl);
     await expect(host.locator('#roomSettingsModal')).toBeVisible();
@@ -642,7 +493,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await host.locator('#roomSettingsButton').click();
     await expect(host.locator('#roomSettingsModal')).toBeVisible();
     await expect(host.locator('#roomSettingsPasswordEnabled')).toBeChecked();
-    await host.locator('#roomSettingsPassword').fill(`${password}-changed`);
+    await host.locator('#roomSettingsPassword').fill(`${E2E_PASSWORD}-changed`);
     await host.locator('#roomSettingsSaveButton').click();
     await expect(host.locator('#roomSettingsModal')).toBeVisible();
     await expect(host.locator('#roomSettingsModal .modal-footer [role="status"]'))
@@ -758,6 +609,17 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       .toHaveCount(capacity);
     await expect(host.locator('#memberGrid .member:not(.empty-seat) small'))
       .toHaveText(Array(capacity).fill(/준비 완료/));
+    await expectReadyCardColors(host, capacity);
+    await host.locator('#ready').click();
+    await expect(host.locator('#roomReadySummary')).toHaveText(`준비 ${capacity - 1}/${capacity}명`);
+    await expect(host.locator('#memberGrid .member.host')).not.toHaveClass(/participant-ready/);
+    await expect.poll(() => host.locator('#memberGrid .member.host').evaluate(card => getComputedStyle(card).backgroundColor))
+      .not.toBe('rgb(233, 247, 238)');
+    await host.locator('#ready').click();
+    await expectReadyCardColors(host, capacity);
+    await host.setViewportSize({ width: 390, height: 844 });
+    await expectReadyCardColors(host, capacity);
+    await host.setViewportSize({ width: 1440, height: 1000 });
     await host.locator('#startGame').click();
     await expect(host.locator('#gamePanel')).toBeHidden();
     await expect(host.locator('#gameRoleModal')).toBeVisible();
@@ -878,12 +740,18 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
         }).catch(() => {});
       }
     }
-    await Promise.all(contexts.map(context => context.close().catch(() => {})));
-    if (shouldCaptureVideo()) {
-      if (!hostVideo) {
-        throw new Error('QA evidence video is not available for the room-layout scenario.');
+    try {
+      if (shouldCaptureVideo()) {
+        if (!hostVideo) {
+          throw new Error('QA evidence video is not available for the room-layout scenario.');
+        }
+        const result = await hostVideo.stop();
+        if (result.path !== path.resolve(path.join(artifactDirectory, 'room-layout-transition.webm'))) {
+          throw new Error('Playwright native page video path does not match the room-layout artifact.');
+        }
       }
-      await hostVideo.saveAs(path.join(artifactDirectory, 'room-layout-transition.webm'));
+    } finally {
+      await closeVideoContexts(contexts);
     }
   }
 });

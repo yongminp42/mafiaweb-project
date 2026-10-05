@@ -1,6 +1,8 @@
 package kr.or.mafia.mafiagame.service;
 
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.MessageHeaders;
 import org.springframework.stereotype.Service;
 
 import kr.or.mafia.mafiagame.dto.ChatMessage;
@@ -31,6 +33,15 @@ public class RoomGameMessageService {
         messagingTemplate.convertAndSend(formatDestination(GAME_DESTINATION, state.roomId()), state);
     }
 
+    void sendGameState(String principalName, RoomGameState state) {
+        messagingTemplate.convertAndSendToUser(principalName, "/queue/game-state", state);
+    }
+
+    void sendGameState(String principalName, RoomGameState state, String sessionId) {
+        messagingTemplate.convertAndSendToUser(principalName, "/queue/game-state", state,
+                sessionHeaders(sessionId));
+    }
+
     void broadcastPhaseNotice(GamePhase previousPhase, RoomGameState state) {
         ChatMessage notice = RoomGameMessageFactory.phaseNotice(previousPhase, state);
         if (notice != null) {
@@ -42,8 +53,18 @@ public class RoomGameMessageService {
         messagingTemplate.convertAndSendToUser(principalName, ROLE_DESTINATION, assignment);
     }
 
+    void sendRoleAssignment(String principalName, GameRoleAssignment assignment, String sessionId) {
+        messagingTemplate.convertAndSendToUser(principalName, ROLE_DESTINATION, assignment,
+                sessionHeaders(sessionId));
+    }
+
     void sendGameResult(String principalName, GameResult result) {
         messagingTemplate.convertAndSendToUser(principalName, RESULT_DESTINATION, result);
+    }
+
+    void sendGameResult(String principalName, GameResult result, String sessionId) {
+        messagingTemplate.convertAndSendToUser(principalName, RESULT_DESTINATION, result,
+                sessionHeaders(sessionId));
     }
 
     void sendInvestigationResult(String principalName, GameInvestigationResult result) {
@@ -72,5 +93,11 @@ public class RoomGameMessageService {
 
     private static String formatDestination(String template, long roomId) {
         return template.formatted(roomId);
+    }
+
+    private static MessageHeaders sessionHeaders(String sessionId) {
+        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create();
+        accessor.setSessionId(sessionId);
+        return accessor.getMessageHeaders();
     }
 }

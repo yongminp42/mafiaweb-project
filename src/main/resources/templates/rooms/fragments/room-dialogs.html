@@ -109,13 +109,10 @@
             <section class="col-lg-5" aria-labelledby="gameHelpPhasesTitle">
               <h3 class="h6 fw-bold mb-3" id="gameHelpPhasesTitle">진행 순서</h3>
               <ol class="small ps-3 mb-2">
-                <li class="mb-2"><strong>역할 확인</strong><span class="text-secondary"> · 15초</span></li>
-                <li class="mb-2"><strong>첫 밤 능력 사용</strong><span class="text-secondary"> · 35초</span></li>
-                <li class="mb-2"><strong>낮 토론</strong><span class="text-secondary"> · 60초</span></li>
-                <li class="mb-2"><strong>지목 투표</strong><span class="text-secondary"> · 20초</span></li>
-                <li class="mb-2"><strong>최종 변론</strong><span class="text-secondary"> · 20초</span></li>
-                <li class="mb-2"><strong>처형 투표</strong><span class="text-secondary"> · 20초</span></li>
-                <li><strong>밤 능력 사용</strong><span class="text-secondary"> · 35초</span></li>
+                <li class="mb-2" th:each="step : ${gamePhaseHelpSteps}">
+                  <strong th:text="${step.label}">역할 확인</strong>
+                  <span class="text-secondary" th:text="| · ${step.durationSeconds}초|"> · 15초</span>
+                </li>
               </ol>
               <p class="text-secondary small mb-0">역할 확인 뒤 첫 밤을 진행합니다. 이후 낮 토론부터 낮·투표·밤 순서로 반복하며, 지목 동점이면 처형 없이 밤으로 넘어갑니다.</p>
             </section>

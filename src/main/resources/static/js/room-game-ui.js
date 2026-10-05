@@ -4,7 +4,8 @@
       INVESTIGATION_FACTION_LABELS, NIGHT_ACTIONS } = config;
     const { gameTimerElement, gamePanel, roomAliveSummary, phaseNextNotice, gameRoleModal, readyNote, gamePhaseTitle, gameMessage, finalDefenseNotice, gameRolePanel, gameRoleLabel, mafiaTeammatesPanel, mafiaTeammatesList, noMafiaTeammatesNotice, confirmGameRole, gameResultPanel, gameWinnerLabel, gameResultRoleLabel, gameResultAliveLabel, gameResultNotice, gameRoleRevealPanel, gameRoleRevealList, nightResultPanel, nightResultFactionLabel, nightResultLabel, nightResultTitle, nightResultMafiaList, nominationTarget, nightTarget, nightActionTitle, gameActions, nominationAction, executionAction, nightAction, submitNomination, executePlayer, sparePlayer, submitNightAction, gameActionStatus } = elements;
     const { updateNightBackground, updateParticipantDeathStates,
-      updateChatAvailability, updatePlayerCardInteractions } = callbacks;
+      updateChatAvailability, updatePlayerCardInteractions, clearGameMemos } = callbacks;
+    let pendingNightResult = null;
 
   function stopGameTimer() {
     if (sharedState.gameTimerId !== null) {
@@ -29,8 +30,11 @@
   }
 
   function startGameTimer() {
-    stopGameTimer();
+    // Render the accepted deadline immediately, even while the interval is running.
     updateGameTimer();
+    if (sharedState.gameTimerId !== null) {
+      return;
+    }
     sharedState.gameTimerId = window.setInterval(updateGameTimer, 1000);
   }
 
@@ -38,10 +42,39 @@
     if (!gamePanel || !state || typeof state.phase !== 'string') {
       return;
     }
+    if (state.roomId != null && Number(state.roomId) !== Number(roomId)) {
+      return;
+    }
+    if (!window.MafiaRoomState.isNewerGameState(state, sharedState.gameState)) {
+      return;
+    }
+    const queuedNightResult = pendingNightResult;
 
-    const phaseChanged = state.phase !== sharedState.lastGamePhase;
-    if (phaseChanged) {
+    const incomingGameNumber = Number(state.gameNumber) || 0;
+    const currentGameNumber = Number(sharedState.gameState?.gameNumber) || 0;
+    const hasComparableGameIdentity = sharedState.gameState
+      && (state.gameId || incomingGameNumber > 0)
+      && (sharedState.gameState.gameId || currentGameNumber > 0);
+    const isNewGame = Boolean(hasComparableGameIdentity)
+      && (incomingGameNumber !== currentGameNumber
+        || (state.gameId && sharedState.gameState.gameId
+          && state.gameId !== sharedState.gameState.gameId));
+    const gameInstanceChanged = isNewGame || !sharedState.gameState;
+    const incomingPhaseSequence = Number(state.phaseSequence);
+    const currentPhaseSequence = Number(sharedState.gameState?.phaseSequence);
+    const phaseInstanceChanged = gameInstanceChanged
+      || (Number.isFinite(incomingPhaseSequence) && Number.isFinite(currentPhaseSequence)
+        ? incomingPhaseSequence !== currentPhaseSequence
+        : state.phase !== sharedState.lastGamePhase);
+    const phaseChanged = isNewGame || state.phase !== sharedState.lastGamePhase;
+    if (phaseInstanceChanged) {
       sharedState.gameActionSubmitted = false;
+      sharedState.selectedTargetUserId = null;
+      sharedState.gameActionContext = null;
+      if (nominationTarget) nominationTarget.value = '';
+      if (nightTarget) nightTarget.value = '';
+    }
+    if (phaseChanged) {
       if (state.phase === 'ROLE_ASSIGNMENT') {
         sharedState.roleConfirmed = false;
         sharedState.roleConfirmationPending = false;
@@ -49,9 +82,25 @@
       sharedState.lastGamePhase = state.phase;
       clearNightResult();
     }
+    if (state.phase === 'FINISHED' && phaseInstanceChanged) {
+      clearGameMemos?.();
+    }
+    if (state.phase === 'ROLE_ASSIGNMENT' && gameInstanceChanged) {
+      clearGameMemos?.();
+      if (sharedState.currentRoleGameId !== state.gameId
+          || Number(sharedState.currentRoleGameNumber) !== Number(state.gameNumber)) {
+        clearGameRole();
+      }
+      clearGameResult();
+    }
     // 역할 정보는 개인 큐로, 페이즈·타이머·생존자 목록은 공개 토픽으로 받는다.
     // 공개 상태가 갱신될 때마다 행동 버튼과 타이머도 함께 다시 계산한다.
     sharedState.gameState = state;
+    if (state.phase === 'FINISHED') {
+      clearPendingRoleAssignment();
+    } else {
+      applyPendingRoleAssignment();
+    }
     if (roomAliveSummary) {
       roomAliveSummary.hidden = state.phase === 'FINISHED';
       roomAliveSummary.textContent = `생존 ${state.players?.filter(player => player.alive).length || 0}명`;
@@ -64,7 +113,7 @@
       window.refreshPlayerLevel?.();
     }
     updateNightBackground(state.phase);
-    updateParticipantDeathStates();
+    updateParticipantDeathStates(false);
     gamePanel.hidden = false;
     if (readyNote) {
       readyNote.hidden = true;
@@ -98,6 +147,12 @@
     updateGameActions();
     updateRoleConfirmation();
     startGameTimer();
+    if (queuedNightResult) {
+      pendingNightResult = null;
+      // A private queue can arrive before the public next-phase snapshot.
+      // Reapply only through the same game/phase and living-player checks.
+      renderNightResult(queuedNightResult);
+    }
   }
 
   function clearGameRole() {
@@ -105,6 +160,9 @@
     sharedState.mafiaChatUnlocked = false;
     sharedState.roleConfirmed = false;
     sharedState.roleConfirmationPending = false;
+    sharedState.currentRoleGameId = null;
+    sharedState.currentRoleGameNumber = null;
+    sharedState.currentRoleVersion = 0;
     if (gameRolePanel) {
       gameRolePanel.hidden = true;
     }
@@ -122,10 +180,67 @@
     updateRoleConfirmation();
   }
 
+  function clearPendingRoleAssignment() {
+    sharedState.pendingRoleAssignment = null;
+    sharedState.pendingRoleAssignmentExpiresAt = 0;
+  }
+
+  function bufferFutureRoleAssignment(roleAssignment) {
+    const currentPending = sharedState.pendingRoleAssignment;
+    if (currentPending) {
+      const incomingGameNumber = Number(roleAssignment.gameNumber) || 0;
+      const currentGameNumber = Number(currentPending.gameNumber) || 0;
+      if (!window.MafiaRoomState.isNewerRoleAssignment(roleAssignment, currentPending)) {
+        return;
+      }
+      if (incomingGameNumber === currentGameNumber) {
+        const incomingRoleVersion = Number(roleAssignment.roleVersion) || 0;
+        const currentRoleVersion = Number(currentPending.roleVersion) || 0;
+        if (roleAssignment.gameId !== currentPending.gameId
+            || incomingRoleVersion <= currentRoleVersion) {
+          return;
+        }
+      }
+    }
+    sharedState.pendingRoleAssignment = roleAssignment;
+    sharedState.pendingRoleAssignmentExpiresAt = Date.now() + 30_000;
+  }
+
+  function applyPendingRoleAssignment() {
+    const pending = sharedState.pendingRoleAssignment;
+    if (!pending) return;
+    if (Date.now() >= Number(sharedState.pendingRoleAssignmentExpiresAt)) {
+      clearPendingRoleAssignment();
+      return;
+    }
+    if (window.MafiaRoomState.matchesCurrentGame(pending, sharedState.gameState)) {
+      clearPendingRoleAssignment();
+      renderGameRole(pending);
+      return;
+    }
+    if (!window.MafiaRoomState.isFutureRoleAssignment(pending, sharedState.gameState)) {
+      clearPendingRoleAssignment();
+    }
+  }
+
   function renderGameRole(roleAssignment) {
     if (!gameRolePanel || !gameRoleLabel || !roleAssignment
         || Number(roleAssignment.roomId) !== Number(roomId)
         || typeof roleAssignment.roleLabel !== 'string') {
+      return;
+    }
+    if (sharedState.gameState
+        && !window.MafiaRoomState.matchesCurrentGame(roleAssignment, sharedState.gameState)) {
+      if (window.MafiaRoomState.isFutureRoleAssignment(roleAssignment, sharedState.gameState)) {
+        bufferFutureRoleAssignment(roleAssignment);
+      }
+      return;
+    }
+    if (!window.MafiaRoomState.isNewerRoleAssignment(roleAssignment, {
+      gameId: sharedState.currentRoleGameId,
+      gameNumber: sharedState.currentRoleGameNumber,
+      roleVersion: sharedState.currentRoleVersion
+    })) {
       return;
     }
 
@@ -134,6 +249,9 @@
     }
     gameRoleLabel.textContent = roleAssignment.roleLabel;
     sharedState.currentRole = roleAssignment.role;
+    sharedState.currentRoleGameId = roleAssignment.gameId || null;
+    sharedState.currentRoleGameNumber = Number(roleAssignment.gameNumber) || 0;
+    sharedState.currentRoleVersion = Number(roleAssignment.roleVersion) || 0;
     if (typeof roleAssignment.mafiaChatUnlocked === 'boolean') {
       sharedState.mafiaChatUnlocked = roleAssignment.mafiaChatUnlocked;
     }
@@ -257,7 +375,8 @@
 
     // The public FINISHED state is the authoritative boundary for a result.
     // Ignore delayed private results from the previous game after replay starts.
-    if (!sharedState.gameState || sharedState.gameState.phase !== 'FINISHED') {
+    if (!sharedState.gameState || sharedState.gameState.phase !== 'FINISHED'
+        || !window.MafiaRoomState.matchesCurrentGame(result, sharedState.gameState)) {
       return;
     }
 
@@ -281,6 +400,7 @@
   }
 
   function clearNightResult() {
+    pendingNightResult = null;
     if (nightResultPanel) {
       nightResultPanel.hidden = true;
     }
@@ -305,6 +425,20 @@
         || !nightResultPanel || !nightResultLabel) {
       return;
     }
+    const currentState = sharedState.gameState;
+    const investigator = currentState?.players?.find(player => Number(player.userId) === userId);
+    if (investigator?.alive === false) return;
+    if (!window.MafiaRoomState.matchesCurrentNightResult(result, sharedState.gameState)) {
+      if (window.MafiaRoomState.matchesCurrentGame(result, currentState)
+          && currentState?.phase === 'NIGHT'
+          && result.phaseSequence != null && currentState.phaseSequence != null
+          && Number.isFinite(Number(result.phaseSequence))
+          && Number(result.phaseSequence) === Number(currentState.phaseSequence)) {
+        pendingNightResult = result;
+      }
+      return;
+    }
+    pendingNightResult = null;
 
     const targetNickname = result.targetNickname || '대상';
     const factionCode = String(result.faction || '').toUpperCase();
@@ -345,11 +479,17 @@
     nightResultPanel.hidden = false;
   }
 
-  function renderNominationTargets(players) {
+  function renderNominationTargets(players, targetUserIds) {
     if (!nominationTarget) {
       return;
     }
 
+    const eligibleIds = new Set(targetUserIds);
+    const eligiblePlayers = players.filter(player => eligibleIds.has(String(player.userId)));
+    const optionKey = eligiblePlayers
+      .map(player => `${player.userId}:${player.nickname || ''}`)
+      .join('|');
+    if (nominationTarget.dataset.optionKey === optionKey) return;
     const selectedValue = nominationTarget.value;
     nominationTarget.replaceChildren();
     const placeholder = document.createElement('option');
@@ -357,9 +497,7 @@
     placeholder.textContent = '참가자를 선택하세요';
     nominationTarget.append(placeholder);
 
-    players
-      .filter(player => player.alive && Number(player.userId) !== userId)
-      .forEach(player => {
+    eligiblePlayers.forEach(player => {
         const option = document.createElement('option');
         option.value = String(player.userId);
         option.textContent = player.nickname || '알 수 없음';
@@ -369,36 +507,39 @@
     if ([...nominationTarget.options].some(option => option.value === selectedValue)) {
       nominationTarget.value = selectedValue;
     }
+    nominationTarget.dataset.optionKey = optionKey;
   }
 
-  function renderNightTargets(players, actionConfig) {
+  function renderNightTargets(players, actionConfig, targetUserIds) {
     if (!nightTarget || !actionConfig) {
       return;
     }
 
     const selectedValue = nightTarget.value;
-    nightTarget.replaceChildren();
-    const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = '참가자를 선택하세요';
-    nightTarget.append(placeholder);
-
     const targetType = actionConfig.targetType || 'ALIVE';
-    players
-      .filter(player => targetType === 'DEAD'
-        ? !player.alive
-        : targetType === 'ALIVE_OTHER'
-          ? player.alive && Number(player.userId) !== userId
-          : player.alive)
-      .forEach(player => {
+    const eligibleIds = new Set(targetUserIds);
+    const eligiblePlayers = players.filter(player => eligibleIds.has(String(player.userId)));
+    const optionKey = `${targetType}:${actionConfig.title || ''}:${eligiblePlayers
+      .map(player => `${player.userId}:${player.nickname || ''}`)
+      .join('|')}`;
+    if (nightTarget.dataset.optionKey !== optionKey) {
+      nightTarget.replaceChildren();
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = '참가자를 선택하세요';
+      nightTarget.append(placeholder);
+
+      eligiblePlayers.forEach(player => {
         const option = document.createElement('option');
         option.value = String(player.userId);
         option.textContent = player.nickname || '알 수 없음';
         nightTarget.append(option);
       });
 
-    if ([...nightTarget.options].some(option => option.value === selectedValue)) {
-      nightTarget.value = selectedValue;
+      nightTarget.dataset.optionKey = optionKey;
+      if ([...nightTarget.options].some(option => option.value === selectedValue)) {
+        nightTarget.value = selectedValue;
+      }
     }
     if (nightActionTitle) {
       nightActionTitle.textContent = actionConfig.title;
@@ -407,24 +548,25 @@
 
   function updateGameActions(isOnline = sharedState.connected) {
     if (!gameActions || !sharedState.gameState) {
+      sharedState.gameActionContext = null;
       updatePlayerCardInteractions();
       return;
     }
 
     const players = Array.isArray(sharedState.gameState.players) ? sharedState.gameState.players : [];
     const currentGamePlayer = players.find(player => Number(player.userId) === userId);
-    const canAct = isOnline
-      && sharedState.joinedRoom
-      && sharedState.presenceReady
-      && currentGamePlayer?.alive === true
-      && !sharedState.gameActionSubmitted;
-    const isNominationPhase = sharedState.gameState.phase === 'NOMINATION_VOTE';
-    const isExecutionPhase = sharedState.gameState.phase === 'EXECUTION_VOTE';
+    const actionContext = window.MafiaRoomState.deriveGameActionContext(sharedState, userId, isOnline);
+    const previousActionType = sharedState.gameActionContext?.actionType;
+    if (previousActionType !== actionContext.actionType) {
+      sharedState.selectedTargetUserId = null;
+    }
+    const isNominationPhase = actionContext.actionType === 'NOMINATION';
+    const isExecutionPhase = actionContext.actionType === 'EXECUTION';
     const isNightPhase = sharedState.gameState.phase === 'NIGHT';
     const nightActionConfig = NIGHT_ACTIONS[sharedState.currentRole];
-    const canUseNightAction = isNightPhase && nightActionConfig !== undefined;
-    const isExecutionVoter = !isExecutionPhase
-      || Number(sharedState.gameState.nominatedUserId) !== userId;
+    const canUseNightAction = actionContext.actionType === 'NIGHT' && nightActionConfig !== undefined;
+    const canAct = actionContext.canAct;
+    const isExecutionVoter = actionContext.isExecutionVoter;
 
     gameActions.hidden = !isNominationPhase && !isExecutionPhase && !canUseNightAction;
     if (nominationAction) {
@@ -436,8 +578,14 @@
     if (nightAction) {
       nightAction.hidden = !canUseNightAction;
     }
+    const selectedTarget = isNominationPhase
+      ? nominationTarget
+      : (canUseNightAction ? nightTarget : null);
+    if (selectedTarget && sharedState.selectedTargetUserId) {
+      selectedTarget.value = sharedState.selectedTargetUserId;
+    }
     if (isNominationPhase) {
-      renderNominationTargets(players);
+      renderNominationTargets(players, actionContext.targetUserIds);
       if (submitNomination) {
         submitNomination.disabled = !canAct || !nominationTarget?.value;
       }
@@ -451,18 +599,26 @@
       }
     }
     if (canUseNightAction) {
-      renderNightTargets(players, nightActionConfig);
+      renderNightTargets(players, nightActionConfig, actionContext.targetUserIds);
       if (submitNightAction) {
         submitNightAction.disabled = !canAct || !nightTarget?.value;
       }
     }
+    sharedState.selectedTargetUserId = selectedTarget?.value || null;
+    sharedState.gameActionContext = {
+      ...actionContext,
+      selectedTargetUserId: sharedState.selectedTargetUserId || ''
+    };
     updatePlayerCardInteractions();
 
     if (!gameActionStatus) {
       return;
     }
     gameActionStatus.hidden = sharedState.gameState.phase === 'ROLE_ASSIGNMENT';
-    if (currentGamePlayer && !currentGamePlayer.alive) {
+    if (sharedState.gameState.completionPending === true) {
+      gameActionStatus.hidden = false;
+      gameActionStatus.textContent = '게임 결과를 저장하고 있습니다.';
+    } else if (currentGamePlayer && !currentGamePlayer.alive) {
       gameActionStatus.textContent = '사망한 참가자는 투표할 수 없습니다.';
     } else if (sharedState.gameState.phase === 'ROLE_ASSIGNMENT') {
       gameActionStatus.textContent = '';
@@ -494,6 +650,7 @@
       renderGameRole,
       renderGameResultDetails,
       renderNightResult,
+      clearPendingRoleAssignment,
       stopGameTimer,
       updateGameActions,
       updateRoleConfirmation

@@ -27,15 +27,21 @@
       memoRoleLabels
     } = config;
 
-    function updateParticipantDeathStates() {
+    function updateParticipantDeathStates(refreshInteractions = true) {
       if (!memberGrid) return;
 
       const hasActiveGame = state.gameStarted || (state.gameState && state.gameState.phase !== 'FINISHED');
+      document.body?.classList.toggle('game-in-progress', Boolean(hasActiveGame));
+      document.body?.classList.toggle('waiting-room', !hasActiveGame);
+      const participantsById = new Map((state.currentParticipants || [])
+        .map(participant => [Number(participant.userId), participant]));
       const playersById = hasActiveGame && Array.isArray(state.gameState?.players)
         ? new Map(state.gameState.players.map(player => [Number(player.userId), player]))
         : new Map();
 
       memberGrid.querySelectorAll('.member[data-user-id]').forEach(article => {
+        const presence = participantsById.get(Number(article.dataset.userId));
+        article.classList.toggle('participant-ready', !hasActiveGame && presence?.ready === true);
         const player = playersById.get(Number(article.dataset.userId));
         const isDead = player?.alive === false;
         article.classList.toggle('participant-dead', isDead);
@@ -48,27 +54,21 @@
             : status.dataset.baseStatus;
         }
       });
-      updatePlayerCardInteractions();
+      if (refreshInteractions) updatePlayerCardInteractions();
     }
 
     function updatePlayerCardInteractions() {
       if (!memberGrid) return;
 
-      const players = Array.isArray(state.gameState?.players) ? state.gameState.players : [];
-      const currentGamePlayer = players.find(player => Number(player.userId) === userId);
-      const canAct = state.connected && state.joinedRoom && state.presenceReady
-        && currentGamePlayer?.alive === true && !state.gameActionSubmitted;
-      const canTakeNotes = state.connected && state.joinedRoom && state.presenceReady
-        && Boolean(state.gameState) && state.gameState.phase !== 'FINISHED';
-      const visibleTargetSelect = !gameActions?.hidden && !nominationAction?.hidden
-        ? nominationTarget
-        : (!gameActions?.hidden && !nightAction?.hidden ? nightTarget : null);
-      const selectableIds = new Set(visibleTargetSelect
-        ? Array.from(visibleTargetSelect.options)
-          .filter(option => option.value !== '')
-          .map(option => option.value)
-        : []);
-      const selectedId = visibleTargetSelect?.value || '';
+      const actionContext = window.MafiaRoomState.deriveGameActionContext(state, userId);
+      state.gameActionContext = {
+        ...actionContext,
+        selectedTargetUserId: state.selectedTargetUserId || ''
+      };
+      const canAct = actionContext.canAct;
+      const canTakeNotes = actionContext.canTakeNotes;
+      const selectableIds = new Set(actionContext.targetUserIds);
+      const selectedId = actionContext.selectedTargetUserId;
       if (!canTakeNotes) {
         window.bootstrap?.Modal.getInstance?.(playerMemoModalElement)?.hide();
         state.activeMemoTargetId = null;
@@ -82,7 +82,7 @@
         const isTargetable = canAct && selectableIds.has(id);
         const canWriteMemo = canTakeNotes && !isCurrentUser;
         const canViewRole = isCurrentUser && state.currentRole && elements.gameRoleModal
-          && !visibleTargetSelect && state.gameState?.phase !== 'EXECUTION_VOTE';
+          && !actionContext.actionType && state.gameState?.phase !== 'EXECUTION_VOTE';
         const isSelected = Boolean(selectableIds.has(id) && id === selectedId);
         card.disabled = !isTargetable && !canWriteMemo && !canViewRole;
         card.classList.toggle('is-role-details', Boolean(canViewRole));
@@ -105,7 +105,7 @@
         }
         if (isTargetable || isSelected) {
           card.setAttribute('aria-pressed', String(isSelected));
-          const actionLabel = visibleTargetSelect === nominationTarget ? '지목 투표' : '밤 행동';
+          const actionLabel = actionContext.actionType === 'NOMINATION' ? '지목 투표' : '밤 행동';
           card.setAttribute('aria-label', `${card.dataset.nickname} ${actionLabel} 대상으로 선택`);
         } else {
           card.removeAttribute('aria-pressed');
@@ -164,8 +164,40 @@
       window.bootstrap?.Modal.getOrCreateInstance(playerMemoModalElement).hide();
     }
 
-    function renderParticipants(participants, status, roomCapacityValue, roomLocked) {
+    function clearGameMemos() {
+      state.playerMemos = {};
+      state.activeMemoTargetId = null;
+      try {
+        window.localStorage.removeItem(playerMemoStorageKey);
+      } catch {
+        // In-memory state is still cleared when browser storage is unavailable.
+      }
+      if (playerMemoRole) playerMemoRole.value = '';
+      window.bootstrap?.Modal.getInstance?.(playerMemoModalElement)?.hide();
+      updatePlayerCardInteractions();
+    }
+
+    function renderParticipants(participants, status, roomCapacityValue, roomLocked, version) {
       if (state.forcedLeave || !memberGrid || !Array.isArray(participants)) return;
+
+      const incomingVersion = Number(version);
+      const canCompareVersion = Number.isFinite(incomingVersion) && incomingVersion > 0;
+      if (window.MafiaRoomState?.acceptsPresenceVersion
+          && !window.MafiaRoomState.acceptsPresenceVersion(incomingVersion, state.presenceVersion)) {
+        return;
+      }
+      if (canCompareVersion) state.presenceVersion = incomingVersion;
+
+      const nextSignature = JSON.stringify({
+        status,
+        capacity: Number(roomCapacityValue) || state.capacity,
+        locked: roomLocked === true,
+        participants: participants.map(participant => [
+          participant.userId, participant.nickname, participant.host === true, participant.ready === true
+        ])
+      });
+      if (state.participantRenderSignature === nextSignature) return;
+      state.participantRenderSignature = nextSignature;
 
       state.currentParticipants = participants;
       state.currentRoomPlayerCount = participants.length;
@@ -186,34 +218,44 @@
           roomStatus.classList.toggle('text-secondary-emphasis', state.gameStarted);
         }
       }
-      const fragment = document.createDocumentFragment();
       const wasJoined = state.joinedRoom;
       state.currentParticipant = null;
+      const existingCards = new Map(Array.from(
+        memberGrid.querySelectorAll('button.member[data-user-id]')
+      ).map(card => [card.dataset.userId, card]));
+      const nextCards = [];
 
       participants.forEach(participant => {
-        const article = document.createElement('button');
-        article.type = 'button';
+        const participantId = String(participant.userId);
+        let article = existingCards.get(participantId);
+        if (!article) {
+          article = document.createElement('button');
+          article.type = 'button';
+          article.innerHTML = '<span class="avatar"></span><b></b><small></small>';
+        } else {
+          existingCards.delete(participantId);
+        }
         article.className = [
           'member',
           participant.host ? 'host' : '',
-          participant.ready ? 'participant-ready' : ''
+          participant.ready && !state.gameStarted ? 'participant-ready' : ''
         ].filter(Boolean).join(' ');
-        article.dataset.userId = String(participant.userId);
+        article.dataset.userId = participantId;
         article.dataset.nickname = participant.nickname || '알 수 없음';
 
-        const avatar = document.createElement('span');
-        avatar.className = `avatar${participant.host ? ' a1' : ''}`;
+        const avatar = article.querySelector('.avatar');
+        avatar.className = 'avatar' + (participant.host ? ' a1' : '');
         avatar.textContent = callbacks.getSenderInitial(participant.nickname || '?');
-        const name = document.createElement('b');
+        const name = article.querySelector('b');
         name.textContent = participant.nickname || '알 수 없음';
-        const statusElement = document.createElement('small');
+        const statusElement = article.querySelector('small');
+        statusElement.classList.remove('fallback-role');
         const labels = [];
         if (participant.host) labels.push('방장');
         labels.push(participant.ready ? '준비 완료' : '대기 중');
         statusElement.dataset.baseStatus = labels.join(' · ');
         statusElement.textContent = statusElement.dataset.baseStatus;
-        article.append(avatar, name, statusElement);
-        fragment.append(article);
+        nextCards.push(article);
 
         const isCurrentUser = userId !== null
           ? Number(participant.userId) === userId
@@ -230,14 +272,32 @@
         roomSettingsButton.hidden = state.gameStarted || !canUseRoomSettings;
       }
       const emptySeats = Math.max(state.capacity - participants.length, 0);
+      const existingEmptySeats = Array.from(memberGrid.querySelectorAll('.member.empty-seat'));
+      const nextCardsAndSeats = nextCards.slice();
       for (let index = 0; index < emptySeats; index += 1) {
-        const emptySeat = document.createElement('article');
-        emptySeat.className = 'member empty-seat';
-        emptySeat.innerHTML = '<div class="avatar">+</div><b>빈 자리</b>';
-        fragment.append(emptySeat);
+        const emptySeat = existingEmptySeats[index] || document.createElement('article');
+        if (!existingEmptySeats[index]) {
+          emptySeat.className = 'member empty-seat';
+          emptySeat.innerHTML = '<div class="avatar">+</div><b>빈 자리</b>';
+        }
+        nextCardsAndSeats.push(emptySeat);
       }
 
-      memberGrid.replaceChildren(fragment);
+      Array.from(memberGrid.children).forEach(child => {
+        if (child.classList.contains('member') && !nextCardsAndSeats.includes(child)) {
+          child.remove();
+        }
+      });
+      nextCardsAndSeats.forEach((card, index) => {
+        const current = memberGrid.children[index];
+        if (current !== card) {
+          memberGrid.insertBefore(card, current || null);
+        }
+      });
+      while (memberGrid.children.length > nextCardsAndSeats.length) {
+        memberGrid.lastElementChild.remove();
+      }
+
       updateParticipantDeathStates();
       if (roomPlayerCount) roomPlayerCount.textContent = participants.length;
       if (roomMemberCount) roomMemberCount.textContent = participants.length;
@@ -256,6 +316,7 @@
       openPlayerMemo,
       renderParticipants,
       savePlayerMemo,
+      clearGameMemos,
       updateParticipantDeathStates,
       updatePlayerCardInteractions
     };

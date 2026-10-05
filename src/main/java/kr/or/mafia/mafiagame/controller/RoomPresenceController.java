@@ -3,16 +3,14 @@ package kr.or.mafia.mafiagame.controller;
 import java.security.Principal;
 
 import org.springframework.messaging.handler.annotation.DestinationVariable;
-import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.stereotype.Controller;
 
-import kr.or.mafia.mafiagame.dto.ChatError;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
+import kr.or.mafia.mafiagame.dto.RoomLobbySnapshot;
 import kr.or.mafia.mafiagame.dto.RoomReadyRequest;
-import kr.or.mafia.mafiagame.exception.RoomWebSocketException;
 import kr.or.mafia.mafiagame.security.RoomAccess;
 import kr.or.mafia.mafiagame.service.RoomGameLifecycleService;
 import kr.or.mafia.mafiagame.service.RoomPresenceService;
@@ -68,13 +66,9 @@ public class RoomPresenceController {
     }
 
     @MessageMapping("/rooms/presence")
-    public void sendRoomCounts(SimpMessageHeaderAccessor headers) {
-        roomPresenceService.broadcastRoomCounts(headers.getSessionId());
+    @SendToUser(value = "/queue/rooms/presence-snapshot", broadcast = false)
+    public RoomLobbySnapshot sendRoomCounts(SimpMessageHeaderAccessor headers) {
+        return roomPresenceService.currentLobbySnapshot();
     }
 
-    @MessageExceptionHandler(RoomWebSocketException.class)
-    @SendToUser(value = "/queue/errors", broadcast = false)
-    public ChatError handlePresenceException(RoomWebSocketException exception) {
-        return ChatError.of(exception.getMessage());
-    }
 }

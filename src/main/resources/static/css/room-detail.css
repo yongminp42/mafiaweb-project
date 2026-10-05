@@ -166,11 +166,20 @@
 }
 
 .chat-message.channel-mafia {
-  --chat-bubble-background: #4a4f58;
-  --chat-bubble-border: #c8cdd4;
-  --chat-bubble-text: #f0bbb7;
-  --chat-bubble-own-background: #3f444d;
-  --chat-bubble-own-text: #f3c6c2;
+  --chat-bubble-background: #eee7f2;
+  --chat-bubble-border: #9a70a5;
+  --chat-bubble-text: #56435d;
+  --chat-bubble-own-background: #e3d5e9;
+  --chat-bubble-own-text: #53395a;
+}
+
+.chat-message.channel-mafia .chat-message-bubble {
+  border-left-width: 4px;
+  border-left-color: #916a9a;
+}
+
+.chat-message.channel-mafia.own .chat-message-bubble {
+  border-left-color: #7b5585;
 }
 
 .chat-message.channel-dead {
@@ -567,8 +576,8 @@
   cursor: pointer;
 }
 
-#memberGrid button.member.is-targetable:hover,
-#memberGrid button.member.is-memo-target:hover {
+#memberGrid button.member.is-targetable:not(.participant-dead):hover,
+#memberGrid button.member.is-memo-target:not(.participant-dead):hover {
   border-color: #e87568;
   background: #fff8f5;
 }
@@ -582,6 +591,11 @@
 #memberGrid .member.host {
   border-color: #ffc9c2;
   background: #fffafa;
+}
+
+#memberGrid .member.participant-ready:not(.participant-dead) {
+  border-color: #8fc8a3;
+  background: #e9f7ee;
 }
 
 #memberGrid .member.participant-ready small:not([data-life-status="dead"]) {
@@ -1288,7 +1302,7 @@ body[data-room-id].night-phase { background: #11151e !important; color: #edf1f9;
 .night-phase .room-workspace .form-control, .night-phase .room-workspace .form-select { background-color: var(--room-surface); border-color: var(--room-line); color: var(--room-ink); }
 .night-phase .room-workspace .form-control::placeholder { color: var(--room-muted); }
 .night-phase .room-workspace .form-control:disabled { background: var(--room-soft); }
-.night-phase #memberGrid .member.host, .night-phase #memberGrid .member[aria-pressed="true"], .night-phase #memberGrid button.member:hover { background: #3f292b; border-color: #ff8879; }
+.night-phase #memberGrid .member.host:not(.participant-dead), .night-phase #memberGrid .member[aria-pressed="true"]:not(.participant-dead), .night-phase #memberGrid button.member:not(.participant-dead):hover { background: #3f292b; border-color: #ff8879; }
 .night-phase #memberGrid .empty-seat { background: var(--room-surface); color: var(--room-muted); }
 .night-phase #memberGrid .member.participant-ready small[data-life-status="alive"] { color: #8ed8b2; }
 .night-phase #memberGrid .member.participant-dead { background-color: #263044; color: #aeb9cc; }
@@ -1309,3 +1323,54 @@ body[data-room-id].night-phase { background: #11151e !important; color: #edf1f9;
 .night-phase .room-workspace .btn-dark { --bs-btn-bg: #ff8879; --bs-btn-border-color: #ff8879; --bs-btn-color: #19151a; }
 .night-phase .room-workspace .text-danger-emphasis { color: #ff8879 !important; }
 .night-phase .room-workspace :is(.user-menu-name, .user-menu-toggle) { color: var(--room-ink); }
+
+/* Waiting readiness, game selections, and life state have distinct visual priority. */
+.waiting-room #memberGrid .member.participant-ready:not(.participant-dead) {
+  border-color: #8fc8a3;
+  background: #e9f7ee;
+}
+.waiting-room #memberGrid .member.host.participant-ready:not(.participant-dead) {
+  border-color: #78b990;
+}
+.game-in-progress #memberGrid .member.host:not(.participant-dead):not([aria-pressed="true"]) {
+  border-color: var(--room-line);
+  background: var(--room-surface);
+}
+body.game-in-progress.night-phase #memberGrid .member.host:not(.participant-dead):not([aria-pressed="true"]) {
+  border-color: var(--room-line);
+  background: var(--room-surface);
+}
+#memberGrid .member.participant-dead[aria-pressed="true"] {
+  background-color: #eef0f2;
+}
+.night-phase #memberGrid .member.participant-dead[aria-pressed="true"] {
+  background-color: #263044;
+}
+.night-phase .room-workspace .chat-message.channel-dead {
+  --chat-bubble-background: #352a34;
+  --chat-bubble-border: #d27a74;
+  --chat-bubble-text: #f1c5c3;
+  --chat-bubble-own-background: #40303a;
+  --chat-bubble-own-text: #ffd7d3;
+}
+.night-phase .room-workspace .chat-message.channel-mafia {
+  --chat-bubble-background: #352b3d;
+  --chat-bubble-border: #9a70a5;
+  --chat-bubble-text: #f2e4f5;
+  --chat-bubble-own-background: #4a304b;
+  --chat-bubble-own-text: #ffe4f3;
+}
+.night-phase .room-workspace .chat-message.channel-mafia .chat-message-bubble {
+  border-left-width: 4px;
+  border-left-color: #bb88c4;
+}
+.night-phase .room-workspace .chat-message.channel-mafia.own .chat-message-bubble {
+  border-left-color: #d68ebc;
+}
+.night-phase .room-workspace .chat-message.channel-dead .chat-message-bubble::before {
+  background: linear-gradient(135deg, #352a34 0%, #352a34 72%, #604047 72%, #604047 100%);
+  opacity: 1;
+}
+.night-phase .room-workspace .chat-message.channel-dead.own .chat-message-bubble::before {
+  background: linear-gradient(135deg, #40303a 0%, #40303a 72%, #71434b 72%, #71434b 100%);
+}

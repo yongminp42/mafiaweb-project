@@ -2,17 +2,20 @@ import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  E2E_BASE_URL,
+  E2E_PASSWORD,
   E2E_RUN_ID,
   PROFILE_CONFIG,
   assertE2ENickname,
+  parseConfiguredUiCapacity,
   shouldCaptureScreenshots,
   shouldCaptureVideo
 } from './e2e-profile.js';
 import { resolveTestOutputDirectory } from './test-output-path.js';
+import { startPageVideoRecorder, pageVideoContextOptions } from './page-video.js';
 
-const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080';
-const PASSWORD = process.env.E2E_PASSWORD || 'MafiaTest2026!';
 const RUN_ID = E2E_RUN_ID;
+const capacity = parseConfiguredUiCapacity();
 
 test('waiting room omits the standalone game panel and chat scrolls without growing the page', async ({ browser }) => {
   test.skip(!PROFILE_CONFIG.runChatScroll, 'chat-scroll runs in Regression and Full QA only.');
@@ -20,42 +23,40 @@ test('waiting room omits the standalone game panel and chat scrolls without grow
   const artifactDirectory = resolveTestOutputDirectory('chat-scroll-test', RUN_ID);
   await mkdir(artifactDirectory, { recursive: true });
 
-  const context = await browser.newContext({
-    baseURL: BASE_URL,
-    viewport: { width: 1440, height: 1000 },
-    ...(shouldCaptureVideo()
-      ? {
-        recordVideo: {
-          dir: artifactDirectory,
-          size: { width: 1440, height: 1000 }
-        }
-      }
-      : {})
-  });
+  const context = await browser.newContext(pageVideoContextOptions(artifactDirectory, {
+    baseURL: E2E_BASE_URL,
+    viewport: { width: 1440, height: 1000 }
+  }));
   const page = await context.newPage();
-  const video = page.video();
-
+  let video;
   try {
+    video = shouldCaptureVideo()
+    ? await startPageVideoRecorder({
+      page,
+      videoPath: path.join(artifactDirectory, 'chat-scroll.webm')
+    })
+    : null;
+
     const nickname = assertE2ENickname(`Scroll-${RUN_ID}`);
     const email = `playwright.${RUN_ID}.chat-scroll.0@example.com`;
 
     await page.goto('/signup');
     await page.locator('#nickname').fill(nickname);
     await page.locator('#signupEmail').fill(email);
-    await page.locator('#signupPassword').fill(PASSWORD);
-    await page.locator('#passwordConfirm').fill(PASSWORD);
+    await page.locator('#signupPassword').fill(E2E_PASSWORD);
+    await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
     await page.locator('#agreement').check();
     await page.locator('#signupForm button[type="submit"]').click();
     await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
     await page.locator('#email').fill(email);
-    await page.locator('#password').fill(PASSWORD);
+    await page.locator('#password').fill(E2E_PASSWORD);
     await page.locator('form[action="/login"] button[type="submit"]').click();
     await expect(page).toHaveURL(/\/rooms(?:\?.*)?$/);
 
     await page.goto('/rooms/new');
-    await page.locator('#title').fill(`Playwright MVP UI chat-scroll ${RUN_ID}`);
-    await page.locator('label[for="capacity-4"]').click();
+    await page.locator('#title').fill(`Playwright MVP UI chat-scroll ${capacity} ${RUN_ID}`);
+    await page.locator(`label[for="capacity-${capacity}"]`).click();
     await page.locator('form').filter({ has: page.locator('#title') })
       .locator('button[type="submit"]').click();
     await expect(page).toHaveURL(/\/rooms\/\d+$/);
@@ -161,12 +162,18 @@ test('waiting room omits the standalone game panel and chat scrolls without grow
         fullPage: false
       }).catch(() => {});
     }
-    await context.close();
-    if (shouldCaptureVideo()) {
-      if (!video) {
-        throw new Error('QA evidence video is not available for the chat-scroll scenario.');
+    try {
+      if (shouldCaptureVideo()) {
+        if (!video) {
+          throw new Error('QA evidence video is not available for the chat-scroll scenario.');
+        }
+        const result = await video.stop();
+        if (result.path !== path.resolve(path.join(artifactDirectory, 'chat-scroll.webm'))) {
+          throw new Error('Playwright native page video path does not match the chat-scroll artifact.');
+        }
       }
-      await video.saveAs(path.join(artifactDirectory, 'chat-scroll.webm'));
+    } finally {
+      await context.close();
     }
   }
 });

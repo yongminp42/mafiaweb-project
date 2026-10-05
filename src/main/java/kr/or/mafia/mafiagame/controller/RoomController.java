@@ -19,6 +19,8 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import jakarta.servlet.http.HttpSession;
 
 import kr.or.mafia.mafiagame.dto.GameRole;
+import kr.or.mafia.mafiagame.dto.GamePhase;
+import kr.or.mafia.mafiagame.dto.GamePhaseView;
 import kr.or.mafia.mafiagame.dto.GameRoleView;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.RoomView;
@@ -50,16 +52,7 @@ public class RoomController {
                 .map(room -> room.withPlayerCount(liveCounts.getOrDefault(room.roomId(), 0)))
                 .toList();
         model.addAttribute("rooms", rooms);
-        int roomPlayerCount = 0;
-        for (Integer count : liveCounts.values()) {
-            if (count != null) {
-                roomPlayerCount += count.intValue();
-            }
-        }
-        int onlinePlayerCount = Math.max(
-                roomPresenceService.currentOnlinePlayerCount(),
-                roomPlayerCount);
-        model.addAttribute("onlinePlayerCount", onlinePlayerCount);
+        model.addAttribute("onlinePlayerCount", roomPresenceService.currentOnlinePlayerCount());
         return "rooms/list";
     }
 
@@ -147,6 +140,18 @@ public class RoomController {
         model.addAttribute("gameRoleMetadata", List.of(GameRole.values()).stream()
                 .map(GameRoleView::from)
                 .toList());
+        model.addAttribute("gamePhaseMetadata", List.of(GamePhase.values()).stream()
+                .map(GamePhaseView::from)
+                .toList());
+        model.addAttribute("gamePhaseHelpSteps", List.of(
+                new HelpPhaseStep("역할 확인", GamePhase.ROLE_ASSIGNMENT.standardDurationSeconds()),
+                new HelpPhaseStep("첫 밤 능력 사용", GamePhase.NIGHT.standardDurationSeconds()),
+                new HelpPhaseStep("낮 토론", GamePhase.DAY_DISCUSSION.standardDurationSeconds()),
+                new HelpPhaseStep("지목 투표", GamePhase.NOMINATION_VOTE.standardDurationSeconds()),
+                new HelpPhaseStep("최종 변론", GamePhase.FINAL_DEFENSE.standardDurationSeconds()),
+                new HelpPhaseStep("처형 투표", GamePhase.EXECUTION_VOTE.standardDurationSeconds()),
+                new HelpPhaseStep("밤 능력 사용", GamePhase.NIGHT.standardDurationSeconds())));
+        model.addAttribute("minimumGamePlayers", RoomGameRules.MIN_PLAYERS);
         return "rooms/detail";
     }
 
@@ -158,6 +163,9 @@ public class RoomController {
             compositions.put(playerCount, RoomGameRules.roleCountsForPlayerCount(playerCount));
         }
         return Collections.unmodifiableMap(compositions);
+    }
+
+    public record HelpPhaseStep(String label, long durationSeconds) {
     }
 
     @PostMapping("/rooms/{roomId}/settings")

@@ -19,7 +19,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Field;
 import java.security.Principal;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -46,7 +45,8 @@ import kr.or.mafia.mafiagame.domain.User;
 import kr.or.mafia.mafiagame.domain.UserStats;
 import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 import kr.or.mafia.mafiagame.dto.OnlinePlayerCount;
-import kr.or.mafia.mafiagame.dto.RoomPresenceCount;
+import kr.or.mafia.mafiagame.dto.RoomListUpdate;
+import kr.or.mafia.mafiagame.dto.RoomLobbySnapshot;
 import kr.or.mafia.mafiagame.dto.RoomReadyRequest;
 import kr.or.mafia.mafiagame.dto.RoomSummary;
 import kr.or.mafia.mafiagame.exception.RoomWebSocketException;
@@ -388,7 +388,12 @@ class RoomPresenceServiceTest {
             return null;
         }).when(roomService).deleteRoom(1L);
         RoomPresenceService delayedService = new RoomPresenceService(
-                messagingTemplate, roomService, Duration.ofMillis(50));
+                messagingTemplate,
+                roomService,
+                Duration.ofMillis(50),
+                Duration.ZERO,
+                Duration.ZERO,
+                roomGameService);
         try {
             delayedService.join(1L, "delayed-session", principal(10L, "host"));
             delayedService.leave("delayed-session");
@@ -396,6 +401,7 @@ class RoomPresenceServiceTest {
             await(Duration.ofSeconds(2), () -> verify(roomService, atLeast(2)).deleteRoom(1L));
             assertThat(delayedService.currentState(1L)).isNull();
             assertThat(deleteAttempts.get()).isGreaterThanOrEqualTo(2);
+            await(Duration.ofSeconds(2), () -> verify(roomGameService).forgetDeletedRoom(1L));
         } finally {
             delayedService.shutdownCleanupExecutor();
         }
@@ -482,6 +488,203 @@ class RoomPresenceServiceTest {
         RoomPresenceState rejoined = presenceService.join(1L, "reconnected-session", host);
         assertThat(rejoined.status()).isEqualTo("PLAYING");
         assertThat(rejoined.participants()).hasSize(4);
+    }
+
+    @Test
+    void slowGameStartDoesNotBlockOtherRoomsAndAppliesDisconnectAfterCommit() throws Exception {
+        CountDownLatch databaseStartEntered = new CountDownLatch(1);
+        CountDownLatch allowDatabaseStartToFinish = new CountDownLatch(1);
+        when(roomService.startGame(1L)).thenAnswer(invocation -> {
+            databaseStartEntered.countDown();
+            if (!allowDatabaseStartToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test game start.");
+            }
+            return true;
+        });
+        presenceService.join(1L, "start-host", principal(10L, "host"));
+        presenceService.join(1L, "start-guest-2", principal(11L, "guest-2"));
+        presenceService.join(1L, "start-guest-3", principal(12L, "guest-3"));
+        presenceService.join(1L, "start-guest-4", principal(13L, "guest-4"));
+        presenceService.updateReady(1L, "start-host", new RoomReadyRequest(true));
+        presenceService.updateReady(1L, "start-guest-2", new RoomReadyRequest(true));
+        presenceService.updateReady(1L, "start-guest-3", new RoomReadyRequest(true));
+        presenceService.updateReady(1L, "start-guest-4", new RoomReadyRequest(true));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<RoomPresenceState> start = executor.submit(
+                    () -> lifecycleService.startGame(1L, "start-host"));
+            assertThat(databaseStartEntered.await(2, TimeUnit.SECONDS)).isTrue();
+
+            long unrelatedRoomRequestStarted = System.nanoTime();
+            presenceService.join(2L, "unrelated-room", principal(20L, "other-room-user"));
+            long unrelatedRoomJoinMillis = TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - unrelatedRoomRequestStarted);
+            System.out.println("SLOW_START_OTHER_ROOM_JOIN {\"dbStartBlocked\":true,\"joinMillis\":"
+                    + unrelatedRoomJoinMillis + ",\"runtime\":\"mock latch\"}");
+            assertThat(unrelatedRoomJoinMillis).isLessThan(2_000L);
+            assertThat(presenceService.currentCount(2L)).isEqualTo(1);
+            assertThat(presenceService.currentCount(1L)).isEqualTo(4);
+            assertThatThrownBy(() -> presenceService.updateReady(
+                    1L, "start-guest-2", new RoomReadyRequest(false)))
+                    .isInstanceOf(RoomWebSocketException.class);
+
+            presenceService.leave("start-host");
+            assertThat(presenceService.currentCount(1L))
+                    .as("disconnect removal waits until startup has a committed game state")
+                    .isEqualTo(4);
+            allowDatabaseStartToFinish.countDown();
+            assertThat(start.get(2, TimeUnit.SECONDS).status()).isEqualTo("PLAYING");
+            verify(roomGameService).handlePlayerDeparture(1L, 10L);
+            assertThat(presenceService.isParticipant(1L, "start-host")).isFalse();
+            assertThat(presenceService.currentState(1L).status()).isEqualTo("PLAYING");
+        } finally {
+            allowDatabaseStartToFinish.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void slowFinishedRoomResetDoesNotBlockOtherRoomPresence() throws Exception {
+        CountDownLatch resetStarted = new CountDownLatch(1);
+        CountDownLatch allowResetToFinish = new CountDownLatch(1);
+        when(roomService.startGame(1L)).thenReturn(true);
+        when(roomService.resetGameToWaiting(1L)).thenAnswer(invocation -> {
+            resetStarted.countDown();
+            if (!allowResetToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test game reset.");
+            }
+            return true;
+        });
+        presenceService.join(1L, "reset-host", principal(10L, "host"));
+        presenceService.join(1L, "reset-guest-2", principal(11L, "guest-2"));
+        presenceService.join(1L, "reset-guest-3", principal(12L, "guest-3"));
+        presenceService.join(1L, "reset-guest-4", principal(13L, "guest-4"));
+        presenceService.updateReady(1L, "reset-host", new RoomReadyRequest(true));
+        presenceService.updateReady(1L, "reset-guest-2", new RoomReadyRequest(true));
+        presenceService.updateReady(1L, "reset-guest-3", new RoomReadyRequest(true));
+        presenceService.updateReady(1L, "reset-guest-4", new RoomReadyRequest(true));
+        lifecycleService.startGame(1L, "reset-host");
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> reset = executor.submit(
+                    () -> lifecycleService.handleGameFinished(new RoomGameFinishedEvent(1L)));
+            assertThat(resetStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            long requestStarted = System.nanoTime();
+            presenceService.join(2L, "during-reset-other-room", principal(20L, "other-room"));
+            long otherRoomJoinMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted);
+            System.out.println("SLOW_RESET_OTHER_ROOM_JOIN {\"dbResetBlocked\":true,\"joinMillis\":"
+                    + otherRoomJoinMillis + ",\"runtime\":\"mock latch\"}");
+            assertThat(otherRoomJoinMillis).isLessThan(2_000L);
+            assertThat(presenceService.currentState(1L).status()).isEqualTo("PLAYING");
+
+            allowResetToFinish.countDown();
+            reset.get(2, TimeUnit.SECONDS);
+            assertThat(presenceService.currentState(1L).status()).isEqualTo("WAITING");
+            assertThat(presenceService.currentState(1L).participants())
+                    .allSatisfy(participant -> assertThat(participant.ready()).isFalse());
+        } finally {
+            allowResetToFinish.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void slowImmediateHostTransferDoesNotBlockOtherRoomsAndDefersSameRoomLeaves() throws Exception {
+        CountDownLatch transferStarted = new CountDownLatch(1);
+        CountDownLatch allowTransferToFinish = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            transferStarted.countDown();
+            if (!allowTransferToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test host transfer.");
+            }
+            return null;
+        }).when(roomService).transferHost(1L, 11L);
+        presenceService.join(1L, "transfer-host", principal(10L, "host"));
+        presenceService.join(1L, "transfer-successor", principal(11L, "successor"));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> leavingHost = executor.submit(() -> presenceService.leave("transfer-host"));
+            assertThat(transferStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+            long requestStarted = System.nanoTime();
+            presenceService.join(2L, "transfer-other-room", principal(20L, "other-room"));
+            long unrelatedRoomJoinMillis = TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - requestStarted);
+            System.out.println("SLOW_HOST_TRANSFER_OTHER_ROOM_JOIN {\"dbTransferBlocked\":true,\"joinMillis\":"
+                    + unrelatedRoomJoinMillis + ",\"runtime\":\"mock latch\"}");
+            assertThat(unrelatedRoomJoinMillis).isLessThan(2_000L);
+
+            presenceService.leave("transfer-successor");
+            assertThat(presenceService.currentCount(1L))
+                    .as("same-room disconnect stays queued until the database host transfer is resolved")
+                    .isEqualTo(2);
+            allowTransferToFinish.countDown();
+            leavingHost.get(2, TimeUnit.SECONDS);
+
+            await(Duration.ofSeconds(2), () -> {
+                assertThat(presenceService.currentState(1L)).isNull();
+                verify(roomService).deleteRoom(1L);
+            });
+            assertThat(presenceService.currentOnlinePlayerCount()).isEqualTo(1);
+            verify(roomService).transferHost(1L, 11L);
+        } finally {
+            allowTransferToFinish.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void slowScheduledHostTransferDoesNotBlockOtherRoomPresence() throws Exception {
+        CountDownLatch transferStarted = new CountDownLatch(1);
+        CountDownLatch allowTransferToFinish = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            transferStarted.countDown();
+            if (!allowTransferToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test scheduled host transfer.");
+            }
+            return null;
+        }).when(roomService).transferHost(1L, 11L);
+
+        RoomPresenceService delayedPresence = new RoomPresenceService(
+                messagingTemplate,
+                roomService,
+                Duration.ZERO,
+                Duration.ZERO,
+                Duration.ofMillis(20),
+                roomGameService);
+        try {
+            delayedPresence.join(1L, "scheduled-transfer-host", principal(10L, "host"));
+            delayedPresence.join(1L, "scheduled-transfer-successor", principal(11L, "successor"));
+            delayedPresence.leave("scheduled-transfer-host");
+            assertThat(transferStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+            long requestStarted = System.nanoTime();
+            delayedPresence.join(2L, "scheduled-transfer-other-room", principal(20L, "other-room"));
+            long unrelatedRoomJoinMillis = TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - requestStarted);
+            System.out.println("SLOW_SCHEDULED_HOST_TRANSFER_OTHER_ROOM_JOIN "
+                    + "{\"dbTransferBlocked\":true,\"joinMillis\":" + unrelatedRoomJoinMillis
+                    + ",\"runtime\":\"mock latch\"}");
+            assertThat(unrelatedRoomJoinMillis).isLessThan(2_000L);
+            assertThat(delayedPresence.currentState(1L).participants())
+                    .singleElement()
+                    .satisfies(player -> assertThat(player.host()).isFalse());
+
+            allowTransferToFinish.countDown();
+            await(Duration.ofSeconds(2), () -> assertThat(delayedPresence.currentState(1L).participants())
+                    .singleElement()
+                    .satisfies(player -> {
+                        assertThat(player.userId()).isEqualTo(11L);
+                        assertThat(player.host()).isTrue();
+                    }));
+            verify(roomService).transferHost(1L, 11L);
+        } finally {
+            allowTransferToFinish.countDown();
+            delayedPresence.shutdownCleanupExecutor();
+        }
     }
 
     @Test
@@ -638,31 +841,32 @@ class RoomPresenceServiceTest {
         presenceService.updateReady(1L, "count-guest", new RoomReadyRequest(false));
 
         verify(messagingTemplate, never()).convertAndSend(
-                eq("/topic/rooms/presence"), any(RoomPresenceCount.class));
+                eq("/topic/rooms/presence"), any(RoomListUpdate.class));
         verify(messagingTemplate, never()).convertAndSend(
                 eq("/topic/rooms/presence"), any(OnlinePlayerCount.class));
 
         presenceService.join(1L, "count-third", principal(12L, "third"));
 
         verify(messagingTemplate).convertAndSend(
-                eq("/topic/rooms/presence"), any(RoomPresenceCount.class));
+                eq("/topic/rooms/presence"), any(RoomListUpdate.class));
         verify(messagingTemplate).convertAndSend(
                 eq("/topic/rooms/presence"), any(OnlinePlayerCount.class));
     }
 
     @Test
-    void lobbySnapshotStillSynchronizesCurrentCountsAfterIncrementalBroadcasts() {
+    void lobbySnapshotReturnsRoomSummaryAndOnlineCountWithoutBroadcastingItToEveryone() {
         presenceService.join(1L, "snapshot-host", principal(10L, "host"));
         clearInvocations(messagingTemplate);
 
-        presenceService.broadcastRoomCounts("lobby-listener");
+        RoomLobbySnapshot snapshot = presenceService.currentLobbySnapshot();
 
-        verify(messagingTemplate).convertAndSend(
-                "/topic/rooms/presence",
-                List.of(new RoomPresenceCount(1L, 1)));
-        verify(messagingTemplate).convertAndSend(
-                "/topic/rooms/presence",
-                new OnlinePlayerCount(1));
+        assertThat(snapshot.onlinePlayers()).isEqualTo(1);
+        assertThat(snapshot.rooms()).singleElement().satisfies(room -> {
+            assertThat(room.roomId()).isEqualTo(1L);
+            assertThat(room.currentPlayers()).isEqualTo(1);
+            assertThat(room.status()).isEqualTo("WAITING");
+        });
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/rooms/presence"), any(Object.class));
     }
 
     @Test
@@ -683,9 +887,9 @@ class RoomPresenceServiceTest {
                 }
             }
             if ("/topic/rooms/presence".equals(destination)
-                    && payload instanceof RoomPresenceCount count
-                    && count.roomId() == 1L) {
-                sentRoomCounts.add(count.currentPlayers());
+                    && payload instanceof RoomListUpdate update
+                    && update.roomId() == 1L) {
+                sentRoomCounts.add(update.currentPlayers());
             }
             return null;
         }).when(messagingTemplate).convertAndSend(any(String.class), any(Object.class));
@@ -711,117 +915,48 @@ class RoomPresenceServiceTest {
     }
 
     @Test
-    void lobbySnapshotIsDeliveredBeforeAnyNewerIncrementalRoomCount() throws Exception {
+    void lobbySnapshotReflectsTheLatestPresenceWhenAnotherJoinCompletes() throws Exception {
         presenceService.join(1L, "snapshot-race-host", principal(10L, "host"));
-        clearInvocations(messagingTemplate);
-
-        CountDownLatch snapshotSendStarted = new CountDownLatch(1);
-        CountDownLatch allowSnapshotSendToContinue = new CountDownLatch(1);
-        CountDownLatch newerRoomStatePublished = new CountDownLatch(1);
-        ConcurrentLinkedQueue<Integer> sentRoomCounts = new ConcurrentLinkedQueue<>();
-        doAnswer(invocation -> {
-            String destination = invocation.getArgument(0);
-            Object payload = invocation.getArgument(1);
-            if ("/topic/rooms/1/presence".equals(destination)
-                    && payload instanceof RoomPresenceState state
-                    && state.participants().size() == 2) {
-                newerRoomStatePublished.countDown();
-            }
-            if ("/topic/rooms/presence".equals(destination)) {
-                if (payload instanceof List<?> counts) {
-                    boolean containsInitialRoomCount = counts.stream()
-                            .filter(RoomPresenceCount.class::isInstance)
-                            .map(RoomPresenceCount.class::cast)
-                            .anyMatch(count -> count.roomId() == 1L && count.currentPlayers() == 1);
-                    if (containsInitialRoomCount) {
-                        snapshotSendStarted.countDown();
-                        if (!allowSnapshotSendToContinue.await(5, TimeUnit.SECONDS)) {
-                            throw new IllegalStateException("Timed out waiting to release the lobby snapshot.");
-                        }
-                        sentRoomCounts.add(1);
-                    }
-                } else if (payload instanceof RoomPresenceCount count && count.roomId() == 1L) {
-                    sentRoomCounts.add(count.currentPlayers());
-                }
-            }
-            return null;
-        }).when(messagingTemplate).convertAndSend(any(String.class), any(Object.class));
-
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            Future<?> snapshot = executor.submit(() -> presenceService.broadcastRoomCounts("snapshot-race-lobby"));
-            assertThat(snapshotSendStarted.await(2, TimeUnit.SECONDS)).isTrue();
-
             Future<RoomPresenceState> secondJoin = executor.submit(() ->
                     presenceService.join(1L, "snapshot-race-guest", principal(11L, "guest")));
-            assertThat(newerRoomStatePublished.await(2, TimeUnit.SECONDS)).isTrue();
-
-            allowSnapshotSendToContinue.countDown();
-            snapshot.get(2, TimeUnit.SECONDS);
             assertThat(secondJoin.get(2, TimeUnit.SECONDS).participants()).hasSize(2);
+            RoomLobbySnapshot snapshot = presenceService.currentLobbySnapshot();
+            assertThat(snapshot.rooms()).singleElement()
+                    .extracting(RoomListUpdate::currentPlayers).isEqualTo(2);
+            assertThat(snapshot.onlinePlayers()).isEqualTo(2);
         } finally {
-            allowSnapshotSendToContinue.countDown();
             executor.shutdownNow();
         }
-
-        assertThat(sentRoomCounts).containsExactly(1, 2);
     }
 
     @Test
-    void stalledLobbySnapshotDoesNotBlockPresenceWrites() throws Exception {
+    void lobbySnapshotDoesNotPublishRoomStateOrBlockAnotherRoomsPresenceWrite() throws Exception {
         presenceService.join(1L, "snapshot-write-host", principal(10L, "host"));
         clearInvocations(messagingTemplate);
-
-        CountDownLatch snapshotSendStarted = new CountDownLatch(1);
-        CountDownLatch allowSnapshotSendToContinue = new CountDownLatch(1);
-        CountDownLatch otherRoomStatePublished = new CountDownLatch(1);
-        doAnswer(invocation -> {
-            String destination = invocation.getArgument(0);
-            Object payload = invocation.getArgument(1);
-            if ("/topic/rooms/2/presence".equals(destination)
-                    && payload instanceof RoomPresenceState) {
-                otherRoomStatePublished.countDown();
-            }
-            if ("/topic/rooms/presence".equals(destination)
-                    && payload instanceof List<?> counts
-                    && counts.stream()
-                            .filter(RoomPresenceCount.class::isInstance)
-                            .map(RoomPresenceCount.class::cast)
-                            .anyMatch(count -> count.roomId() == 1L && count.currentPlayers() == 1)) {
-                snapshotSendStarted.countDown();
-                if (!allowSnapshotSendToContinue.await(5, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Timed out waiting to release the stalled lobby snapshot.");
-                }
-            }
-            return null;
-        }).when(messagingTemplate).convertAndSend(any(String.class), any(Object.class));
-
         ExecutorService executor = Executors.newFixedThreadPool(3);
         try {
-            Future<?> snapshot = executor.submit(() -> presenceService.broadcastRoomCounts("write-race-lobby"));
-            assertThat(snapshotSendStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            RoomLobbySnapshot snapshot = presenceService.currentLobbySnapshot();
+            assertThat(snapshot.rooms()).singleElement()
+                    .extracting(RoomListUpdate::currentPlayers).isEqualTo(1);
 
             Future<RoomPresenceState> otherRoomJoin = executor.submit(() ->
                     presenceService.join(2L, "other-room-session", principal(20L, "other")));
-            assertThat(otherRoomStatePublished.await(2, TimeUnit.SECONDS)).isTrue();
-
             Future<?> readyUpdate = executor.submit(() ->
                     presenceService.updateReady(1L, "snapshot-write-host", new RoomReadyRequest(true)));
             await(Duration.ofSeconds(2), () -> assertThat(presenceService.currentState(1L)
                     .participants().get(0).ready()).isTrue());
 
-            allowSnapshotSendToContinue.countDown();
-            snapshot.get(2, TimeUnit.SECONDS);
             assertThat(otherRoomJoin.get(2, TimeUnit.SECONDS).participants()).hasSize(1);
             readyUpdate.get(2, TimeUnit.SECONDS);
         } finally {
-            allowSnapshotSendToContinue.countDown();
             executor.shutdownNow();
         }
     }
 
     @Test
-    void lobbyCountWorkerContinuesWhileBothMaintenanceWorkersAreBlocked() throws Exception {
+    void lobbySnapshotIsAvailableWhileRoomDeletionWorkersAreBlocked() throws Exception {
         CountDownLatch maintenanceDeletesStarted = new CountDownLatch(2);
         CountDownLatch allowMaintenanceDeletesToFinish = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -840,12 +975,10 @@ class RoomPresenceServiceTest {
             assertThat(maintenanceDeletesStarted.await(2, TimeUnit.SECONDS)).isTrue();
             clearInvocations(messagingTemplate);
 
-            delayNextLobbyBroadcast();
-
-            presenceService.broadcastRoomCounts("lobby-session");
-
-            await(Duration.ofSeconds(2), () -> verify(messagingTemplate, times(2)).convertAndSend(
-                    eq("/topic/rooms/presence"), any(Object.class)));
+            RoomLobbySnapshot snapshot = presenceService.currentLobbySnapshot();
+            assertThat(snapshot.onlinePlayers()).isZero();
+            assertThat(snapshot.rooms()).hasSize(2)
+                    .allSatisfy(room -> assertThat(room.currentPlayers()).isZero());
         } finally {
             allowMaintenanceDeletesToFinish.countDown();
         }
@@ -915,11 +1048,15 @@ class RoomPresenceServiceTest {
     void broadcastsUpdatedCapacityAndLockStateToAllRoomParticipants() {
         RoomSummary room = room(1L, 10L, 8);
         when(roomService.getRoom(1L)).thenReturn(room);
+        RoomService.PreparedRoomSettings prepared = new RoomService.PreparedRoomSettings(
+                1L, 10L, 6, true, "encoded-password", false);
+        when(roomService.prepareRoomSettings(1L, 10L, 6, true, "secret", 2))
+                .thenReturn(prepared);
         doAnswer(invocation -> {
-            room.setMaxPlayers(invocation.getArgument(2, Integer.class));
-            room.setLocked(invocation.getArgument(3, Boolean.class));
+            room.setMaxPlayers(prepared.maxPlayers());
+            room.setLocked(prepared.passwordEnabled());
             return null;
-        }).when(roomService).updateRoomSettings(1L, 10L, 6, true, "secret", 2);
+        }).when(roomService).applyRoomSettings(prepared, 2);
 
         presenceService.join(1L, "host-session", principal(10L, "host"));
         presenceService.join(1L, "guest-session", principal(11L, "guest"));
@@ -935,29 +1072,145 @@ class RoomPresenceServiceTest {
         assertThat(updated.participants()).hasSize(2);
         assertThat(updated.capacity()).isEqualTo(6);
         assertThat(updated.locked()).isTrue();
-        verify(roomService).updateRoomSettings(1L, 10L, 6, true, "secret", 2);
+        verify(roomService).prepareRoomSettings(1L, 10L, 6, true, "secret", 2);
+        verify(roomService).applyRoomSettings(prepared, 2);
         verify(messagingTemplate).convertAndSend("/topic/rooms/1/presence", updated);
     }
 
     @Test
-    void throttlesRepeatedLobbyCountRequestsFromOneSession() {
-        presenceService.broadcastRoomCounts("lobby-session");
-        presenceService.broadcastRoomCounts("lobby-session");
+    void roomSettingsRechecksCapacityAfterThePasswordHashPreparationRuns() throws Exception {
+        CountDownLatch preparationStarted = new CountDownLatch(1);
+        CountDownLatch allowPreparationToFinish = new CountDownLatch(1);
+        RoomService.PreparedRoomSettings prepared = new RoomService.PreparedRoomSettings(
+                1L, 10L, 4, true, "encoded-password", false);
+        doAnswer(invocation -> {
+            preparationStarted.countDown();
+            if (!allowPreparationToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release room settings preparation.");
+            }
+            return prepared;
+        }).when(roomService).prepareRoomSettings(1L, 10L, 4, true, "secret", 1);
 
-        verify(messagingTemplate, times(2)).convertAndSend(
-                eq("/topic/rooms/presence"), any(Object.class));
+        presenceService.join(1L, "settings-host", principal(10L, "host"));
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<RoomPresenceState> update = executor.submit(() -> presenceService.updateRoomSettings(
+                    1L, 10L, 4, true, "secret"));
+            assertThat(preparationStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            presenceService.join(1L, "settings-guest-1", principal(11L, "guest-1"));
+            presenceService.join(1L, "settings-guest-2", principal(12L, "guest-2"));
+            presenceService.join(1L, "settings-guest-3", principal(13L, "guest-3"));
+            presenceService.join(1L, "settings-guest-4", principal(14L, "guest-4"));
+            allowPreparationToFinish.countDown();
+
+            assertThatThrownBy(() -> update.get(2, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(RoomService.RoomSettingsException.class);
+            verify(roomService, never()).applyRoomSettings(any(RoomService.PreparedRoomSettings.class), any(Integer.class));
+        } finally {
+            allowPreparationToFinish.countDown();
+            executor.shutdownNow();
+        }
     }
 
     @Test
-    void coalescesLobbyCountRequestsAcrossSessionsAtTheGlobalLimit() throws Exception {
-        delayNextLobbyBroadcast();
+    void deferredRoomDeletionWaitsForAnInFlightSettingsWrite() throws Exception {
+        CountDownLatch settingsWriteStarted = new CountDownLatch(1);
+        CountDownLatch allowSettingsWriteToFinish = new CountDownLatch(1);
+        RoomService.PreparedRoomSettings prepared = new RoomService.PreparedRoomSettings(
+                1L, 10L, 8, true, "encoded-password", false);
+        when(roomService.prepareRoomSettings(1L, 10L, 8, true, "secret", 1))
+                .thenReturn(prepared);
+        doAnswer(invocation -> {
+            settingsWriteStarted.countDown();
+            if (!allowSettingsWriteToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test settings update.");
+            }
+            return null;
+        }).when(roomService).applyRoomSettings(prepared, 1);
 
-        presenceService.broadcastRoomCounts("lobby-session-1");
-        presenceService.broadcastRoomCounts("lobby-session-2");
-        presenceService.broadcastRoomCounts("lobby-session-3");
+        presenceService.join(1L, "settings-delete-host", principal(10L, "host"));
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<RoomPresenceState> settings = executor.submit(() -> presenceService.updateRoomSettings(
+                    1L, 10L, 8, true, "secret"));
+            assertThat(settingsWriteStarted.await(2, TimeUnit.SECONDS)).isTrue();
 
-        await(Duration.ofSeconds(2), () -> verify(messagingTemplate, times(2)).convertAndSend(
-                eq("/topic/rooms/presence"), any(Object.class)));
+            presenceService.leave("settings-delete-host");
+            Thread.sleep(150L);
+            verify(roomService, never()).deleteRoom(1L);
+
+            allowSettingsWriteToFinish.countDown();
+            settings.get(2, TimeUnit.SECONDS);
+            await(Duration.ofSeconds(2), () -> verify(roomService).deleteRoom(1L));
+            assertThat(presenceService.currentState(1L)).isNull();
+            assertThat(presenceService.retainedRoomStateCount()).isZero();
+        } finally {
+            allowSettingsWriteToFinish.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void slowSettingsDatabaseWriteDoesNotBlockOtherRoomPresenceOperations() throws Exception {
+        CountDownLatch settingsWriteStarted = new CountDownLatch(1);
+        CountDownLatch allowSettingsWriteToFinish = new CountDownLatch(1);
+        RoomService.PreparedRoomSettings prepared = new RoomService.PreparedRoomSettings(
+                1L, 10L, 8, true, "encoded-password", false);
+        when(roomService.prepareRoomSettings(1L, 10L, 8, true, "secret", 1))
+                .thenReturn(prepared);
+        doAnswer(invocation -> {
+            settingsWriteStarted.countDown();
+            if (!allowSettingsWriteToFinish.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test settings write.");
+            }
+            return null;
+        }).when(roomService).applyRoomSettings(prepared, 1);
+
+        presenceService.join(1L, "slow-settings-host", principal(10L, "host"));
+        presenceService.join(2L, "other-room-host", principal(20L, "other-host"));
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<RoomPresenceState> settingsWrite = executor.submit(() -> presenceService.updateRoomSettings(
+                    1L, 10L, 8, true, "secret"));
+            assertThat(settingsWriteStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+            assertThatThrownBy(() -> presenceService.join(
+                    1L, "same-room-during-settings", principal(12L, "same-room"), true))
+                    .isInstanceOf(RoomWebSocketException.class);
+
+            long startedAt = System.nanoTime();
+            presenceService.join(3L, "other-room-join", principal(30L, "third-room-host"));
+            long otherRoomJoinMicros = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - startedAt);
+
+            startedAt = System.nanoTime();
+            presenceService.updateReady(2L, "other-room-host", new RoomReadyRequest(true));
+            long otherRoomReadyMicros = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - startedAt);
+
+            startedAt = System.nanoTime();
+            RoomPresenceState synced = presenceService.syncPresence(2L, "other-room-host");
+            long otherRoomSyncMicros = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - startedAt);
+
+            assertThat(synced.participants()).singleElement().satisfies(player ->
+                    assertThat(player.ready()).isTrue());
+            assertThat(otherRoomJoinMicros).isLessThan(2_000_000L);
+            assertThat(otherRoomReadyMicros).isLessThan(2_000_000L);
+            assertThat(otherRoomSyncMicros).isLessThan(2_000_000L);
+            System.out.println("SLOW_SETTINGS_OTHER_ROOM_OPERATIONS {\"dbWriteBlocked\":true"
+                    + ",\"sameRoomJoinRejected\":true"
+                    + ",\"otherRoomJoinMicros\":" + otherRoomJoinMicros
+                    + ",\"otherRoomReadyMicros\":" + otherRoomReadyMicros
+                    + ",\"otherRoomSyncMicros\":" + otherRoomSyncMicros
+                    + ",\"runtime\":\"mock latch\"}");
+
+            allowSettingsWriteToFinish.countDown();
+            RoomPresenceState updated = settingsWrite.get(2, TimeUnit.SECONDS);
+            assertThat(updated.locked()).isTrue();
+            assertThat(updated.capacity()).isEqualTo(8);
+            verify(roomService).applyRoomSettings(prepared, 1);
+        } finally {
+            allowSettingsWriteToFinish.countDown();
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -1078,15 +1331,6 @@ class RoomPresenceServiceTest {
 
         assertThat(presenceService.currentState(1L).status()).isEqualTo("WAITING");
         verify(roomService).resetGameToWaiting(1L);
-    }
-
-    private void delayNextLobbyBroadcast() throws ReflectiveOperationException {
-        Field broadcasterField = RoomPresenceService.class.getDeclaredField("lobbyPresenceBroadcaster");
-        broadcasterField.setAccessible(true);
-        Object broadcaster = broadcasterField.get(presenceService);
-        Field lastBroadcastField = LobbyPresenceBroadcaster.class.getDeclaredField("lastBroadcastNanos");
-        lastBroadcastField.setAccessible(true);
-        lastBroadcastField.set(broadcaster, System.nanoTime() + Duration.ofMillis(200).toNanos());
     }
 
     private static RoomSummary room(long roomId, long hostUserId) {

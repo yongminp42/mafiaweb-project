@@ -1,105 +1,56 @@
 package kr.or.mafia.mafiagame.service;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Iterator;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
-import java.util.function.Supplier;
-
-import jakarta.annotation.PreDestroy;
 
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import kr.or.mafia.mafiagame.dto.OnlinePlayerCount;
-import kr.or.mafia.mafiagame.dto.RoomPresenceCount;
+import kr.or.mafia.mafiagame.dto.RoomListUpdate;
 
-/** Owns lobby count throttling and notification delivery, not participant session state. */
+/** Publishes changed room-card summaries and the separately measured online count. */
 final class LobbyPresenceBroadcaster {
-    private static final long REQUEST_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
-    private static final long BROADCAST_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
     private static final String DESTINATION = "/topic/rooms/presence";
+    private static final long TOMBSTONE_RETENTION_MILLIS = 5 * 60 * 1_000L;
+    private static final int MAX_TOMBSTONES = 4_096;
 
     private final SimpMessagingTemplate messagingTemplate;
-    private final ReentrantLock schedulingLock = new ReentrantLock();
     private final ReentrantLock broadcastLock = new ReentrantLock();
-    private final ScheduledExecutorService executor;
-    private final Map<String, Long> lastRequestNanosBySession = new HashMap<>();
-    private final Map<Long, Integer> lastBroadcastRoomCounts = new HashMap<>();
-    private Long lastBroadcastNanos;
-    private ScheduledFuture<?> pendingBroadcast;
+    private final Map<Long, RoomListUpdate> lastBroadcastRooms = new HashMap<>();
+    private final Map<Long, RoomTombstone> deletedRooms = new HashMap<>();
     private int lastBroadcastOnlinePlayerCount = -1;
+    private volatile long onlineCountVersion;
 
     LobbyPresenceBroadcaster(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
-        AtomicInteger threadNumber = new AtomicInteger();
-        ThreadFactory threadFactory = runnable -> {
-            Thread thread = new Thread(
-                    runnable,
-                    "room-presence-lobby-count-" + threadNumber.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        };
-        this.executor = Executors.newSingleThreadScheduledExecutor(threadFactory);
     }
 
-    void broadcastRoomCounts(
-            String sessionId,
-            Supplier<Map<Long, Integer>> roomCounts,
-            IntSupplier onlinePlayerCount) {
-        if (sessionId == null || sessionId.isBlank()) {
+    void roomPresenceChanged(RoomListUpdate update, IntSupplier onlinePlayerCount) {
+        if (update == null) {
             return;
         }
-
-        boolean broadcastNow = false;
-        schedulingLock.lock();
-        try {
-            long now = System.nanoTime();
-            Long lastRequest = lastRequestNanosBySession.get(sessionId);
-            if (lastRequest != null && now - lastRequest < REQUEST_INTERVAL_NANOS) {
-                return;
-            }
-            lastRequestNanosBySession.put(sessionId, now);
-
-            if (lastBroadcastNanos == null || now - lastBroadcastNanos >= BROADCAST_INTERVAL_NANOS) {
-                lastBroadcastNanos = now;
-                broadcastNow = true;
-            } else {
-                scheduleBroadcast(now, roomCounts, onlinePlayerCount);
-            }
-        } finally {
-            schedulingLock.unlock();
-        }
-
-        if (broadcastNow) {
-            broadcastSnapshot(roomCounts, onlinePlayerCount);
-        }
-    }
-
-    void roomPresenceChanged(
-            long roomId,
-            IntSupplier roomPlayerCount,
-            IntSupplier onlinePlayerCount) {
         broadcastLock.lock();
         try {
-            int currentPlayers = roomPlayerCount.getAsInt();
-            int onlinePlayers = onlinePlayerCount.getAsInt();
-            if (shouldBroadcastRoomCount(roomId, currentPlayers)) {
-                messagingTemplate.convertAndSend(
-                        DESTINATION,
-                        new RoomPresenceCount(roomId, currentPlayers));
+            pruneTombstones(System.currentTimeMillis());
+            RoomTombstone tombstone = deletedRooms.get(update.roomId());
+            if (tombstone != null && update.version() <= tombstone.version()) {
+                broadcastOnlinePlayerCount(onlinePlayerCount.getAsInt());
+                return;
             }
-            if (shouldBroadcastOnlinePlayerCount(onlinePlayers)) {
-                messagingTemplate.convertAndSend(
-                        DESTINATION,
-                        new OnlinePlayerCount(onlinePlayers));
+            if (tombstone != null) {
+                deletedRooms.remove(update.roomId());
             }
+            RoomListUpdate previous = lastBroadcastRooms.get(update.roomId());
+            if (previous == null || update.version() >= previous.version()) {
+                if (hasVisibleChange(previous, update)) {
+                    messagingTemplate.convertAndSend(DESTINATION, update);
+                }
+                lastBroadcastRooms.put(update.roomId(), update);
+            }
+            broadcastOnlinePlayerCount(onlinePlayerCount.getAsInt());
         } finally {
             broadcastLock.unlock();
         }
@@ -108,106 +59,84 @@ final class LobbyPresenceBroadcaster {
     void onlinePlayerCountChanged(IntSupplier onlinePlayerCount) {
         broadcastLock.lock();
         try {
-            int count = onlinePlayerCount.getAsInt();
-            if (shouldBroadcastOnlinePlayerCount(count)) {
-                messagingTemplate.convertAndSend(DESTINATION, new OnlinePlayerCount(count));
-            }
+            broadcastOnlinePlayerCount(onlinePlayerCount.getAsInt());
         } finally {
             broadcastLock.unlock();
         }
     }
 
-    void forgetRoom(long roomId) {
+    void removeRoom(long roomId, long version) {
         broadcastLock.lock();
         try {
-            lastBroadcastRoomCounts.remove(roomId);
+            long now = System.currentTimeMillis();
+            pruneTombstones(now);
+            RoomListUpdate previous = lastBroadcastRooms.get(roomId);
+            long tombstoneVersion = Math.max(version,
+                    previous == null ? 0L : previous.version() + 1L);
+            RoomListUpdate tombstone = new RoomListUpdate(
+                    roomId, 0, "WAITING", 0, false, tombstoneVersion, true);
+            lastBroadcastRooms.remove(roomId);
+            deletedRooms.put(roomId, new RoomTombstone(tombstoneVersion, now + TOMBSTONE_RETENTION_MILLIS));
+            pruneTombstones(now);
+            messagingTemplate.convertAndSend(DESTINATION, tombstone);
         } finally {
             broadcastLock.unlock();
         }
     }
 
-    void forgetSession(String sessionId) {
-        schedulingLock.lock();
+    long currentOnlineVersion() {
+        return onlineCountVersion;
+    }
+
+    int retainedRoomStateCount() {
+        broadcastLock.lock();
         try {
-            lastRequestNanosBySession.remove(sessionId);
+            pruneTombstones(System.currentTimeMillis());
+            return lastBroadcastRooms.size() + deletedRooms.size();
         } finally {
-            schedulingLock.unlock();
+            broadcastLock.unlock();
         }
     }
 
-    @PreDestroy
     void shutdown() {
-        executor.shutdownNow();
+        // No background executor is needed: lobby snapshots are returned to their requester.
     }
 
-    private void scheduleBroadcast(
-            long now,
-            Supplier<Map<Long, Integer>> roomCounts,
-            IntSupplier onlinePlayerCount) {
-        if (pendingBroadcast != null && !pendingBroadcast.isDone()) {
+    private void broadcastOnlinePlayerCount(int onlinePlayers) {
+        if (lastBroadcastOnlinePlayerCount == onlinePlayers) {
             return;
         }
-        long elapsed = now - lastBroadcastNanos;
-        long delay = Math.max(1L, BROADCAST_INTERVAL_NANOS - elapsed);
-        pendingBroadcast = executor.schedule(
-                () -> broadcastPending(roomCounts, onlinePlayerCount),
-                delay,
-                TimeUnit.NANOSECONDS);
+        lastBroadcastOnlinePlayerCount = onlinePlayers;
+        messagingTemplate.convertAndSend(DESTINATION,
+                new OnlinePlayerCount(onlinePlayers, ++onlineCountVersion));
     }
 
-    private void broadcastPending(
-            Supplier<Map<Long, Integer>> roomCounts,
-            IntSupplier onlinePlayerCount) {
-        boolean broadcastNow = false;
-        schedulingLock.lock();
-        try {
-            pendingBroadcast = null;
-            long now = System.nanoTime();
-            if (lastBroadcastNanos != null && now - lastBroadcastNanos < BROADCAST_INTERVAL_NANOS) {
-                scheduleBroadcast(now, roomCounts, onlinePlayerCount);
-            } else {
-                lastBroadcastNanos = now;
-                broadcastNow = true;
+    private static boolean hasVisibleChange(RoomListUpdate previous, RoomListUpdate current) {
+        return previous == null
+                || previous.currentPlayers() != current.currentPlayers()
+                || !java.util.Objects.equals(previous.status(), current.status())
+                || previous.capacity() != current.capacity()
+                || previous.locked() != current.locked()
+                || previous.removed() != current.removed();
+    }
+
+    private void pruneTombstones(long now) {
+        Iterator<Map.Entry<Long, RoomTombstone>> iterator = deletedRooms.entrySet().iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next().getValue().expiresAtMillis() <= now) {
+                iterator.remove();
             }
-        } finally {
-            schedulingLock.unlock();
         }
-
-        if (broadcastNow) {
-            broadcastSnapshot(roomCounts, onlinePlayerCount);
-        }
-    }
-
-    private void broadcastSnapshot(
-            Supplier<Map<Long, Integer>> roomCounts,
-            IntSupplier onlinePlayerCount) {
-        broadcastLock.lock();
-        try {
-            List<RoomPresenceCount> counts = roomCounts.get().entrySet().stream()
-                    .map(entry -> new RoomPresenceCount(entry.getKey(), entry.getValue()))
-                    .toList();
-            int onlineCount = onlinePlayerCount.getAsInt();
-            for (RoomPresenceCount count : counts) {
-                lastBroadcastRoomCounts.put(count.roomId(), count.currentPlayers());
-            }
-            lastBroadcastOnlinePlayerCount = onlineCount;
-            messagingTemplate.convertAndSend(DESTINATION, counts);
-            messagingTemplate.convertAndSend(DESTINATION, new OnlinePlayerCount(onlineCount));
-        } finally {
-            broadcastLock.unlock();
+        while (deletedRooms.size() > MAX_TOMBSTONES) {
+            Long oldestRoomId = deletedRooms.entrySet().stream()
+                    .min(java.util.Comparator.comparingLong(entry -> entry.getValue().expiresAtMillis()))
+                    .map(Map.Entry::getKey)
+                    .orElse(null);
+            if (oldestRoomId == null) return;
+            deletedRooms.remove(oldestRoomId);
         }
     }
 
-    private boolean shouldBroadcastRoomCount(long roomId, int currentPlayers) {
-        Integer previousCount = lastBroadcastRoomCounts.put(roomId, currentPlayers);
-        return previousCount == null || previousCount.intValue() != currentPlayers;
-    }
-
-    private boolean shouldBroadcastOnlinePlayerCount(int onlinePlayerCount) {
-        if (lastBroadcastOnlinePlayerCount == onlinePlayerCount) {
-            return false;
-        }
-        lastBroadcastOnlinePlayerCount = onlinePlayerCount;
-        return true;
+    private record RoomTombstone(long version, long expiresAtMillis) {
     }
 }

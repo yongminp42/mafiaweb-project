@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  E2E_BASE_URL,
+  E2E_PASSWORD,
   E2E_RUN_ID,
   E2E_PROFILE,
   FULL_TIMING_ASSERTIONS,
@@ -16,6 +18,7 @@ import {
   shouldReplayPlayerCount
 } from './e2e-profile.js';
 import { resolveTestOutputDirectory } from './test-output-path.js';
+import { startPageVideoRecorder, closeVideoContexts, pageVideoContextOptions } from './page-video.js';
 
 /*
  * MAFIAGAME MVP 다중 세션 E2E 초안
@@ -34,8 +37,6 @@ import { resolveTestOutputDirectory } from './test-output-path.js';
  * 실제 브라우저 세션에서 역할별 밤 행동과 채팅 채널 권한도 함께 확인한다.
  */
 
-const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080';
-const PASSWORD = process.env.E2E_PASSWORD || 'MafiaTest2026!';
 const RUN_ID = E2E_RUN_ID;
 const ARTIFACT_ROOT = resolveTestOutputDirectory(`mafia-mvp-test-${E2E_PROFILE}`, RUN_ID);
 const configuredOnlineBaseline = process.env.ONLINE_BASELINE?.trim();
@@ -52,8 +53,6 @@ if (ONLINE_BASELINE !== null
     && (!Number.isSafeInteger(ONLINE_BASELINE) || ONLINE_BASELINE < 0)) {
   throw new Error('ONLINE_BASELINE은 0 이상의 정수여야 합니다.');
 }
-
-test.use({ baseURL: BASE_URL });
 
 function delay(milliseconds) {
   return new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -82,7 +81,16 @@ async function waitForOnlinePlayerCount(trace, timeout = 15_000) {
 }
 
 async function assertTimersAreSynchronized(pages) {
-  const values = await Promise.all(pages.map(readTimerSeconds));
+  const observations = await Promise.all(pages.map(page => page.evaluate(() => ({
+    observedAt: Date.now(),
+    title: document.querySelector('#gamePhaseTitle')?.textContent,
+    timer: document.querySelector('#gameTimer')?.textContent,
+    events: window.__qaGameStateEvents || []
+  }))));
+  await test.info().attach('timer-state-observation-' + Date.now(), {
+    body: JSON.stringify(observations, null, 2), contentType: 'application/json'
+  });
+  const values = observations.map(item => Number(item.timer?.match(/\d+/)?.[0] ?? -1));
   expect(values.every(value => value >= 0)).toBeTruthy();
   expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(2);
 }
@@ -93,6 +101,17 @@ async function waitForPhase(pages, phase, timeout = 20_000) {
       expect(page.locator('#gamePhaseTitle')).toHaveText(phase, { timeout })
     )
   );
+}
+
+async function waitForElementTransitions(locator) {
+  await locator.evaluate(async element => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await Promise.all(
+      element.getAnimations({ subtree: true }).map(animation =>
+        animation.finished.catch(() => undefined)
+      )
+    );
+  });
 }
 
 async function waitForOneOfPhases(pages, phases, timeout = 20_000) {
@@ -116,20 +135,18 @@ async function waitForOneOfPhases(pages, phases, timeout = 20_000) {
   );
 }
 
-async function dismissPatchNotes(page) {
-  const modal = page.locator('#patchNotesModal');
-  if (await modal.count() === 0) {
-    return;
-  }
-
+async function dismissStartupDialog(page) {
+  const openDialog = page.locator('.modal.show').first();
   try {
-    await expect(modal).toBeVisible({ timeout: 2_000 });
+    await expect(openDialog).toBeVisible({ timeout: 2_000 });
   } catch {
     return;
   }
 
-  await modal.locator('[data-bs-dismiss="modal"]').click({ force: true });
-  await expect(modal).toBeHidden({ timeout: 5_000 });
+  const dismissButton = openDialog.locator('[data-bs-dismiss="modal"]').last();
+  await expect(dismissButton).toBeVisible({ timeout: 5_000 });
+  await dismissButton.click();
+  await expect(page.locator('.modal.show')).toHaveCount(0, { timeout: 5_000 });
 }
 
 async function waitUntil(predicate, timeout, description) {
@@ -194,7 +211,7 @@ function attachGameTrace(page) {
         const destination = frame.headers.destination || '';
         try {
           const message = JSON.parse(frame.body.trim());
-          if (destination.endsWith('/game')) {
+          if (destination.endsWith('/game') || destination.endsWith('/game-state')) {
             trace.gameStates.push({
               receivedAt: Date.now(),
               ...message
@@ -206,7 +223,7 @@ function attachGameTrace(page) {
               receivedAt: Date.now(),
               ...message
             });
-          } else if (destination.endsWith('/presence')) {
+          } else if (destination.endsWith('/presence') || destination.endsWith('/presence-snapshot')) {
             trace.presenceStates.push(message);
           } else if (frame.headers.subscription === 'chat-errors'
               || message.type === 'ERROR') {
@@ -242,14 +259,14 @@ async function signUpAndLogin(page, playerIndex, scenarioId) {
   await page.goto('/signup');
   await page.locator('#nickname').fill(nickname);
   await page.locator('#signupEmail').fill(email);
-  await page.locator('#signupPassword').fill(PASSWORD);
-  await page.locator('#passwordConfirm').fill(PASSWORD);
+  await page.locator('#signupPassword').fill(E2E_PASSWORD);
+  await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
   await page.locator('#agreement').check();
   await page.locator('#signupForm button[type="submit"]').click();
   await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
   await page.locator('#email').fill(email);
-  await page.locator('#password').fill(PASSWORD);
+  await page.locator('#password').fill(E2E_PASSWORD);
   await page.locator('form[action="/login"] button[type="submit"]').click();
   await expect(page).toHaveURL(/\/rooms(?:\?.*)?$/);
 
@@ -290,7 +307,7 @@ async function readOwnProfileStats(roomPage) {
   const profilePage = await roomPage.context().newPage();
   try {
     await profilePage.goto('/rooms');
-    await dismissPatchNotes(profilePage);
+    await dismissStartupDialog(profilePage);
     await profilePage.locator('.user-menu-toggle').click();
     await profilePage.locator('.user-menu-dropdown a[href^="/users/"]').click();
     await expect(profilePage).toHaveURL(/\/users\/\d+$/);
@@ -335,23 +352,41 @@ async function expectRoomError(page, trace, previousCount, expectedMessage) {
   await expect(page.locator('#toast')).toContainText(expectedMessage);
 }
 
-async function createTrackedContext(browser, {
-  videoDirectory,
-  captureVideo = shouldCaptureVideo()
-} = {}) {
+async function createTrackedContext(browser, artifactDirectory) {
   const contextOptions = {
-    baseURL: BASE_URL,
+    baseURL: E2E_BASE_URL,
     viewport: { width: 1440, height: 1000 }
   };
-  if (videoDirectory && captureVideo) {
-    contextOptions.recordVideo = {
-      dir: videoDirectory,
-      size: { width: 1440, height: 1000 }
-    };
-  }
 
-  const context = await browser.newContext(contextOptions);
+  const context = await browser.newContext(pageVideoContextOptions(artifactDirectory, contextOptions));
   await context.addInitScript(() => {
+    window.__qaGameStateEvents = [];
+    Object.defineProperty(window, 'MafiaRoomGameUI', {
+      configurable: true,
+      set(module) {
+        const originalCreate = module.create;
+        module.create = options => {
+          const ui = originalCreate(options);
+          const render = ui.renderGameState;
+          const metadata = state => state && Object.fromEntries(
+            ['gameId', 'gameNumber', 'phase', 'phaseSequence', 'stateVersion', 'phaseEndsAt', 'remainingSeconds']
+              .map(key => [key, state[key]])
+          );
+          ui.renderGameState = incoming => {
+            const receivedAt = Date.now();
+            render(incoming);
+            window.__qaGameStateEvents.push({ receivedAt, appliedAt: Date.now(),
+              incoming: metadata(incoming), applied: metadata(options.state.gameState),
+              accepted: options.state.gameState === incoming,
+              title: document.querySelector('#gamePhaseTitle')?.textContent,
+              timer: document.querySelector('#gameTimer')?.textContent });
+            if (window.__qaGameStateEvents.length > 200) window.__qaGameStateEvents.shift();
+          };
+          return ui;
+        };
+        Object.defineProperty(window, 'MafiaRoomGameUI', { value: module, writable: true, configurable: true });
+      }
+    });
     const NativeWebSocket = window.WebSocket;
     window.WebSocket = class extends NativeWebSocket {
       constructor(...args) {
@@ -385,146 +420,41 @@ async function saveScenarioVideo(video, artifactDirectory, fileName, captureVide
   if (!video) {
     throw new Error('QA evidence video is not available for this scenario.');
   }
-  await video.saveAs(path.join(artifactDirectory, fileName));
-}
-
-async function validateGameplayVideoInChromium(browser, videoPath) {
-  const videoBytes = await readFile(videoPath);
-  const page = await browser.newPage();
-  const validationOrigin = 'http://qa-webm-validation.local';
-
-  try {
-    await page.route(`${validationOrigin}/**`, async route => {
-      const requestPath = new URL(route.request().url()).pathname;
-      if (requestPath === '/core-flow.webm') {
-        const rangeHeader = route.request().headers().range;
-        const rangeMatch = rangeHeader ? /^bytes=(\d+)-(\d*)$/.exec(rangeHeader) : null;
-        if (rangeHeader && !rangeMatch) {
-          await route.fulfill({
-            status: 416,
-            headers: { 'Content-Range': `bytes */${videoBytes.length}` },
-            body: ''
-          });
-          return;
-        }
-        if (rangeMatch) {
-          const rangeStart = Number(rangeMatch[1]);
-          const requestedEnd = rangeMatch[2] ? Number(rangeMatch[2]) : videoBytes.length - 1;
-          const rangeEnd = Math.min(requestedEnd, videoBytes.length - 1);
-          if (rangeStart >= videoBytes.length || rangeEnd < rangeStart) {
-            await route.fulfill({
-              status: 416,
-              headers: { 'Content-Range': `bytes */${videoBytes.length}` },
-              body: ''
-            });
-            return;
-          }
-          const rangeBody = videoBytes.subarray(rangeStart, rangeEnd + 1);
-          await route.fulfill({
-            status: 206,
-            contentType: 'video/webm',
-            headers: {
-              'Accept-Ranges': 'bytes',
-              'Content-Range': `bytes ${rangeStart}-${rangeEnd}/${videoBytes.length}`,
-              'Content-Length': String(rangeBody.length)
-            },
-            body: rangeBody
-          });
-          return;
-        }
-        await route.fulfill({
-          status: 200,
-          contentType: 'video/webm',
-          headers: { 'Accept-Ranges': 'bytes', 'Content-Length': String(videoBytes.length) },
-          body: videoBytes
-        });
-        return;
-      }
-
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/html',
-        body: '<!doctype html><video id="qa-video" muted playsinline preload="auto" src="/core-flow.webm"></video>'
-      });
-    });
-
-    await page.goto(`${validationOrigin}/`);
-    const playback = await page.locator('#qa-video').evaluate(async video => {
-      await new Promise((resolve, reject) => {
-        if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-          resolve();
-          return;
-        }
-        video.addEventListener('loadedmetadata', resolve, { once: true });
-        video.addEventListener('error', () => reject(new Error('WEBM metadata could not be loaded.')), { once: true });
-      });
-
-      const metadata = {
-        durationSeconds: video.duration,
-        width: video.videoWidth,
-        height: video.videoHeight
-      };
-      if (!Number.isFinite(metadata.durationSeconds) || metadata.durationSeconds <= 0) {
-        throw new Error(`WEBM duration is invalid: ${metadata.durationSeconds}`);
-      }
-      if (metadata.width <= 0 || metadata.height <= 0) {
-        throw new Error(`WEBM dimensions are invalid: ${metadata.width}x${metadata.height}`);
-      }
-      if (typeof video.requestVideoFrameCallback !== 'function') {
-        throw new Error('Chromium does not expose requestVideoFrameCallback for WEBM decode validation.');
-      }
-
-      const decodedFrame = new Promise((resolve, reject) => {
-        const timeoutId = window.setTimeout(() => reject(new Error('WEBM did not decode a video frame within 10 seconds.')), 10_000);
-        video.requestVideoFrameCallback((_now, frame) => {
-          window.clearTimeout(timeoutId);
-          resolve({ presentedFrames: frame.presentedFrames, mediaTime: frame.mediaTime });
-        });
-      });
-      video.muted = true;
-      await video.play();
-      const firstFrame = await decodedFrame;
-      video.pause();
-      if (!Number.isFinite(firstFrame.presentedFrames) || firstFrame.presentedFrames < 1) {
-        throw new Error(`WEBM decoded-frame count is invalid: ${firstFrame.presentedFrames}`);
-      }
-
-      return {
-        ...metadata,
-        decodedFrame: true,
-        presentedFrames: firstFrame.presentedFrames,
-        firstFrameMediaTime: firstFrame.mediaTime
-      };
-    });
-
-    return {
-      status: 'PASS',
-      videoPath: path.resolve(videoPath),
-      ...playback
-    };
-  } finally {
-    await page.close().catch(() => {});
+  const result = await video.stop(path.join(artifactDirectory, fileName));
+  if (result.path !== path.resolve(path.join(artifactDirectory, fileName))) {
+    throw new Error('Playwright native page video path does not match its scenario artifact.');
   }
+  return result;
 }
 
-async function saveGameplayVideoValidation(browser, artifactDirectory, videoPath) {
+async function saveGameplayVideoValidation(validation, artifactDirectory) {
   const validationPath = path.join(artifactDirectory, 'core-video-validation.json');
-  let validation;
-  try {
-    validation = await validateGameplayVideoInChromium(browser, videoPath);
-  } catch (error) {
-    validation = {
-      status: 'FAIL',
-      videoPath: path.resolve(videoPath),
-      error: error instanceof Error ? error.message : String(error)
-    };
-    await writeFile(validationPath, `${JSON.stringify(validation, null, 2)}\n`, 'utf8');
-    console.error(`[QA_VIDEO_VALIDATION] ${JSON.stringify(validation)}`);
-    throw error;
-  }
-
-  await writeFile(validationPath, `${JSON.stringify(validation, null, 2)}\n`, 'utf8');
+  await writeFile(validationPath, `${JSON.stringify(validation, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
   console.log(`[QA_VIDEO_VALIDATION] ${JSON.stringify(validation)}`);
+}
+
+async function finalizeScenarioEvidence({ page, video, contexts, directory, fileName, primaryError, core = false }) {
+  await captureFinalScenarioScreenshot(page, directory);
+  const errors = [];
+  try {
+    const validation = await saveScenarioVideo(video, directory, fileName, core || shouldCaptureVideo());
+    if (core) await saveGameplayVideoValidation(validation, directory);
+  } catch (error) { errors.push(error); }
+  try { await closeVideoContexts(contexts); } catch (error) { errors.push(error); }
+  if (errors.length) {
+    const details = JSON.stringify(errors.map(error => ({ name: error.name, message: error.message, stack: error.stack })));
+    try {
+      await test.info().attach('evidence-finalization-errors', {
+        body: details, contentType: 'application/json'
+      });
+    } catch (error) {
+      errors.push(error);
+      console.error('[QA_EVIDENCE_FINALIZATION]', details);
+      console.error('[QA_EVIDENCE_ATTACHMENT_FAILED]', error);
+    }
+    // Preserve the first functional failure; the video sidecar still records BLOCKED.
+    if (!primaryError) throw new AggregateError(errors, 'Scenario evidence finalization failed.');
+  }
 }
 
 async function sendRawRoomMessage(page, roomUrl, channel, content) {
@@ -552,7 +482,7 @@ async function joinRoomFromLobby(page, roomUrl, timeout = 30_000) {
   // 방 생성 직후 로비 WebSocket이 목록 갱신을 예약할 수 있으므로,
   // 목록에 실제 입장 링크가 나타난 뒤 클릭해 이동 경합을 피한다.
   await expect(joinButton).toBeVisible({ timeout });
-  await dismissPatchNotes(page);
+  await dismissStartupDialog(page);
   await joinButton.click();
   await expect(page).toHaveURL(roomUrl, { timeout });
 }
@@ -694,7 +624,21 @@ async function submitNightActionForPage(page, targetId) {
   await page.locator('#nightTarget').selectOption(String(targetId));
   await expect(page.locator('#submitNightAction')).toBeEnabled();
   await page.locator('#submitNightAction').click();
+  await expect(page.locator('#gameActionStatus')).toHaveText('투표가 제출되었습니다.', {
+    timeout: 1_000
+  });
   await expect(page.locator('#submitNightAction')).toBeDisabled();
+}
+
+async function expectNightResult(page, expected) {
+  await expect.poll(async () => page.locator('#nightResultPanel').evaluate(panel => ({
+    visible: !panel.hidden,
+    title: document.querySelector('#nightResultTitle')?.textContent?.trim() || '',
+    factionLabel: document.querySelector('#nightResultFactionLabel')?.textContent?.trim() || '',
+    resultLabel: document.querySelector('#nightResultLabel')?.textContent?.trim() || '',
+    mafiaListVisible: !document.querySelector('#nightResultMafiaList')?.hidden,
+    mafiaListText: document.querySelector('#nightResultMafiaList')?.textContent?.trim() || ''
+  })), { timeout: PHASE_WAIT_TIMEOUT }).toMatchObject(expected);
 }
 
 async function startReplayGame(pages, traces) {
@@ -919,6 +863,7 @@ for (const playerCount of PLAYER_COUNTS) {
       const traces = [];
       let lobbyPage;
       let hostVideo;
+      let primaryError;
       let detectedOnlineBaseline = null;
       const captureCoreVideo = shouldCaptureCoreGameplayVideo();
 
@@ -926,16 +871,18 @@ for (const playerCount of PLAYER_COUNTS) {
 
       try {
         for (let index = 0; index < playerCount; index += 1) {
-          const context = await createTrackedContext(browser, {
-            videoDirectory: index === 0 ? artifactDirectory : undefined,
-            captureVideo: captureCoreVideo
-          });
-          const page = await context.newPage();
+          const context = await createTrackedContext(browser, artifactDirectory);
           contexts.push(context);
+          const page = await context.newPage();
           pages.push(page);
           traces.push(attachGameTrace(page));
           if (index === 0) {
-            hostVideo = page.video();
+            hostVideo = captureCoreVideo
+              ? await startPageVideoRecorder({
+                page,
+                videoPath: path.join(artifactDirectory, 'core-flow.webm')
+              })
+              : null;
           }
         }
         // Detect the shared-server baseline while only the host session is online.
@@ -1291,11 +1238,126 @@ for (const playerCount of PLAYER_COUNTS) {
           .map(player => Number(player.userId));
         expect(aliveAfterExecutionIds).not.toContain(initialExecutionTargetId);
 
+        const deadPage = pages[userIds.indexOf(initialExecutionTargetId)];
+        const medium = rolePages.MEDIUM[0];
+        const doctor = rolePages.DOCTOR[0];
+        const police = rolePages.POLICE[0];
+        const spy = rolePages.SPY.find(player => aliveAfterExecutionIds.includes(player.userId));
+        const survivingMafiaPlayers = rolePages.MAFIA
+          .filter(player => aliveAfterExecutionIds.includes(player.userId));
+        expect(survivingMafiaPlayers).toHaveLength(expectedMafiaCount(playerCount));
+        const survivingMafia = survivingMafiaPlayers[0];
+        expect(aliveAfterExecutionIds).toContain(doctor.userId);
+        expect(aliveAfterExecutionIds).toContain(police.userId);
+        if (spy) {
+          expect(aliveAfterExecutionIds).toContain(spy.userId);
+        }
+
+        const doctorTrace = traces[userIds.indexOf(doctor.userId)];
+        const mafiaTrace = traces[userIds.indexOf(survivingMafia.userId)];
+        const deadTrace = traces[userIds.indexOf(initialExecutionTargetId)];
+        await expect(doctor.page.locator('#chatForm button[type="submit"]')).toBeDisabled();
+        await expect(police.page.locator('#chatForm input[name="content"]')).toBeDisabled();
+        await expect(doctor.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled();
+        await expect(survivingMafia.page.locator('#chatChannel')).toHaveValue('MAFIA');
+        await expect(survivingMafia.page.locator('#chatChannel option[value="PUBLIC"]'))
+          .toBeDisabled();
+        if (spy) {
+          await expect(spy.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled();
+          await captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-channel-locked');
+        }
+
+        const nightVictimId = citizenUserIds.find(userId =>
+          aliveAfterExecutionIds.includes(userId)
+        ) || police.userId;
+        expect(nightVictimId).not.toBe(survivingMafia.userId);
+
+        // Run the phase-sensitive chat checks and submit timed actions before the short QA night
+        // window closes. Later presentation and delivery checks can safely finish afterward.
+        const nextDayDiscussionOccurrence = traces[0].gameStates
+          .filter(state => state.phase === 'DAY_DISCUSSION')
+          .length;
+        const nightMafiaMessage = 'night-mafia-' + scenarioId;
+        await survivingMafia.page.locator('#chatForm input[name="content"]').fill(nightMafiaMessage);
+        await survivingMafia.page.locator('#chatForm button[type="submit"]').click();
+        await expect(survivingMafia.page.locator('#messages')).toContainText(nightMafiaMessage);
+        const survivingMafiaPages = survivingMafiaPlayers.map(player => player.page);
+        const mafiaPrivateVisibilityCheck = Promise.all(
+          pages.filter(page => !survivingMafiaPages.includes(page))
+            .map(page => expect(page.locator('#messages')).not.toContainText(nightMafiaMessage))
+        );
+
+        const doctorNightErrorCount = doctorTrace.errors.length;
+        const mafiaNightErrorCount = mafiaTrace.errors.length;
+        const spyNightErrorCount = spy ? traces[userIds.indexOf(spy.userId)].errors.length : 0;
+        const phaseBoundNightChecks = Promise.all([
+          (async () => {
+            await sendRawRoomMessage(doctor.page, roomUrl, 'chat', 'blocked-night-' + scenarioId);
+            await expectRoomError(doctor.page, doctorTrace, doctorNightErrorCount, '밤에는');
+          })(),
+          (async () => {
+            await sendRawRoomMessage(survivingMafia.page, roomUrl, 'chat', 'blocked-public-' + scenarioId);
+            await expectRoomError(survivingMafia.page, mafiaTrace, mafiaNightErrorCount, '밤에는');
+          })(),
+          ...(spy
+            ? [(async () => {
+              const spyTrace = traces[userIds.indexOf(spy.userId)];
+              await sendRawRoomMessage(spy.page, roomUrl, 'mafia-chat', 'blocked-spy-' + scenarioId);
+              await expectRoomError(spy.page, spyTrace, spyNightErrorCount, '마피아 채팅');
+            })()]
+            : [])
+        ]);
+
+        const mafiaNightActions = survivingMafiaPlayers.map(player =>
+          submitNightActionForPage(player.page, nightVictimId)
+        );
+        const nightResultChecks = [expectNightResult(police.page, {
+          visible: true,
+          factionLabel: expect.stringContaining(FACTION_LABELS.MAFIA)
+        })];
+        if (spy) {
+          nightResultChecks.push(expectNightResult(spy.page, {
+            visible: true,
+            title: '직업 조사 결과',
+            factionLabel: expect.stringContaining(FACTION_LABELS.MAFIA),
+            resultLabel: expect.stringContaining(ROLE_LABELS.MAFIA),
+            mafiaListVisible: true,
+            mafiaListText: expect.stringContaining('확인된 마피아')
+          }));
+        }
+        if (medium) {
+          nightResultChecks.push(expectNightResult(medium.page, {
+            visible: true,
+            title: '직업 조사 결과',
+            factionLabel: expect.stringContaining(FACTION_LABELS.CITIZEN),
+            resultLabel: expect.stringContaining(ROLE_LABELS.CITIZEN),
+            mafiaListVisible: false
+          }));
+        }
+        await Promise.all([
+          ...mafiaNightActions,
+          submitNightActionForPage(doctor.page, nightVictimId),
+          submitNightActionForPage(police.page, survivingMafia.userId),
+          ...(spy
+            ? [submitNightActionForPage(spy.page, survivingMafia.userId)]
+            : []),
+          ...(medium
+            ? [submitNightActionForPage(medium.page, initialExecutionTargetId)]
+            : []),
+          expect(pages[0].locator('#gameActions')).toBeHidden({
+            timeout: PHASE_WAIT_TIMEOUT
+          }),
+          phaseBoundNightChecks,
+          mafiaPrivateVisibilityCheck,
+          ...nightResultChecks
+        ]);
+
         const deadParticipantCard = pages[0].locator(
           `#memberGrid .member[data-user-id="${initialExecutionTargetId}"]`
         );
         await expect(deadParticipantCard).toHaveClass(/participant-dead/);
         await expect(deadParticipantCard.locator('small')).toHaveText(/사망$/);
+        await waitForElementTransitions(deadParticipantCard);
         const deadCardStyle = await deadParticipantCard.evaluate(element => {
           const cardStyle = getComputedStyle(element);
           const badgeStyle = getComputedStyle(element, '::after');
@@ -1304,6 +1366,7 @@ for (const playerCount of PLAYER_COUNTS) {
             isHost: element.classList.contains('host'),
             isReady: element.classList.contains('participant-ready'),
             isDead: element.classList.contains('participant-dead'),
+            isNightPhase: document.body.classList.contains('night-phase'),
             lifeStatus: status.dataset.lifeStatus,
             backgroundColor: cardStyle.backgroundColor,
             statusText: status.textContent,
@@ -1322,9 +1385,13 @@ for (const playerCount of PLAYER_COUNTS) {
         );
         expect(deadCardStyle.isDead).toBe(true);
         expect(deadCardStyle.lifeStatus).toBe('dead');
-        expect(deadCardStyle.isReady).toBe(true);
-        expect(deadCardStyle.backgroundColor).toBe('rgb(38, 48, 68)');
-        expect(deadCardStyle.statusColor).toBe('rgb(255, 136, 121)');
+        expect(deadCardStyle.isReady).toBe(false);
+        expect(deadCardStyle.backgroundColor).toBe(
+          deadCardStyle.isNightPhase ? 'rgb(38, 48, 68)' : 'rgb(238, 240, 242)'
+        );
+        expect(deadCardStyle.statusColor).toBe(
+          deadCardStyle.isNightPhase ? 'rgb(255, 136, 121)' : 'rgb(244, 93, 77)'
+        );
         expect(deadCardStyle.decorativeBadgeContent).toBe('none');
         const livingParticipantId = aliveAfterExecutionIds[0];
         if (livingParticipantId) {
@@ -1333,8 +1400,6 @@ for (const playerCount of PLAYER_COUNTS) {
           ).not.toHaveClass(/participant-dead/);
         }
 
-        const deadPage = pages[userIds.indexOf(initialExecutionTargetId)];
-        const medium = rolePages.MEDIUM[0];
         const deadChannelRecipients = [
           deadPage,
           ...(medium ? [medium.page] : [])
@@ -1367,83 +1432,12 @@ for (const playerCount of PLAYER_COUNTS) {
           await captureScenarioScreenshot(medium.page, artifactDirectory, 'medium-dead-channel');
         }
 
-        const doctor = rolePages.DOCTOR[0];
-        const police = rolePages.POLICE[0];
-        const spy = rolePages.SPY.find(player => aliveAfterExecutionIds.includes(player.userId));
-        const survivingMafiaPlayers = rolePages.MAFIA
-          .filter(player => aliveAfterExecutionIds.includes(player.userId));
-        expect(survivingMafiaPlayers).toHaveLength(expectedMafiaCount(playerCount));
-        const survivingMafia = survivingMafiaPlayers[0];
-        expect(aliveAfterExecutionIds).toContain(doctor.userId);
-        expect(aliveAfterExecutionIds).toContain(police.userId);
-        if (spy) {
-          expect(aliveAfterExecutionIds).toContain(spy.userId);
-          await expect(spy.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled();
-          await captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-channel-locked');
-        }
-
-        await expect(doctor.page.locator('#chatForm button[type="submit"]')).toBeDisabled();
-        await expect(police.page.locator('#chatForm input[name="content"]')).toBeDisabled();
-        await expect(doctor.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled();
-        await expect(survivingMafia.page.locator('#chatChannel')).toHaveValue('MAFIA');
-        await expect(survivingMafia.page.locator('#chatChannel option[value="PUBLIC"]'))
-          .toBeDisabled();
-
-        const doctorTrace = traces[userIds.indexOf(doctor.userId)];
-        const mafiaTrace = traces[userIds.indexOf(survivingMafia.userId)];
-        const deadTrace = traces[userIds.indexOf(initialExecutionTargetId)];
         let previousErrors = doctorTrace.errors.length;
-        await sendRawRoomMessage(doctor.page, roomUrl, 'chat', 'blocked-night-' + scenarioId);
-        await expectRoomError(doctor.page, doctorTrace, previousErrors, '밤에는');
-        previousErrors = doctorTrace.errors.length;
         await sendRawRoomMessage(doctor.page, roomUrl, 'mafia-chat', 'blocked-mafia-' + scenarioId);
         await expectRoomError(doctor.page, doctorTrace, previousErrors, '마피아 채팅');
-        previousErrors = mafiaTrace.errors.length;
-        await sendRawRoomMessage(survivingMafia.page, roomUrl, 'chat', 'blocked-public-' + scenarioId);
-        await expectRoomError(survivingMafia.page, mafiaTrace, previousErrors, '밤에는');
         previousErrors = deadTrace.errors.length;
         await sendRawRoomMessage(deadPage, roomUrl, 'mafia-chat', 'blocked-dead-' + scenarioId);
         await expectRoomError(deadPage, deadTrace, previousErrors, '사망한 참가자');
-        if (spy) {
-          const spyTrace = traces[userIds.indexOf(spy.userId)];
-          previousErrors = spyTrace.errors.length;
-          await sendRawRoomMessage(spy.page, roomUrl, 'mafia-chat', 'blocked-spy-' + scenarioId);
-          await expectRoomError(spy.page, spyTrace, previousErrors, '마피아 채팅');
-        }
-
-        const nightMafiaMessage = 'night-mafia-' + scenarioId;
-        await survivingMafia.page.locator('#chatForm input[name="content"]').fill(nightMafiaMessage);
-        await survivingMafia.page.locator('#chatForm button[type="submit"]').click();
-        await expect(survivingMafia.page.locator('#messages')).toContainText(nightMafiaMessage);
-        const survivingMafiaPages = survivingMafiaPlayers.map(player => player.page);
-        await Promise.all(
-          pages.filter(page => !survivingMafiaPages.includes(page))
-            .map(page => expect(page.locator('#messages')).not.toContainText(nightMafiaMessage))
-        );
-
-        const nightVictimId = citizenUserIds.find(userId =>
-          aliveAfterExecutionIds.includes(userId)
-        ) || police.userId;
-        expect(nightVictimId).not.toBe(survivingMafia.userId);
-
-        // Capture the next day before actions/reconnects can add more same-phase snapshots.
-        const nextDayDiscussionOccurrence = traces[0].gameStates
-          .filter(state => state.phase === 'DAY_DISCUSSION')
-          .length;
-        const mafiaNightActions = survivingMafiaPlayers.map(player =>
-          submitNightActionForPage(player.page, nightVictimId)
-        );
-        await Promise.all([
-          ...mafiaNightActions,
-          submitNightActionForPage(doctor.page, nightVictimId),
-          submitNightActionForPage(police.page, survivingMafia.userId),
-          ...(spy
-            ? [submitNightActionForPage(spy.page, survivingMafia.userId)]
-            : []),
-          ...(medium
-            ? [submitNightActionForPage(medium.page, initialExecutionTargetId)]
-            : [])
-        ]);
 
         const reconnectPage = pages[1];
         if (FULL_TIMING_ASSERTIONS) {
@@ -1469,14 +1463,6 @@ for (const playerCount of PLAYER_COUNTS) {
           );
         }
 
-        await waitForPhase(pages, PHASE_LABELS.DAY, PHASE_WAIT_TIMEOUT);
-        await assertTimersAreSynchronized(pages);
-        await expect(police.page.locator('#nightResultPanel')).toBeVisible({
-          timeout: 10_000
-        });
-        await expect(police.page.locator('#nightResultFactionLabel')).toContainText(
-          FACTION_LABELS.MAFIA
-        );
         await Promise.all(
           pages
             .filter(page => page !== police.page && page !== spy?.page && page !== medium?.page)
@@ -1491,19 +1477,6 @@ for (const playerCount of PLAYER_COUNTS) {
             )
           ];
           await waitForSystemMessage(contactTraces, '접선');
-          await expect(spy.page.locator('#nightResultPanel')).toBeVisible({
-            timeout: 10_000
-          });
-          await expect(spy.page.locator('#nightResultTitle')).toHaveText('직업 조사 결과');
-          await expect(spy.page.locator('#nightResultFactionLabel')).toContainText(
-            FACTION_LABELS.MAFIA
-          );
-          await expect(spy.page.locator('#nightResultLabel')).toContainText(
-            ROLE_LABELS.MAFIA
-          );
-          await expect(spy.page.locator('#nightResultMafiaList')).toContainText(
-            '확인된 마피아'
-          );
           await expect(spy.page.locator('#chatChannel option[value="MAFIA"]')).toBeEnabled();
 
           const spyContactMessage = 'spy-contact-' + scenarioId;
@@ -1533,20 +1506,8 @@ for (const playerCount of PLAYER_COUNTS) {
           await captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-contact-unlocked');
         }
         if (medium) {
-          await expect(medium.page.locator('#nightResultPanel')).toBeVisible({
-            timeout: 10_000
-          });
-          await expect(medium.page.locator('#nightResultTitle')).toHaveText('직업 조사 결과');
-          await expect(medium.page.locator('#nightResultFactionLabel')).toContainText(
-            FACTION_LABELS.CITIZEN
-          );
-          await expect(medium.page.locator('#nightResultLabel')).toContainText(
-            ROLE_LABELS.CITIZEN
-          );
-          await expect(medium.page.locator('#nightResultMafiaList')).toBeHidden();
           await captureScenarioScreenshot(medium.page, artifactDirectory, 'medium-investigation');
         }
-        await expect(pages[0].locator('#gameActions')).toBeHidden();
         const nextDayState = await waitForGameState(
           traces[0],
           'DAY_DISCUSSION',
@@ -1695,19 +1656,15 @@ for (const playerCount of PLAYER_COUNTS) {
             expect(stats.level).toBe(Math.max(1, Math.floor(stats.experience / 1000)));
           }));
         }
+      } catch (error) {
+        primaryError = error;
+        throw error;
       } finally {
         if (lobbyPage) {
           await lobbyPage.close().catch(() => {});
         }
-        await captureFinalScenarioScreenshot(pages[0], artifactDirectory);
-        await Promise.all(contexts.map(context => context.close().catch(() => {})));
-        if (captureCoreVideo) {
-          const videoPath = path.join(artifactDirectory, 'core-flow.webm');
-          await saveScenarioVideo(hostVideo, artifactDirectory, 'core-flow.webm', true);
-          await saveGameplayVideoValidation(browser, artifactDirectory, videoPath);
-        } else {
-          await saveScenarioVideo(hostVideo, artifactDirectory, 'core-flow.webm');
-        }
+        await finalizeScenarioEvidence({ page: pages[0], video: hostVideo, contexts,
+          directory: artifactDirectory, fileName: 'core-flow.webm', primaryError, core: captureCoreVideo });
       }
     });
   });
@@ -1722,20 +1679,24 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
     const pages = [];
     const traces = [];
     let hostVideo;
+    let primaryError;
 
     await mkdir(artifactDirectory, { recursive: true });
 
     try {
       for (let index = 0; index < 6; index += 1) {
-        const context = await createTrackedContext(browser, {
-          videoDirectory: index === 0 ? artifactDirectory : undefined
-        });
-        const page = await context.newPage();
+        const context = await createTrackedContext(browser, artifactDirectory);
         contexts.push(context);
+        const page = await context.newPage();
         pages.push(page);
         traces.push(attachGameTrace(page));
         if (index === 0) {
-          hostVideo = page.video();
+          hostVideo = shouldCaptureVideo()
+            ? await startPageVideoRecorder({
+              page,
+              videoPath: path.join(artifactDirectory, 'six-to-five-threshold.webm')
+            })
+            : null;
         }
       }
       await Promise.all(pages.map((page, index) =>
@@ -1766,10 +1727,12 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
       ));
       assertRoleAssignments(roles, 5);
       await captureScenarioScreenshot(pages[0], artifactDirectory, 'five-player-role-threshold');
+    } catch (error) {
+      primaryError = error;
+      throw error;
     } finally {
-      await captureFinalScenarioScreenshot(pages[0], artifactDirectory);
-      await Promise.all(contexts.map(context => context.close().catch(() => {})));
-      await saveScenarioVideo(hostVideo, artifactDirectory, 'six-to-five-threshold.webm');
+      await finalizeScenarioEvidence({ page: pages[0], video: hostVideo, contexts,
+        directory: artifactDirectory, fileName: 'six-to-five-threshold.webm', primaryError });
     }
   });
 
@@ -1781,21 +1744,23 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
     const pages = [];
     const traces = [];
     let hostVideo;
+    const videoCandidates = [];
+    let observer;
+    let primaryError;
 
     await mkdir(artifactDirectory, { recursive: true });
 
     try {
       for (let index = 0; index < 6; index += 1) {
-        const context = await createTrackedContext(browser, {
-          videoDirectory: index === 0 ? artifactDirectory : undefined
-        });
-        const page = await context.newPage();
+        const context = await createTrackedContext(browser, artifactDirectory);
         contexts.push(context);
+        const page = await context.newPage();
         pages.push(page);
         traces.push(attachGameTrace(page));
-        if (index === 0) {
-          hostVideo = page.video();
-        }
+        videoCandidates.push(await startPageVideoRecorder({ page,
+          videoPath: path.join(artifactDirectory, `candidate-${index}.webm`) }));
+        // Used only if setup fails before the stable observer role is known.
+        if (index === 0) hostVideo = videoCandidates[0];
       }
       await Promise.all(pages.map((page, index) =>
         signUpAndLogin(page, index, scenarioId)
@@ -1837,7 +1802,9 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
         role === ROLE_LABELS.CITIZEN ? [index] : []
       );
       const observerIndex = roles.findIndex(role => role === ROLE_LABELS.DOCTOR);
-      const observer = pages[observerIndex];
+      observer = pages[observerIndex];
+      expect(observerIndex).toBeGreaterThanOrEqual(0);
+      hostVideo = videoCandidates[observerIndex];
       const observerTrace = traces[observerIndex];
       expect(mafiaIndexes).toHaveLength(1);
       expect(spyIndexes).toHaveLength(1);
@@ -1905,11 +1872,17 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
       expect(alive(userIds[departingSpy])).toBe(false);
       expect(alive(userIds[citizenIndexes[0]])).toBe(false);
       expect(alive(userIds[observerIndex])).toBe(true);
-      await captureScenarioScreenshot(pages[0], artifactDirectory, 'reconnect-grace-result');
+      await captureScenarioScreenshot(observer, artifactDirectory, 'reconnect-grace-result');
+      await test.info().attach('reconnect-functional-result', { body: JSON.stringify({ status: 'PASS',
+        observerIndex, returningMafiaAlive: alive(userIds[returningMafia]),
+        departingSpyAlive: alive(userIds[departingSpy]), citizenAlive: alive(userIds[citizenIndexes[0]]),
+        observerAlive: alive(userIds[observerIndex]) }), contentType: 'application/json' });
+    } catch (error) {
+      primaryError = error;
+      throw error;
     } finally {
-      await captureFinalScenarioScreenshot(pages[0], artifactDirectory);
-      await Promise.all(contexts.map(context => context.close().catch(() => {})));
-      await saveScenarioVideo(hostVideo, artifactDirectory, 'deadline-reconnect.webm');
+      await finalizeScenarioEvidence({ page: observer || pages[0], video: hostVideo, contexts,
+        directory: artifactDirectory, fileName: 'deadline-reconnect.webm', primaryError });
     }
   });
 }

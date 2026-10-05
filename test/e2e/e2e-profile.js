@@ -1,3 +1,6 @@
+export const E2E_BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080';
+export const E2E_PASSWORD = process.env.E2E_PASSWORD || 'MafiaTest2026!';
+
 const PROFILE_DEFINITIONS = Object.freeze({
   smoke: Object.freeze({
     playerCounts: Object.freeze([4]),
@@ -10,9 +13,8 @@ const PROFILE_DEFINITIONS = Object.freeze({
     maxRunIdLength: 22,
     trace: 'retain-on-failure',
     captureScreenshots: false,
-    capturePatchNotesScreenshots: true,
     captureCoreVideo: true,
-    captureVideo: false,
+    captureVideo: true,
     runChatScroll: false,
     verifyNightTheme: true,
     verifyNightDeadBadge: true,
@@ -29,9 +31,8 @@ const PROFILE_DEFINITIONS = Object.freeze({
     maxRunIdLength: 22,
     trace: 'retain-on-failure',
     captureScreenshots: true,
-    capturePatchNotesScreenshots: true,
     captureCoreVideo: true,
-    captureVideo: false,
+    captureVideo: true,
     runChatScroll: true,
     verifyNightTheme: true,
     verifyNightDeadBadge: true,
@@ -48,7 +49,6 @@ const PROFILE_DEFINITIONS = Object.freeze({
     maxRunIdLength: 22,
     trace: 'on',
     captureScreenshots: true,
-    capturePatchNotesScreenshots: true,
     captureCoreVideo: true,
     captureVideo: true,
     runChatScroll: true,
@@ -164,10 +164,6 @@ export function representativeItems(items) {
 
 export function shouldCaptureScreenshots() {
   return PROFILE_CONFIG.captureScreenshots;
-}
-
-export function shouldCapturePatchNotesScreenshots() {
-  return PROFILE_CONFIG.capturePatchNotesScreenshots;
 }
 
 export function shouldCaptureVideo() {

@@ -71,7 +71,72 @@ public class RoomService {
             boolean passwordEnabled,
             String password,
             int currentPlayers) {
+        applyRoomSettings(prepareRoomSettings(
+                roomId, hostUserId, maxPlayers, passwordEnabled, password, currentPlayers), currentPlayers);
+    }
+
+    @Transactional(readOnly = true)
+    public PreparedRoomSettings prepareRoomSettings(
+            long roomId,
+            long hostUserId,
+            Integer maxPlayers,
+            boolean passwordEnabled,
+            String password,
+            int currentPlayers) {
         RoomSummary room = roomMapper.findById(roomId);
+        validateRoomSettingsAccess(room, hostUserId);
+        validateMaxPlayers(maxPlayers, RoomSettingsException::new);
+        if (maxPlayers < currentPlayers) {
+            throw new RoomSettingsException("현재 참가자 수보다 적은 인원으로 설정할 수 없어요.");
+        }
+
+        String roomPassword = null;
+        boolean retainCurrentPassword = false;
+        String normalizedPassword = normalizePassword(password);
+        if (passwordEnabled) {
+            if (!normalizedPassword.isEmpty()) {
+                validatePasswordLength(normalizedPassword, RoomSettingsException::new);
+                roomPassword = passwordEncoder.encode(normalizedPassword);
+            } else if (room.isLocked()) {
+                retainCurrentPassword = true;
+            } else {
+                throw new RoomSettingsException("비밀번호를 입력해 주세요.");
+            }
+        }
+
+        return new PreparedRoomSettings(
+                roomId,
+                hostUserId,
+                maxPlayers,
+                passwordEnabled,
+                roomPassword,
+                retainCurrentPassword);
+    }
+
+    @Transactional
+    public void applyRoomSettings(PreparedRoomSettings prepared, int currentPlayers) {
+        RoomSummary room = roomMapper.findById(prepared.roomId());
+        validateRoomSettingsAccess(room, prepared.hostUserId());
+        validateMaxPlayers(prepared.maxPlayers(), RoomSettingsException::new);
+        if (prepared.maxPlayers() < currentPlayers) {
+            throw new RoomSettingsException("현재 참가자 수보다 적은 인원으로 설정할 수 없어요.");
+        }
+
+        String roomPassword = prepared.roomPassword();
+        if (prepared.retainCurrentPassword()) {
+            roomPassword = roomMapper.findPasswordHash(prepared.roomId());
+            if (roomPassword == null || roomPassword.isBlank()) {
+                throw new RoomSettingsException("비밀번호를 입력해 주세요.");
+            }
+        }
+
+        if (roomMapper.updateSettings(
+                prepared.roomId(), prepared.hostUserId(), prepared.maxPlayers(), roomPassword) != 1) {
+            throw new RoomSettingsException("게임방 설정을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
+        }
+    }
+
+    private static void validateRoomSettingsAccess(RoomSummary room, long hostUserId) {
         if (room == null) {
             throw new RoomSettingsException("존재하지 않는 게임방입니다.");
         }
@@ -80,30 +145,6 @@ public class RoomService {
         }
         if (!"WAITING".equals(room.getStatus())) {
             throw new RoomSettingsException("게임이 시작된 뒤에는 게임방 설정을 변경할 수 없어요.");
-        }
-        validateMaxPlayers(maxPlayers, RoomSettingsException::new);
-        if (maxPlayers < currentPlayers) {
-            throw new RoomSettingsException("현재 참가자 수보다 적은 인원으로 설정할 수 없어요.");
-        }
-
-        String roomPassword = null;
-        String normalizedPassword = normalizePassword(password);
-        if (passwordEnabled) {
-            if (!normalizedPassword.isEmpty()) {
-                validatePasswordLength(normalizedPassword, RoomSettingsException::new);
-                roomPassword = passwordEncoder.encode(normalizedPassword);
-            } else if (room.isLocked()) {
-                roomPassword = roomMapper.findPasswordHash(roomId);
-                if (roomPassword == null || roomPassword.isBlank()) {
-                    throw new RoomSettingsException("비밀번호를 입력해 주세요.");
-                }
-            } else {
-                throw new RoomSettingsException("비밀번호를 입력해 주세요.");
-            }
-        }
-
-        if (roomMapper.updateSettings(roomId, maxPlayers, roomPassword) != 1) {
-            throw new RoomSettingsException("게임방 설정을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
         }
     }
 
@@ -190,5 +231,14 @@ public class RoomService {
         public RoomSettingsException(String message) {
             super(message);
         }
+    }
+
+    public record PreparedRoomSettings(
+            long roomId,
+            long hostUserId,
+            int maxPlayers,
+            boolean passwordEnabled,
+            String roomPassword,
+            boolean retainCurrentPassword) {
     }
 }

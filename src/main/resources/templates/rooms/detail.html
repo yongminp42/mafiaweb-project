@@ -10,7 +10,8 @@
 </head>
 <body
     class="bg-light"
-    th:attr="data-room-id=${roomId},data-nickname=${nickname},data-user-id=${userId},data-capacity=${room.capacity},data-is-host=${isHost},data-settings-error=${roomSettingsError != null},data-settings-success=${roomSettingsSuccess != null}">
+    th:classappend="${room.status == 'PLAYING'} ? ' game-in-progress' : ' waiting-room'"
+    th:attr="data-room-id=${roomId},data-room-status=${room.status},data-nickname=${nickname},data-user-id=${userId},data-capacity=${room.capacity},data-is-host=${isHost},data-settings-error=${roomSettingsError != null},data-settings-success=${roomSettingsSuccess != null}">
 <main class="container-xl py-3 py-lg-4 room-workspace">
   <header>
     <nav class="navbar py-2" aria-label="주 메뉴">
@@ -69,11 +70,13 @@
         <div class="players" id="memberGrid" aria-label="참가자 목록">
           <th:block th:if="${livePresence != null}">
             <article class="member" th:each="participant : ${livePresence.participants}"
-                     th:classappend="${participant.host} ? ' host' : ''">
+                     th:classappend="${(participant.host ? ' host' : '') + (participant.ready and livePresence.status != 'PLAYING' ? ' participant-ready' : '')}">
               <div class="avatar" th:classappend="${participant.host} ? ' a1' : ''"
                    th:text="${#strings.substring(participant.nickname, 0, 1)}">민</div>
               <b th:text="${participant.nickname}">민수</b>
-              <small th:text="${participant.host ? '방장' : (participant.ready ? '준비 완료' : '대기 중')}">방장</small>
+              <small data-life-status="waiting"
+                     th:attr="data-base-status=${(participant.host ? '방장 · ' : '') + (participant.ready ? '준비 완료' : '대기 중')}"
+                     th:text="${(participant.host ? '방장 · ' : '') + (participant.ready ? '준비 완료' : '대기 중')}">방장 · 대기 중</small>
             </article>
           </th:block>
           <th:block th:unless="${livePresence != null}">
@@ -215,6 +218,8 @@
 </script>
 <script th:inline="javascript">
   window.mafiaGameRoleMetadata = /*[[${gameRoleMetadata}]]*/ [];
+  window.mafiaGamePhaseMetadata = /*[[${gamePhaseMetadata}]]*/ [];
+  window.mafiaMinimumGamePlayers = /*[[${minimumGamePlayers}]]*/ 4;
 </script>
 <script th:src="@{/js/room-state.js}"></script>
 <script th:src="@{/js/room-chat-ui.js}"></script>

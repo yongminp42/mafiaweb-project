@@ -76,15 +76,11 @@
   const playerMemoForm = document.querySelector('#playerMemoForm');
   const playerMemoModalLabel = document.querySelector('#playerMemoModalLabel');
   const playerMemoRole = document.querySelector('#playerMemoRole');
-  const GAME_PHASE_LABELS = {
-    ROLE_ASSIGNMENT: '역할 확인',
-    DAY_DISCUSSION: '낮',
-    NOMINATION_VOTE: '지목 투표',
-    FINAL_DEFENSE: '최종 변론',
-    EXECUTION_VOTE: '처형 투표',
-    NIGHT: '밤',
-    FINISHED: '게임 종료'
-  };
+  const GAME_PHASE_LABELS = Object.fromEntries(
+    (Array.isArray(window.mafiaGamePhaseMetadata) ? window.mafiaGamePhaseMetadata : [])
+      .filter(phase => phase && typeof phase.code === 'string' && typeof phase.label === 'string')
+      .map(phase => [phase.code, phase.label])
+  );
   const GAME_WINNER_LABELS = {
     MAFIA: '마피아 진영 승리',
     CITIZEN: '시민 진영 승리'
@@ -93,7 +89,7 @@
     MAFIA: '마피아팀',
     CITIZEN: '시민팀'
   };
-  const MIN_GAME_PLAYERS = 4;
+  const MIN_GAME_PLAYERS = Number(window.mafiaMinimumGamePlayers) || 4;
   if (!roomId || !form || !input || !messages) {
     return;
   }
@@ -180,6 +176,7 @@
   const updateParticipantDeathStates = participantUI.updateParticipantDeathStates;
   const updatePlayerCardInteractions = participantUI.updatePlayerCardInteractions;
   const openPlayerMemo = participantUI.openPlayerMemo;
+  const clearGameMemos = participantUI.clearGameMemos;
   const gameUI = window.MafiaRoomGameUI.create({
     elements: {
       gameTimerElement,
@@ -236,7 +233,8 @@
       updateNightBackground,
       updateParticipantDeathStates,
       updateChatAvailability,
-      updatePlayerCardInteractions
+      updatePlayerCardInteractions,
+      clearGameMemos
     }
   });
   const {
@@ -318,20 +316,13 @@
   }
 
   function resetRoomState() {
-    state.connected = false;
-    state.joinedRoom = false;
-    state.presenceReady = false;
-    state.currentReady = false;
-    state.gameStarted = false;
-    state.currentParticipants = [];
-    state.currentParticipant = null;
-    state.gameState = null;
+    window.MafiaRoomState.resetConnectionState(state);
+    gameUI.clearPendingRoleAssignment();
     updateNightBackground();
     clearGameRole();
     clearGameResult();
     clearNightResult();
-    state.lastGamePhase = null;
-    state.gameActionSubmitted = false;
+    updatePlayerCardInteractions();
     stopGameTimer();
     renderReadyButton(false);
     updateChatAvailability(false);
@@ -356,18 +347,16 @@
     }
 
     state.forcedLeave = true;
-    state.connected = false;
-    state.joinedRoom = false;
-    state.presenceReady = false;
+    window.MafiaRoomState.resetConnectionState(state);
     connection.stop();
     stopGameTimer();
-    state.gameState = null;
+    gameUI.clearPendingRoleAssignment();
+    clearGameMemos();
     updateNightBackground();
     clearGameRole();
     clearGameResult();
     clearNightResult();
-    state.lastGamePhase = null;
-    state.gameActionSubmitted = false;
+    updatePlayerCardInteractions();
     setConnectionStatus('퇴장됨', false);
     setNotice('다른 게임방에 입장하여 이 방에서 퇴장했습니다.');
     showToast('다른 게임방에 입장하여 이 방에서 퇴장했습니다.');
@@ -381,18 +370,15 @@
     }
 
     state.forcedLeave = true;
-    state.connected = false;
-    state.joinedRoom = false;
-    state.presenceReady = false;
+    window.MafiaRoomState.resetConnectionState(state);
     connection.stop();
     stopGameTimer();
-    state.gameState = null;
+    gameUI.clearPendingRoleAssignment();
     updateNightBackground();
     clearGameRole();
     clearGameResult();
     clearNightResult();
-    state.lastGamePhase = null;
-    state.gameActionSubmitted = false;
+    updatePlayerCardInteractions();
     setConnectionStatus('입장 불가', false);
     setNotice(message);
 
@@ -535,10 +521,10 @@
     }
 
     if (card.classList.contains('is-targetable')) {
-      const targetSelect = !gameActions?.hidden && !nominationAction?.hidden
+      const targetSelect = state.gameActionContext?.actionType === 'NOMINATION'
         ? nominationTarget
-        : nightTarget;
-      if (targetSelect && Array.from(targetSelect.options).some(option => option.value === card.dataset.userId)) {
+        : (state.gameActionContext?.actionType === 'NIGHT' ? nightTarget : null);
+      if (targetSelect && state.gameActionContext?.targetUserIds.includes(card.dataset.userId)) {
         targetSelect.value = card.dataset.userId;
         targetSelect.dispatchEvent(new Event('change', { bubbles: true }));
       }

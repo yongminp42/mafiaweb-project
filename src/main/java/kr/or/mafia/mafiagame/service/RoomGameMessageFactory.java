@@ -39,24 +39,38 @@ final class RoomGameMessageFactory {
             GameRole role,
             boolean confirmed,
             boolean mafiaChatUnlocked,
-            List<String> mafiaTeammates) {
+            List<String> mafiaTeammates,
+            String gameId,
+            long gameNumber,
+            long roleVersion) {
         return new GameRoleAssignment(
                 roomId,
                 role.name(),
                 role.label(),
                 confirmed,
                 mafiaChatUnlocked,
-                mafiaTeammates);
+                mafiaTeammates,
+                gameId,
+                gameNumber,
+                roleVersion);
     }
 
-    static GameResult gameResult(long roomId, GameFaction winner, GameRole role, boolean alive) {
+    static GameResult gameResult(
+            long roomId,
+            GameFaction winner,
+            GameRole role,
+            boolean alive,
+            String gameId,
+            long gameNumber) {
         return new GameResult(
                 roomId,
                 winner.name(),
                 winner.label(),
                 role.name(),
                 role.label(),
-                alive);
+                alive,
+                gameId,
+                gameNumber);
     }
 
     static GameInvestigationResult policeResult(
@@ -90,14 +104,41 @@ final class RoomGameMessageFactory {
     static GameInvestigationResult investigationResult(
             long roomId,
             RoomGameRules.InvestigationOutcome outcome) {
+        return investigationResult(roomId, outcome, null, 0L, 0L);
+    }
+
+    static GameInvestigationResult investigationResult(
+            long roomId,
+            RoomGameRules.InvestigationOutcome outcome,
+            String gameId,
+            long gameNumber,
+            long phaseSequence) {
         if (outcome.action() == GameNightAction.POLICE_INVESTIGATE) {
-            return policeResult(roomId, outcome.target(), outcome.faction());
+            return new GameInvestigationResult(
+                    roomId,
+                    outcome.target().userId(),
+                    outcome.target().nickname(),
+                    outcome.faction().name(),
+                    outcome.faction().investigationLabel(),
+                    null,
+                    null,
+                    null,
+                    gameId,
+                    gameNumber,
+                    phaseSequence);
         }
-        return roleInvestigationResult(
+        return new GameInvestigationResult(
                 roomId,
-                outcome.target(),
-                outcome.faction(),
-                outcome.unlockMafiaChat() ? outcome.mafiaPlayers() : null);
+                outcome.target().userId(),
+                outcome.target().nickname(),
+                outcome.faction().name(),
+                outcome.faction().investigationLabel(),
+                outcome.target().role() == null ? null : outcome.target().role().name(),
+                outcome.target().role() == null ? null : outcome.target().role().label(),
+                outcome.unlockMafiaChat() ? outcome.mafiaPlayers() : null,
+                gameId,
+                gameNumber,
+                phaseSequence);
     }
 
     private static String phaseSystemMessage(RoomGameState state) {

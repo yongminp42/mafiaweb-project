@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:js": "node --test --test-isolation=none test/js/stomp-client.test.js test/js/room-list.test.js test/js/chat.test.js test/js/e2e-profile.test.js test/js/qa-worker-probe.test.js",
+    "test:js": "node --test --test-isolation=none test/js/stomp-client.test.js test/js/room-list.test.js test/js/chat.test.js src/test/js/room-state.test.mjs test/js/e2e-profile.test.js test/js/qa-worker-probe.test.js test/js/release-coverage.test.js test/js/qa-playwright-results.test.js test/js/qa-output-path.test.js test/js/page-video.test.js",
     "test:e2e": "playwright test test/e2e/mafia-mvp.spec.js",
     "test:e2e:ui": "playwright test test/e2e/chat-scroll.spec.js test/e2e/room-layout.spec.js"
   },

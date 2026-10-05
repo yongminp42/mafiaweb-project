@@ -3,16 +3,12 @@ package kr.or.mafia.mafiagame.controller;
 import java.security.Principal;
 
 import org.springframework.messaging.handler.annotation.DestinationVariable;
-import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
-import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.stereotype.Controller;
 
-import kr.or.mafia.mafiagame.dto.ChatError;
 import kr.or.mafia.mafiagame.dto.ChatChannel;
 import kr.or.mafia.mafiagame.dto.ChatMessageRequest;
-import kr.or.mafia.mafiagame.exception.RoomWebSocketException;
 import kr.or.mafia.mafiagame.service.ChatService;
 
 @Controller
@@ -69,9 +65,4 @@ public class ChatController {
                 channel);
     }
 
-    @MessageExceptionHandler(RoomWebSocketException.class)
-    @SendToUser(value = "/queue/errors", broadcast = false)
-    public ChatError handleRoomWebSocketException(RoomWebSocketException exception) {
-        return ChatError.of(exception.getMessage());
-    }
 }

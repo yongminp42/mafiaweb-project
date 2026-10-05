@@ -26,8 +26,19 @@ const testRoleMetadata = [
   { code: 'MEDIUM', label: '영매사', action: 'MEDIUM_INVESTIGATE', actionTitle: '직업을 조사할 사망자', targetType: 'DEAD' },
   { code: 'CITIZEN', label: '시민' }
 ];
+const testPhaseMetadata = [
+  { code: 'ROLE_ASSIGNMENT', label: '역할 확인', defaultDurationSeconds: 15 },
+  { code: 'DAY_DISCUSSION', label: '낮', defaultDurationSeconds: 60 },
+  { code: 'NOMINATION_VOTE', label: '지목 투표', defaultDurationSeconds: 20 },
+  { code: 'FINAL_DEFENSE', label: '최종 변론', defaultDurationSeconds: 20 },
+  { code: 'EXECUTION_VOTE', label: '처형 투표', defaultDurationSeconds: 20 },
+  { code: 'NIGHT', label: '밤', defaultDurationSeconds: 35 },
+  { code: 'FINISHED', label: '게임 종료', defaultDurationSeconds: 0 }
+];
 const chatSource = [
   `window.mafiaGameRoleMetadata = ${JSON.stringify(testRoleMetadata)};`,
+  `window.mafiaGamePhaseMetadata = ${JSON.stringify(testPhaseMetadata)};`,
+  'window.mafiaMinimumGamePlayers = 4;',
   roomStateSource,
   chatUiSource,
   roomChatSource,
@@ -37,6 +48,40 @@ const chatSource = [
   chatControllerSource
 ].join('\n');
 const roomDetailSource = await readClientScript('room-detail.js');
+
+test('phase rendering immediately replaces the old countdown while its interval is active', () => {
+  const dom = createDom('<section id="panel"><h2 id="phase"></h2><strong id="timer"></strong></section>');
+  try {
+    loadScript(dom, roomStateSource);
+    loadScript(dom, gameUiSource);
+    const now = 1_000_000;
+    dom.window.Date.now = () => now;
+    const intervals = [];
+    dom.window.setInterval = callback => { intervals.push(callback); return intervals.length; };
+    const state = { gameTimerId: null, gameState: null, lastGamePhase: null };
+    const timer = dom.window.document.querySelector('#timer');
+    const phase = dom.window.document.querySelector('#phase');
+    const ui = dom.window.MafiaRoomGameUI.create({
+      state,
+      elements: { gamePanel: dom.window.document.querySelector('#panel'), gameTimerElement: timer, gamePhaseTitle: phase },
+      config: { roomId: 7, userId: 10, GAME_PHASE_LABELS: { DAY_DISCUSSION: '낮', NOMINATION_VOTE: '지목 투표' } },
+      callbacks: { updateNightBackground() {}, updateParticipantDeathStates() {}, updateChatAvailability() {}, updatePlayerCardInteractions() {} }
+    });
+    const common = { roomId: 7, gameId: 'timer-game', gameNumber: 1, players: [] };
+    ui.renderGameState({ ...common, phase: 'DAY_DISCUSSION', phaseSequence: 3, stateVersion: 1, phaseEndsAt: now + 1_000 });
+    assert.equal(timer.textContent, '1초');
+    ui.renderGameState({ ...common, phase: 'NOMINATION_VOTE', phaseSequence: 4, stateVersion: 2, phaseEndsAt: now + 20_000 });
+    assert.equal(phase.textContent, '지목 투표');
+    assert.equal(timer.textContent, '20초');
+    assert.equal(intervals.length, 1);
+    // A rejected older payload must not restore the previous phase or deadline.
+    ui.renderGameState({ ...common, phase: 'DAY_DISCUSSION', phaseSequence: 3, stateVersion: 1, phaseEndsAt: now + 1_000 });
+    assert.equal(timer.textContent, '20초');
+    ui.renderGameState({ ...common, phase: 'NOMINATION_VOTE', phaseSequence: 4, stateVersion: 3, phaseEndsAt: now + 18_000 });
+    assert.equal(timer.textContent, '18초');
+    assert.equal(intervals.length, 1);
+  } finally { dom.window.close(); }
+});
 
 function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
   return `<!doctype html>
@@ -188,7 +233,11 @@ test('player cards select game targets and allow private role memos throughout a
       { userId: 10, nickname: 'alice', host: true, ready: true },
       { userId: 11, nickname: 'bob', host: false, ready: true },
       { userId: 12, nickname: 'carol', host: false, ready: true },
-      { userId: 13, nickname: 'dave', host: false, ready: true }
+      { userId: 13, nickname: 'dave', host: false, ready: true },
+      { userId: 14, nickname: 'erin', host: false, ready: true },
+      { userId: 15, nickname: 'frank', host: false, ready: true },
+      { userId: 16, nickname: 'grace', host: false, ready: true },
+      { userId: 17, nickname: 'heidi', host: false, ready: true }
     ];
 
     socket.open();
@@ -306,13 +355,51 @@ test('player cards select game targets and allow private role memos throughout a
     dom.window.document.querySelector('#playerMemoForm').dispatchEvent(
       new dom.window.Event('submit', { bubbles: true, cancelable: true })
     );
-    assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')), { 11: 'MAFIA' });
+    assert.equal(dom.window.localStorage.getItem('mafiagame:room-memos:7:10'), null);
     assert.deepEqual(modalEvents, [
       'show', 'hide', 'show', 'hide', 'show', 'hide', 'show', 'hide', 'show', 'hide'
     ]);
   } finally {
     dom.window.close();
   }
+});
+
+test('finished game clears selected targets and room memos before the next game', () => {
+  const dom = createDom(chatMarkup());
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, chatSource);
+    const socket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    const participants = [10, 11, 12, 13].map(userId => ({ userId, nickname: `p${userId}`, ready: true, host: userId === 10 }));
+    const send = (destination, body) => socket.receive(createFrame('MESSAGE', { destination }, JSON.stringify(body)));
+    socket.open();
+    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    send('/user/queue/room-joined', { roomId: 7, status: 'PLAYING', participants });
+    const current = { roomId: 7, gameId: 'game-1', gameNumber: 1, phaseSequence: 2, stateVersion: 1,
+      phaseEndsAt: Date.now() + 60_000, players: participants.map(player => ({ ...player, alive: true })) };
+    send('/topic/rooms/7/game', { ...current, phase: 'DAY_DISCUSSION' });
+    const card = dom.window.document.querySelector('[data-user-id="11"]');
+    card.click();
+    dom.window.document.querySelector('#playerMemoRole').value = 'MAFIA';
+    dom.window.document.querySelector('#playerMemoForm').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    send('/topic/rooms/7/game', { ...current, phase: 'NOMINATION_VOTE', phaseSequence: 3, stateVersion: 2 });
+    card.click();
+    assert.equal(dom.window.document.querySelector('#nominationTarget').value, '11');
+    assert.equal(card.getAttribute('aria-pressed'), 'true');
+    assert.notEqual(dom.window.localStorage.getItem('mafiagame:room-memos:7:10'), null);
+    send('/topic/rooms/7/game', { ...current, phase: 'FINISHED', phaseSequence: 4, stateVersion: 3,
+      gameOver: true, winningFaction: 'CITIZEN', players: current.players.map(player => ({ ...player, role: 'CITIZEN' })) });
+    assert.equal(dom.window.localStorage.getItem('mafiagame:room-memos:7:10'), null);
+    assert.equal(dom.window.document.querySelector('#nominationTarget').value, '');
+    assert.equal(dom.window.document.querySelector('#nightTarget').value, '');
+    assert.equal(dom.window.document.querySelectorAll('.member[aria-pressed="true"]').length, 0);
+    assert.equal(card.querySelector('.memo-badge')?.textContent || '', '');
+    send('/topic/rooms/7/game', { ...current, gameId: 'game-2', gameNumber: 2,
+      phase: 'ROLE_ASSIGNMENT', phaseSequence: 1, stateVersion: 1 });
+    assert.equal(dom.window.document.querySelectorAll('.member[aria-pressed="true"]').length, 0);
+    assert.equal(dom.window.localStorage.getItem('mafiagame:room-memos:7:10'), null);
+  } finally { dom.window.close(); }
 });
 
 test('room detail splitter supports keyboard resizing and persists its width', () => {
@@ -439,7 +526,7 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
     ]);
     const readyDeadCard = dom.window.document.querySelector('#memberGrid .member[data-user-id="11"]');
     const readyDeadStatus = readyDeadCard.querySelector('small');
-    assert.equal(readyDeadCard.classList.contains('participant-ready'), true);
+    assert.equal(readyDeadCard.classList.contains('participant-ready'), false);
     assert.equal(readyDeadCard.classList.contains('participant-dead'), true);
     assert.equal(readyDeadStatus.dataset.lifeStatus, 'dead');
     assert.equal(readyDeadStatus.textContent, '사망');
@@ -694,7 +781,7 @@ test('chat marks eliminated participants with a dead state after game updates', 
     const deadCard = dom.window.document.querySelector('[data-user-id="11"]');
     assert.equal(aliveCard.classList.contains('participant-dead'), false);
     assert.equal(deadCard.classList.contains('participant-dead'), true);
-    assert.equal(deadCard.classList.contains('participant-ready'), true);
+    assert.equal(deadCard.classList.contains('participant-ready'), false);
     assert.equal(deadCard.querySelector('small').textContent, '사망');
     assert.equal(deadCard.querySelector('small').dataset.lifeStatus, 'dead');
   } finally {
@@ -740,6 +827,9 @@ test('night theme restores from a reconnect snapshot and resets on reconnect and
     firstSocket.open();
     sendJoined(firstSocket);
     sendNight(firstSocket);
+    firstSocket.receive(createFrame('MESSAGE', { subscription: 'game-role' },
+      JSON.stringify({ roomId: 7, gameId: 'reconnect-future', gameNumber: 2,
+        roleVersion: 1, role: 'MAFIA', roleLabel: '마피아', confirmed: true })));
     assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
     sendNight(firstSocket);
     assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
@@ -756,13 +846,28 @@ test('night theme restores from a reconnect snapshot and resets on reconnect and
     sendJoined(resumedSocket);
     sendNight(resumedSocket);
     assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
+    resumedSocket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, gameId: 'reconnect-future', gameNumber: 2,
+        phase: 'ROLE_ASSIGNMENT', phaseSequence: 1, stateVersion: 1,
+        phaseEndsAt: Date.now() + 15_000, players: [] })));
+    assert.equal(dom.window.document.querySelector('#gameRoleLabel').textContent, '',
+      'reconnecting must discard a role that was buffered by the previous connection');
 
+    resumedSocket.receive(createFrame('MESSAGE', { subscription: 'game-role' },
+      JSON.stringify({ roomId: 7, gameId: 'leave-future', gameNumber: 3,
+        roleVersion: 1, role: 'MAFIA', roleLabel: '마피아', confirmed: true })));
     resumedSocket.receive(createFrame(
       'MESSAGE',
       { destination: '/topic/rooms/7/presence' },
       JSON.stringify({ roomId: 7, participants: [], status: 'WAITING' })
     ));
     assert.equal(dom.window.document.body.classList.contains('night-phase'), false);
+    resumedSocket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({ roomId: 7, gameId: 'leave-future', gameNumber: 3,
+        phase: 'ROLE_ASSIGNMENT', phaseSequence: 1, stateVersion: 1,
+        phaseEndsAt: Date.now() + 15_000, players: [] })));
+    assert.equal(dom.window.document.querySelector('#gameRoleLabel').textContent, '',
+      'leaving the room must discard a role that was waiting for the next public game state');
   } finally {
     dom.window.close();
   }
@@ -1207,6 +1312,262 @@ test('role confirmation is sent once and restored from the private role state', 
   }
 });
 
+test('presence updates reject an older revision after the newest participant state', () => {
+  const dom = createDom(chatMarkup());
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, chatSource);
+    const socket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    const participants = [
+      { userId: 10, nickname: 'alice', host: true, ready: false },
+      { userId: 11, nickname: 'bob', host: false, ready: false }
+    ];
+
+    socket.open();
+    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    socket.receive(createFrame('MESSAGE', { destination: '/user/queue/room-joined' },
+      JSON.stringify({ roomId: 7, participants, status: 'WAITING', version: 10 })));
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/presence' },
+      JSON.stringify({ roomId: 7, participants: participants.map(player => ({ ...player, ready: true })),
+        status: 'WAITING', version: 9 })));
+
+    assert.equal(dom.window.document.querySelector('#roomReadySummary').textContent, '준비 0/2명');
+    assert.equal(dom.window.document.querySelector('[data-user-id="10"]').classList.contains('participant-ready'), false);
+  } finally {
+    dom.window.close();
+  }
+});
+
+function createFutureRoleHarness() {
+  const dom = createDom('<section id="gamePanel"></section><div id="rolePanel"></div><strong id="roleLabel"></strong>');
+  loadScript(dom, roomStateSource);
+  loadScript(dom, gameUiSource);
+  const state = {
+    gameState: {
+      roomId: 7, gameId: 'old-game', gameNumber: 1, phase: 'FINISHED',
+      phaseSequence: 4, stateVersion: 10, players: []
+    },
+    lastGamePhase: 'FINISHED', gameTimerId: null,
+    currentRole: null, currentRoleGameId: null, currentRoleGameNumber: 0,
+    currentRoleVersion: 0, pendingRoleAssignment: null, pendingRoleAssignmentExpiresAt: 0
+  };
+  const noop = () => {};
+  const ui = dom.window.MafiaRoomGameUI.create({
+    elements: {
+      gamePanel: dom.window.document.querySelector('#gamePanel'),
+      gameRolePanel: dom.window.document.querySelector('#rolePanel'),
+      gameRoleLabel: dom.window.document.querySelector('#roleLabel')
+    },
+    state,
+    config: {
+      roomId: 7, userId: 10, GAME_PHASE_LABELS: {}, GAME_WINNER_LABELS: {},
+      GAME_ROLE_LABELS: {}, INVESTIGATION_FACTION_LABELS: {}, NIGHT_ACTIONS: {}
+    },
+    callbacks: {
+      updateNightBackground: noop, updateParticipantDeathStates: noop,
+      updateChatAvailability: noop, updatePlayerCardInteractions: noop, clearGameMemos: noop
+    }
+  });
+  return { dom, state, ui };
+}
+
+function futureRole(overrides = {}) {
+  return {
+    roomId: 7, gameId: 'new-game', gameNumber: 2, roleVersion: 1,
+    role: 'CITIZEN', roleLabel: '시민', confirmed: false, ...overrides
+  };
+}
+
+function publishNextGame(ui) {
+  ui.renderGameState({
+    roomId: 7, gameId: 'new-game', gameNumber: 2, phase: 'ROLE_ASSIGNMENT',
+    phaseSequence: 1, stateVersion: 1, players: [], phaseEndsAt: Date.now() + 15_000
+  });
+}
+
+test('game UI keeps the newest buffered next-game role when an older response arrives later', () => {
+  const { dom, state, ui } = createFutureRoleHarness();
+  try {
+    ui.renderGameRole(futureRole({ roleVersion: 2, role: 'MAFIA', roleLabel: '마피아', confirmed: true }));
+    ui.renderGameRole(futureRole({ roleVersion: 1, role: 'CITIZEN', confirmed: false }));
+
+    assert.equal(state.pendingRoleAssignment.roleVersion, 2,
+      'the delayed lower-version response must not replace the buffered role');
+    ui.renderGameState({
+      roomId: 7, gameId: 'new-game', gameNumber: 2, phase: 'ROLE_ASSIGNMENT',
+      phaseSequence: 1, stateVersion: 1, players: [], phaseEndsAt: Date.now() + 15_000
+    });
+
+    assert.equal(state.currentRole, 'MAFIA');
+    assert.equal(state.currentRoleVersion, 2);
+    assert.equal(state.roleConfirmed, true);
+    assert.equal(state.pendingRoleAssignment, null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('game UI accepts a newer buffered role but ignores duplicates and conflicting game identities', () => {
+  const { dom, state, ui } = createFutureRoleHarness();
+  try {
+    ui.renderGameRole(futureRole({ roleVersion: 1, role: 'CITIZEN', confirmed: false }));
+    ui.renderGameRole(futureRole({ roleVersion: 2, role: 'MAFIA', roleLabel: '마피아', confirmed: true }));
+    ui.renderGameRole(futureRole({ roleVersion: 2, role: 'CITIZEN', confirmed: false }));
+    ui.renderGameRole(futureRole({ gameId: 'other-game', roleVersion: 99, role: 'MAFIA' }));
+    ui.renderGameRole(futureRole({ gameNumber: 1, gameId: 'old-game', roleVersion: 99 }));
+    ui.renderGameRole(futureRole({ roomId: 99, gameNumber: 3, gameId: 'foreign-room-game', roleVersion: 99 }));
+
+    assert.equal(state.pendingRoleAssignment.gameId, 'new-game');
+    assert.equal(state.pendingRoleAssignment.roleVersion, 2);
+    assert.equal(state.pendingRoleAssignment.confirmed, true);
+    publishNextGame(ui);
+    assert.equal(state.currentRole, 'MAFIA');
+    assert.equal(state.currentRoleVersion, 2);
+    assert.equal(state.roleConfirmed, true);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('future role buffering keeps the 30-second expiry and applies roles when public state arrives first', () => {
+  const buffered = createFutureRoleHarness();
+  try {
+    const receivedAt = Date.now();
+    buffered.ui.renderGameRole(futureRole({ roleVersion: 2, confirmed: true }));
+    assert.ok(buffered.state.pendingRoleAssignmentExpiresAt >= receivedAt + 29_900);
+    assert.ok(buffered.state.pendingRoleAssignmentExpiresAt <= receivedAt + 30_100);
+    buffered.state.pendingRoleAssignmentExpiresAt = Date.now() - 1;
+    publishNextGame(buffered.ui);
+    assert.equal(buffered.state.currentRole, null);
+    assert.equal(buffered.state.pendingRoleAssignment, null);
+  } finally {
+    buffered.dom.window.close();
+  }
+
+  const publicFirst = createFutureRoleHarness();
+  try {
+    publishNextGame(publicFirst.ui);
+    publicFirst.ui.renderGameRole(futureRole({ roleVersion: 2, role: 'MAFIA', confirmed: true }));
+    assert.equal(publicFirst.state.currentRole, 'MAFIA');
+    assert.equal(publicFirst.state.currentRoleVersion, 2);
+    assert.equal(publicFirst.state.roleConfirmed, true);
+    assert.equal(publicFirst.state.pendingRoleAssignment, null);
+  } finally {
+    publicFirst.dom.window.close();
+  }
+});
+
+test('future role buffering is cleared by FINISHED and explicit room cleanup', () => {
+  const { dom, state, ui } = createFutureRoleHarness();
+  try {
+    ui.renderGameRole(futureRole({ roleVersion: 2, role: 'MAFIA', confirmed: true }));
+    ui.renderGameState({
+      roomId: 7, gameId: 'old-game', gameNumber: 1, phase: 'FINISHED',
+      phaseSequence: 5, stateVersion: 11, players: [], phaseEndsAt: Date.now()
+    });
+    assert.equal(state.pendingRoleAssignment, null);
+    assert.equal(state.pendingRoleAssignmentExpiresAt, 0);
+
+    ui.renderGameRole(futureRole({ gameId: 'later-game', gameNumber: 3, roleVersion: 1 }));
+    ui.clearPendingRoleAssignment();
+    assert.equal(state.pendingRoleAssignment, null);
+    assert.equal(state.pendingRoleAssignmentExpiresAt, 0);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('game UI holds the next game role until its public state and rejects another room', () => {
+  const { dom, state, ui } = createFutureRoleHarness();
+  try {
+    ui.renderGameRole(futureRole({ roleVersion: 1 }));
+    assert.equal(state.currentRole, null, 'the future private role waits for its matching public game identity');
+
+    publishNextGame(ui);
+    assert.equal(state.currentRole, 'CITIZEN');
+    assert.equal(dom.window.document.querySelector('#rolePanel').hidden, false);
+
+    ui.renderGameState({
+      roomId: 99, gameId: 'foreign-game', gameNumber: 3, phase: 'NIGHT',
+      phaseSequence: 2, stateVersion: 1, players: [], phaseEndsAt: Date.now() + 35_000
+    });
+    assert.equal(state.gameState.gameId, 'new-game');
+    assert.equal(state.gameState.phase, 'ROLE_ASSIGNMENT');
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('repeated same-phase refreshes reuse participant cards and target options', () => {
+  const dom = createDom(chatMarkup());
+  try {
+    loadScript(dom, stompSource);
+    loadScript(dom, chatSource);
+    const socket = FakeWebSocket.instances[0];
+    const { createFrame } = dom.window.MafiaStomp;
+    const participants = [
+      { userId: 10, nickname: 'alice', host: true, ready: true },
+      { userId: 11, nickname: 'bob', host: false, ready: true },
+      { userId: 12, nickname: 'carol', host: false, ready: true },
+      { userId: 13, nickname: 'dave', host: false, ready: true }
+    ];
+    socket.open();
+    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
+    socket.receive(createFrame('MESSAGE', { destination: '/user/queue/room-joined' },
+      JSON.stringify({ roomId: 7, participants, status: 'PLAYING', version: 1 })));
+    const snapshot = {
+      roomId: 7, gameId: 'perf-game', gameNumber: 1, phase: 'NOMINATION_VOTE',
+      phaseSequence: 2, stateVersion: 1, phaseEndsAt: Date.now() + 20_000,
+      players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
+      nominatedUserId: null, submittedVotes: 0, eligibleVoters: 8
+    };
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' }, JSON.stringify(snapshot)));
+
+    const memberGrid = dom.window.document.querySelector('#memberGrid');
+    const targetSelect = dom.window.document.querySelector('#nominationTarget');
+    const originalCard = memberGrid.querySelector('[data-user-id="11"]');
+    const originalOption = targetSelect.querySelector('option[value="11"]');
+    originalCard.focus();
+    const memberObserver = new dom.window.MutationObserver(() => {});
+    const optionObserver = new dom.window.MutationObserver(() => {});
+    memberObserver.observe(memberGrid, { childList: true });
+    optionObserver.observe(targetSelect, { childList: true });
+    const startedAt = dom.window.performance.now();
+    for (let revision = 2; revision <= 101; revision += 1) {
+      socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/presence' },
+        JSON.stringify({ roomId: 7, participants, status: 'PLAYING', version: revision })));
+      socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+        JSON.stringify({ ...snapshot, stateVersion: revision })));
+    }
+    const elapsedMs = dom.window.performance.now() - startedAt;
+    const participantCardReplacements = memberObserver.takeRecords()
+      .reduce((count, record) => count + record.removedNodes.length + record.addedNodes.length, 0);
+    const targetOptionReplacements = optionObserver.takeRecords()
+      .reduce((count, record) => count + record.removedNodes.length + record.addedNodes.length, 0);
+
+    assert.equal(memberGrid.querySelector('[data-user-id="11"]'), originalCard);
+    assert.equal(targetSelect.querySelector('option[value="11"]'), originalOption);
+    assert.equal(dom.window.document.activeElement, originalCard);
+    assert.equal(participantCardReplacements, 0);
+    assert.equal(targetOptionReplacements, 0);
+
+    const changedParticipants = participants.map(participant => ({ ...participant }));
+    changedParticipants[1].nickname = 'bobby';
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/presence' },
+      JSON.stringify({ roomId: 7, participants: changedParticipants, status: 'PLAYING', version: 102 })));
+    assert.equal(memberGrid.querySelector('[data-user-id="11"]'), originalCard);
+    assert.equal(originalCard.querySelector('b').textContent, 'bobby');
+    console.log(JSON.stringify({
+      metric: 'same-phase-client-refresh', participantCount: 8, refreshPairs: 100,
+      participantCardReplacements, targetOptionReplacements,
+      elapsedMs: Number(elapsedMs.toFixed(2)), runtime: 'jsdom regression harness'
+    }));
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('the nominated player can speak during final defense while others cannot', () => {
   const dom = createDom(chatMarkup());
   try {
@@ -1432,10 +1793,17 @@ test('chat lets the medium investigate only dead players and send dead-channel m
     socket.receive(createFrame('MESSAGE', { destination: '/user/queue/room-joined' },
       JSON.stringify({ roomId: 7, participants, status: 'PLAYING' })));
     socket.receive(createFrame('MESSAGE', { subscription: 'game-role' },
-      JSON.stringify({ roomId: 7, role: 'MEDIUM', roleLabel: '영매사' })));
+      JSON.stringify({
+        roomId: 7, role: 'MEDIUM', roleLabel: '영매사',
+        gameId: 'medium-game', gameNumber: 1, roleVersion: 1
+      })));
     socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
       JSON.stringify({
         roomId: 7,
+        gameId: 'medium-game',
+        gameNumber: 1,
+        stateVersion: 1,
+        phaseSequence: 5,
         phase: 'NIGHT',
         phaseEndsAt: Date.now() + 35_000,
         remainingSeconds: 35,
@@ -1470,11 +1838,32 @@ test('chat lets the medium investigate only dead players and send dead-channel m
       action: 'MEDIUM_INVESTIGATE'
     });
 
+    socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
+      JSON.stringify({
+        roomId: 7,
+        gameId: 'medium-game',
+        gameNumber: 1,
+        stateVersion: 2,
+        phaseSequence: 6,
+        phase: 'DAY_DISCUSSION',
+        phaseEndsAt: Date.now() + 60_000,
+        remainingSeconds: 60,
+        players: [
+          { userId: 10, nickname: 'alice', alive: true },
+          { userId: 11, nickname: 'bob', alive: false },
+          { userId: 12, nickname: 'carol', alive: true }
+        ],
+        message: '낮 토론이 시작되었습니다.'
+      })));
+
     socket.receive(createFrame(
       'MESSAGE',
       { subscription: 'night-result' },
       JSON.stringify({
         roomId: 7,
+        gameId: 'medium-game',
+        gameNumber: 1,
+        phaseSequence: 5,
         targetUserId: 11,
         targetNickname: 'bob',
         faction: 'CITIZEN',
@@ -1551,6 +1940,46 @@ test('chat disables execution voting for the nominated player', () => {
   }
 });
 
+test('early private night results wait for the matching day and are discarded on reset, death or a different phase', () => {
+  for (const outcome of ['day', 'reset', 'dead', 'later-day', 'new-game', 'other-room', 'other-game']) {
+    const dom = createDom('<section id="game"></section><section id="result" hidden><span id="label"></span><span id="faction"></span></section>');
+    try {
+      loadScript(dom, roomStateSource);
+      loadScript(dom, gameUiSource);
+      const state = { gameTimerId: null, gameState: null, lastGamePhase: null };
+      const panel = dom.window.document.querySelector('#result');
+      const ui = dom.window.MafiaRoomGameUI.create({ state,
+        elements: { gamePanel: dom.window.document.querySelector('#game'), nightResultPanel: panel,
+          nightResultLabel: dom.window.document.querySelector('#label'), nightResultFactionLabel: dom.window.document.querySelector('#faction') },
+        config: { roomId: 7, userId: 10, GAME_PHASE_LABELS: {}, GAME_WINNER_LABELS: {}, GAME_ROLE_LABELS: {},
+          INVESTIGATION_FACTION_LABELS: { MAFIA: '마피아팀' } },
+        callbacks: { updateNightBackground() {}, updateParticipantDeathStates() {}, updateChatAvailability() {}, updatePlayerCardInteractions() {} }
+      });
+      const night = { roomId: 7, gameId: 'night-order', gameNumber: 1, phase: 'NIGHT', phaseSequence: 7,
+        stateVersion: 1, players: [{ userId: 10, alive: true }] };
+      const result = { roomId: outcome === 'other-room' ? 99 : 7,
+        gameId: outcome === 'other-game' ? 'unrelated' : 'night-order', gameNumber: 1,
+        phaseSequence: 7, targetNickname: 'synthetic-target', faction: 'MAFIA' };
+      ui.renderGameState(night);
+      ui.renderNightResult(result);
+      assert.equal(panel.hidden, true, 'A private result must not appear during NIGHT');
+      ui.renderGameState({ ...night, stateVersion: 2 });
+      if (outcome === 'reset') ui.clearNightResult();
+      const day = { ...night, phase: 'DAY_DISCUSSION', stateVersion: 3,
+        phaseSequence: outcome === 'later-day' ? 9 : 8,
+        ...(outcome === 'new-game' ? { gameId: 'next', gameNumber: 2 } : {}),
+        players: [{ userId: 10, alive: outcome !== 'dead' }] };
+      ui.renderGameState(day);
+      assert.equal(panel.hidden, outcome !== 'day', outcome);
+      if (outcome === 'day') assert.match(dom.window.document.querySelector('#faction').textContent, /마피아팀/);
+      if (outcome === 'dead') {
+        ui.renderNightResult(result);
+        assert.equal(panel.hidden, true, 'Late delivery must not reveal a result to a dead investigator');
+      }
+    } finally { dom.window.close(); }
+  }
+});
+
 test('chat renders a police investigation result from the private night queue', () => {
   const dom = createDom(chatMarkup());
   try {
@@ -1572,9 +2001,19 @@ test('chat renders a police investigation result from the private night queue', 
     ));
     socket.receive(createFrame(
       'MESSAGE',
+      { destination: '/topic/rooms/7/game' },
+      JSON.stringify({
+        roomId: 7, gameId: 'police-game', gameNumber: 1,
+        stateVersion: 2, phaseSequence: 8, phase: 'DAY_DISCUSSION',
+        phaseEndsAt: Date.now() + 60_000, remainingSeconds: 60,
+        players: [{ userId: 10, nickname: 'alice', alive: true }]
+      })
+    ));
+    socket.receive(createFrame(
+      'MESSAGE',
       { destination: '/queue/night-result-user123', subscription: 'night-result' },
       JSON.stringify({
-        roomId: 7,
+        roomId: 7, gameId: 'police-game', gameNumber: 1, phaseSequence: 7,
         targetUserId: 11,
         targetNickname: 'bob',
         faction: 'MAFIA',
@@ -1614,9 +2053,19 @@ test('chat renders an exact-role investigation result for spy or medium', () => 
     ));
     socket.receive(createFrame(
       'MESSAGE',
+      { destination: '/topic/rooms/7/game' },
+      JSON.stringify({
+        roomId: 7, gameId: 'exact-role-game', gameNumber: 3,
+        stateVersion: 4, phaseSequence: 12, phase: 'DAY_DISCUSSION',
+        phaseEndsAt: Date.now() + 60_000, remainingSeconds: 60,
+        players: [{ userId: 10, nickname: 'alice', alive: true }]
+      })
+    ));
+    socket.receive(createFrame(
+      'MESSAGE',
       { destination: '/queue/night-result-user123', subscription: 'night-result' },
       JSON.stringify({
-        roomId: 7,
+        roomId: 7, gameId: 'exact-role-game', gameNumber: 3, phaseSequence: 11,
         targetUserId: 11,
         targetNickname: 'bob',
         faction: 'MAFIA',

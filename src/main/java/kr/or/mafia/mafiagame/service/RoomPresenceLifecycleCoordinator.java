@@ -10,6 +10,8 @@ import kr.or.mafia.mafiagame.dto.RoomPresenceState;
 /** Coordinates delayed room cleanup, player departure, and host transfer flows. */
 final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(RoomPresenceLifecycleCoordinator.class);
+    private static final long BUSY_CLEANUP_RETRY_DELAY_MILLIS = 100L;
+    private static final long DEFERRED_HOST_TRANSFER_RETRY_DELAY_MILLIS = 100L;
 
     private final RoomPresenceTaskScheduler taskScheduler = new RoomPresenceTaskScheduler();
     private final RoomService roomService;
@@ -62,6 +64,24 @@ final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
                 () -> completeScheduledHostTransfer(roomId, departingHostUserId, generation));
     }
 
+    void retryHostTransfer(long roomId, long departingHostUserId, long generation) {
+        taskScheduler.scheduleHostTransfer(
+                roomId,
+                DEFERRED_HOST_TRANSFER_RETRY_DELAY_MILLIS,
+                () -> completeScheduledHostTransfer(roomId, departingHostUserId, generation));
+    }
+
+    void scheduleDeferredRoomLeave(String sessionId) {
+        taskScheduler.scheduleDeferredRoomLeave(
+                sessionId,
+                DEFERRED_HOST_TRANSFER_RETRY_DELAY_MILLIS,
+                () -> state.leave(sessionId));
+    }
+
+    void cancelDeferredRoomLeave(String sessionId) {
+        taskScheduler.cancelDeferredRoomLeave(sessionId);
+    }
+
     void cancelHostTransfer(long roomId) {
         taskScheduler.cancelHostTransfer(roomId);
     }
@@ -88,6 +108,7 @@ final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
         try {
             changedState = state.applyScheduledHostTransferState(roomId, departingHostUserId, generation);
         } catch (RuntimeException exception) {
+            retryHostTransfer(roomId, departingHostUserId, generation);
             log.warn("방장 변경 예약 작업에 실패했습니다. roomId={}", roomId, exception);
             return;
         }
@@ -99,6 +120,13 @@ final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
 
     private void cleanupRoomIfStillEmpty(long roomId, long generation) {
         CleanupClaim claim = state.claimEmptyRoomCleanup(roomId, generation);
+        if (claim == CleanupClaim.BUSY) {
+            state.reserveAndScheduleEmptyRoomCleanupRetry(
+                    roomId,
+                    generation,
+                    BUSY_CLEANUP_RETRY_DELAY_MILLIS);
+            return;
+        }
         if (claim != CleanupClaim.CLAIMED) {
             return;
         }
@@ -115,7 +143,10 @@ final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
                 generation,
                 deletionFailure == null);
         if (completion == CleanupCompletion.DELETED) {
-            taskScheduler.cancelRoomCleanup(roomId);
+            taskScheduler.cancelRoomTasks(roomId);
+            if (roomGameService != null) {
+                roomGameService.forgetDeletedRoom(roomId);
+            }
             state.forgetLobbyRoomCount(roomId);
         } else if (completion == CleanupCompletion.RETRY) {
             state.reserveAndScheduleEmptyRoomCleanupRetry(
@@ -148,6 +179,14 @@ final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
         taskScheduler.close();
     }
 
+    int pendingTaskCount() {
+        return taskScheduler.pendingTaskCount();
+    }
+
+    int queuedTaskCount() {
+        return taskScheduler.queuedTaskCount();
+    }
+
     record DepartureCompletion(
             boolean current,
             boolean notifyGame,
@@ -159,6 +198,7 @@ final class RoomPresenceLifecycleCoordinator implements AutoCloseable {
 
     enum CleanupClaim {
         CLAIMED,
+        BUSY,
         STALE,
         ALREADY_DELETING
     }
