@@ -68,10 +68,14 @@ $deleteExistingData = $false
 $deleteTestAccounts = $true
 $qaFinalVerdict = $null
 $qaFinalVerdictReason = ''
+$qaFinalVerdictHelperStatus = 'NOT RUN'
+$qaFinalVerdictHelperReason = ''
 $qaStopAfterTestFailure = $false
 $qaFirstFailedTestStage = $null
 $accountCleanupStatus = 'NOT RUN'
 $serverCleanupStatus = 'NOT RUN'
+$serverStartupGateStatus = 'NOT RUN'
+$serverStartupGateReason = ''
 $javaTestExitCode = $null
 $javaScriptTestExitCode = $null
 $releaseCoverageExitCode = $null
@@ -332,6 +336,13 @@ cleanup, or report script. Do not use `Set-Content` or a version-dependent defau
 encoding for `.ps1`. Keep BOM handling scoped to PowerShell scripts; write JSON,
 logs, and Markdown with their explicit format encoding.
 
+Keep scripts that invoke the QA profile runner outside the runner-owned result
+directory. Store those bootstrap/invocation scripts in the per-run
+`qa-runner-<E2E_RUN_ID>` workspace below the same fixed date directory. The
+`qa-run-<E2E_RUN_ID>` directory is reserved for evidence created by the QA run;
+do not place `Invoke-QAProfile*.ps1` or other caller scripts there. The generated
+worker-probe script is an intentional run artifact and stays in the result directory.
+
 After profile selection, initialize the run-specific output directory and expected
 video paths before Initial Inspection and 0. Environment Preflight:
 
@@ -339,11 +350,18 @@ video paths before Initial Inspection and 0. Environment Preflight:
 $env:E2E_RUN_ID = $e2eRunId
 $testOutputDate = Get-Date -Format 'yyyy-MM-dd'
 $env:E2E_OUTPUT_DATE = $testOutputDate
+$testOutputDateRoot = Join-Path $projectPath (Join-Path 'output\test_output' $testOutputDate)
+$qaRunnerWorkspacePath = Join-Path $testOutputDateRoot ('qa-runner-' + $env:E2E_RUN_ID)
 $testResultPath = Join-Path $projectPath (Join-Path 'output\test_output' (Join-Path $testOutputDate ('qa-run-' + $env:E2E_RUN_ID)))
-if (Test-Path -LiteralPath $testResultPath) {
-    throw "QA output already exists; refusing to overwrite: $testResultPath"
+if (Test-Path -LiteralPath $qaRunnerWorkspacePath) {
+    throw "QA runner workspace already exists; use a new E2E_RUN_ID and preserve the existing attempt: $qaRunnerWorkspacePath"
 }
-New-Item -ItemType Directory -Force -Path $testResultPath | Out-Null
+if (Test-Path -LiteralPath $testResultPath) {
+    throw "QA output already exists; use a new E2E_RUN_ID and preserve the existing attempt: $testResultPath"
+}
+New-Item -ItemType Directory -Force -Path $testOutputDateRoot | Out-Null
+New-Item -ItemType Directory -Path $qaRunnerWorkspacePath | Out-Null
+New-Item -ItemType Directory -Path $testResultPath | Out-Null
 $qaRunnerEventsPath = Join-Path $testResultPath 'qa-runner-events.jsonl'
 
 $gameplayVideoState = 'NOT RUN'
@@ -455,7 +473,11 @@ try {
     }
     $qaScriptParserStatus = 'PASS'
 
-    Import-Module $qaCommonModulePath -Force
+    Import-Module $qaCommonModulePath -Force -Global
+    if (-not (Get-Command Get-QAFinalVerdict -CommandType Function -ErrorAction SilentlyContinue)) {
+        throw 'QA.Common.psm1 did not expose Get-QAFinalVerdict in the runner session.'
+    }
+    $qaFinalVerdictHelperStatus = 'PASS'
     $moduleEncodingCheck = Test-QAUtf8BomScript -Path $qaCommonModulePath
     $qaScriptBomStatus = $moduleEncodingCheck.Bom
     $qaScriptParserStatus = $moduleEncodingCheck.Parser
@@ -465,9 +487,10 @@ try {
     $qaAccountCleanupScriptStatus = $accountCleanupScriptCheck.Parser
     Write-Host "[QA_PROGRESS] Account cleanup script BOM/parser: $($accountCleanupScriptCheck.Bom)/$qaAccountCleanupScriptStatus." -ForegroundColor Green
 
-    # Check the same read-only process inventory used for Java lifecycle tracking
-    # before the Java stage. A BLOCKED result skips Java and coverage only; environment
-    # BLOCKED is distinct from a test failure and does not set the fail-fast flag.
+    # Check the read-only process inventory before any Gradle process is started.
+    # A BLOCKED result skips Java/coverage and prevents starting the server because
+    # its process tree could not be safely tracked for health checks and cleanup.
+    # Independent JavaScript may continue; this remains an environment block.
     try {
         $qaRunnerProcess = Get-Process -Id $PID -ErrorAction Stop
         $javaProcessTrackingPreflightProcessId = $PID
@@ -825,7 +848,7 @@ try {
         $javaTestExitCode = $null
         $qaFinalVerdict = 'BLOCKED'
         $qaFinalVerdictReason = "Java process-tree preflight is $javaProcessTrackingPreflightStatus; Java and dependent coverage were not started."
-        Write-Warning 'Java process-tracking preflight is not PASS; Java and dependent coverage are BLOCKED. Independent stages remain eligible under their own prerequisites.'
+        Write-Warning 'Java and dependent coverage are BLOCKED. Independent JavaScript may continue under its own prerequisite; server/browser stages also require a PASS process-tracking gate.'
     } else {
         $javaStage = & (Join-Path $projectPath 'scripts/qa/Invoke-JavaStage.ps1') `
             -ProjectPath $projectPath -ArtifactDirectory $releaseCoverageDirectory -RunId $e2eRunId -TimeoutSeconds 900 `
@@ -854,7 +877,7 @@ If Java exits nonzero, retain its failure details and leave JavaScript, coverage
 
 모든 프로필의 Java 단계는 위 공통 실행기로 최대 900초 동안 기다린다. 제한은 실행 전에 조정할 수 있지만 제거하지 않는다. 실행기는 별도 stdout/stderr 파일, `java-progress.jsonl`, `java-stage.json`을 실행 중 저장하며, 실행별 Gradle init script로 suite/test 시작·종료를 기록한다. Gradle stdout/stderr는 콘솔에 직접 표시하지 않고 로그 파일에 보존한다. 실행 시작 안내, 필터된 suite/test 시작·종료 표식, 15초 간격의 로그 크기 heartbeat를 콘솔에 표시한다. runner는 현재 `GRADLE_USER_HOME` 또는 프로젝트 `.gradle-test` 경로의 쓰기 가능 여부를 실행별 probe 파일로 확인하고, 쓸 수 없으면 무시 대상인 `build/qa-gradle-user-home`을 사용한다. 자식 프로세스 시작 직후 기존 환경값을 복구한다. 테스트 등록·시작만으로 통과 처리하지 않는다. PID·부모 PID·생성 시각으로 추적한 Gradle launcher/daemon/worker만 정리하고 추적 권한이나 정리 확인이 부족하면 BLOCKED로 유지한다. 제한 시간 중단 시 실제 Gradle 종료 코드는 null이며 강제 종료 코드를 테스트 assertion 실패로 해석하지 않는다.
 
-모든 프로필은 Java 단계보다 앞서 현재 PowerShell PID와 시작 시각으로 읽기 전용 Win32_Process 트리 사전 점검을 수행한다. 사전 점검이 PASS일 때만 그 PID/시각을 Java runner에 넘긴다. runner는 같은 PowerShell 프로세스 인스턴스인지 다시 확인하고 일치하면 동일 CIM 사전 조회를 중복하지 않는다. 사전 점검이 BLOCKED이면 Gradle을 시작하지 않고 Java와 종속 coverage를 BLOCKED/NOT RUN으로 남기며, 독립 JavaScript·브라우저 단계는 계속할 수 있다. 권한 경계가 원인이면 승인된 실행 컨텍스트에서 미실행 Java 단계만 진행한다. ACL·서비스·영구 실행 정책을 변경하지 않으며, 최초 차단과 승인 컨텍스트 결과를 각각 보존한다.
+모든 프로필은 Java 단계보다 앞서 현재 PowerShell PID와 시작 시각으로 읽기 전용 Win32_Process 트리 사전 점검을 수행한다. 사전 점검이 PASS일 때만 그 PID/시각을 Java runner에 넘긴다. runner는 같은 PowerShell 프로세스 인스턴스인지 다시 확인하고 일치하면 동일 CIM 사전 조회를 중복하지 않는다. 사전 점검이 BLOCKED이면 Gradle을 시작하지 않고 Java와 종속 coverage를 BLOCKED/NOT RUN으로 남긴다. 동일한 프로세스 추적 정보가 서버 PID·자식 프로세스 소유 확인과 안전한 정리에 필요하므로 서버 launcher도 시작하지 않는다. 서버 health와 core/UI 브라우저 단계는 BLOCKED/NOT RUN으로 남기고 계정 정리와 보고는 계속한다. JavaScript는 독립 단계로 자체 선행 조건을 만족하면 진행할 수 있다. 권한 경계가 원인이면 승인된 실행 컨텍스트에서 새 ID로 선택 프로필을 재실행한다. ACL·서비스·영구 실행 정책을 변경하지 않으며, 최초 차단과 승인 컨텍스트 결과를 각각 보존한다.
 
 Thread dump는 기본 NOT RUN이다. 별도 QA 실행에서 같은 권한으로 수집이 허용된 경우에만 `-CollectThreadDump`를 지정한다. 확인한 worker에 프로젝트 JDK의 `jcmd Thread.print`를 최대 10초 동안 시도하고 stdout/stderr를 보존한다. Access denied나 수집 실패는 진단 BLOCKED이며 테스트 정지의 원인이나 assertion 실패가 아니다. 권한 상승·ACL·방화벽·실행 정책 변경과 자동 재실행은 하지 않는다. 실행기 세션 자체가 중단됐으면 마지막 RUNNING 기록도 완료 결과로 간주하지 않는다.
 
@@ -1112,8 +1135,13 @@ lifecycle. Browser page recording runs during each selected browser scenario; pr
 The shared preflight above checks the same `child_process.fork` capability that
 Playwright needs for its worker runner. Smoke, Regression, and Full all call the
 same BOM writer/parser and worker-probe helper. Run sections 3.1–3.5 only when both
-`$e2eEnabled` and `$playwrightWorkerAvailable` are `$true`. When `$e2eEnabled` is
-`$false`, mark E2E items `NOT RUN`. A script write/parser/probe failure produces a
+`$e2eEnabled` and `$playwrightWorkerAvailable` are `$true`. Within that branch, start
+the QA server only when `$javaProcessTrackingPreflightStatus` is `PASS`;
+Playwright discovery/core/UI also require a healthy QA server. When process tracking is blocked, do not start Gradle
+for the server or any Playwright command: record server startup as `BLOCKED`, health
+and browser suites as `NOT RUN`, and server cleanup as `NOT RUN` because no server
+process was started. Continue independent account cleanup and reporting. When
+`$e2eEnabled` is `$false`, mark E2E items `NOT RUN`. A script write/parser/probe failure produces a
 Korean preflight report and aborts the whole run before database access,
 Java/JavaScript tests, server startup, or Playwright discovery; all those later items
 are `NOT RUN`/`NOT STARTED`. The report includes script BOM/parser status, readiness
@@ -1313,6 +1341,21 @@ reuse the user's existing server. This block is the first body of the shared out
 if ($qaStopAfterTestFailure) {
     $startedServer = $false
     Write-Host "[QA_PROGRESS] QA server NOT RUN: earlier test failure in $qaFirstFailedTestStage." -ForegroundColor Yellow
+} elseif ($javaProcessTrackingPreflightStatus -ne 'PASS') {
+    $startedServer = $false
+    $serverStartupGateStatus = 'BLOCKED'
+    $serverStartupGateReason = "Server launch skipped because process tracking preflight was $javaProcessTrackingPreflightStatus. $javaProcessTrackingPreflightReason"
+    Write-Warning "$serverStartupGateReason No QA launcher was started; health, core/UI browser suites, and server cleanup remain NOT RUN."
+    try {
+        Write-QAJsonLine -Path $qaRunnerEventsPath -Data ([ordered]@{
+            At = [DateTimeOffset]::UtcNow.ToString('o')
+            Stage = 'QA server startup gate'
+            Status = 'BLOCKED'
+            ProcessTrackingStatus = $javaProcessTrackingPreflightStatus
+            ProcessTrackingReason = $javaProcessTrackingPreflightReason
+            LauncherStarted = $false
+        })
+    } catch { Write-Warning 'Could not record the server startup gate; continue cleanup and report with the console reason.' }
 } else {
     Write-Host '[QA_PROGRESS] 3/6 Starting the fresh QA application server.' -ForegroundColor Cyan
     if ($existingServerProcessIds.Count -gt 0) {
@@ -1344,6 +1387,7 @@ if ($qaStopAfterTestFailure) {
             -RedirectStandardError $startupStderrPath `
             -PassThru
         $startedServer = $true
+        $serverStartupGateStatus = 'STARTED'
         $launcherStartTime = $appProcess.StartTime
     }
     finally {
@@ -1367,6 +1411,11 @@ if ($qaStopAfterTestFailure) {
     $response = $null
     $startupReady = $false
     Write-Host "[QA_PROGRESS] Server health check NOT RUN: earlier test failure in $qaFirstFailedTestStage." -ForegroundColor Yellow
+} elseif ($javaProcessTrackingPreflightStatus -ne 'PASS') {
+    $response = $null
+    $startupReady = $false
+    $serverStartupGateStatus = 'BLOCKED'
+    Write-Host "[QA_PROGRESS] Server health check NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus; launcher was not started." -ForegroundColor Yellow
 } else {
     $response = $null
     $startupReady = $false
@@ -1423,10 +1472,14 @@ while ((Get-Date) -lt $deadline -and $response -ne 200) {
 }
 
 if (-not $startupReady -or $response -ne 200 -or $null -eq $qaApplicationProcessId -or $null -eq $qaServerProcessId) {
+    $serverStartupGateStatus = 'BLOCKED'
+    $serverStartupGateReason = 'The newly started application did not meet the verified process identity and HTTP 200 health gate.'
     Write-QAServerStartupDiagnostic -Event 'health-timeout' | Out-Null
     throw "The newly started application did not report a healthy startup within 60 seconds. Inspect $startupStdoutPath, $startupStderrPath, and $serverStartupDiagnosticsPath."
 }
 Write-QAServerStartupDiagnostic -Event 'health-ready' | Out-Null
+$serverStartupGateStatus = 'PASS'
+$serverStartupGateReason = ''
 }
 ```
 
@@ -1468,6 +1521,9 @@ accounts. This keeps the release gate while avoiding two identical discovery lau
 if ($qaStopAfterTestFailure) {
     $discoveryExitCode = $null
     Write-Host "[QA_PROGRESS] Playwright discovery NOT RUN: earlier failure in $qaFirstFailedTestStage." -ForegroundColor Yellow
+} elseif ($javaProcessTrackingPreflightStatus -ne 'PASS') {
+    $discoveryExitCode = $null
+    Write-Host "[QA_PROGRESS] Playwright discovery NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus; server lifecycle is BLOCKED." -ForegroundColor Yellow
 } elseif ($e2eProfile -eq 'full') {
     Write-Host '[QA_PROGRESS] 3/6 Full Playwright discovery started.' -ForegroundColor Cyan
     $env:PLAYWRIGHT_OUTPUT_STAGE = 'discovery'
@@ -1497,7 +1553,7 @@ $requiredScenarioFragments = @(
     'waiting room omits the standalone game panel and chat scrolls without growing the page',
     "waiting and started room layout ($uiCapacity players)"
 )
-if (-not $qaStopAfterTestFailure) {
+if (-not $qaStopAfterTestFailure -and $javaProcessTrackingPreflightStatus -eq 'PASS') {
     foreach ($scenario in $requiredScenarioFragments) {
         if (-not ($e2eList -match [regex]::Escape($scenario))) {
             Write-Warning "Required Playwright scenario was not discovered: $scenario"
@@ -1529,7 +1585,8 @@ the suite by its exit code and structured per-case JSON, not by stderr output or
 ```powershell
 $coreLogPath = Join-Path $testResultPath 'playwright-core.log'
 $uiLogPath = Join-Path $testResultPath 'playwright-ui.log'
-if ($e2eEnabled -and -not $qaStopAfterTestFailure) {
+if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
+    $javaProcessTrackingPreflightStatus -eq 'PASS' -and $startupReady -and $response -eq 200) {
     $coreSuiteStarted = $true
     $env:PLAYWRIGHT_OUTPUT_STAGE = 'core'
     Write-Host '[QA_PROGRESS] 3/6 Playwright core suite started.' -ForegroundColor Cyan
@@ -1579,6 +1636,10 @@ if ($e2eEnabled -and -not $qaStopAfterTestFailure) {
     $coreResultStatus = 'NOT RUN'
     if ($qaStopAfterTestFailure) {
         Write-Host "[QA_PROGRESS] Playwright core suite NOT RUN: earlier failure in $qaFirstFailedTestStage." -ForegroundColor Yellow
+    } elseif ($javaProcessTrackingPreflightStatus -ne 'PASS') {
+        Write-Host "[QA_PROGRESS] Playwright core suite NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus; no QA server was started." -ForegroundColor Yellow
+    } elseif (-not $startupReady -or $response -ne 200) {
+        Write-Host "[QA_PROGRESS] Playwright core suite NOT RUN: QA server health gate was not PASS; server ready=$startupReady; HTTP=$response." -ForegroundColor Yellow
     }
 }
 
@@ -2543,20 +2604,50 @@ $requiredEvidence = [ordered]@{
 }
 # The required core browser video is mandatory.
 
-$qaFinalResult = Get-QAFinalVerdict `
-    -SuiteExitCodes $requiredSuiteExitCodes `
-    -CaseStatuses $caseResultStatuses `
-    -VerifierExitCodes $resultVerifierExitCodes `
-    -RequiredEvidence $requiredEvidence `
-    -PartialScope $qaPartialScope
-$qaFinalVerdict = $qaFinalResult.Status
-$qaFinalVerdictReason = $qaFinalResult.Reason
+$priorVerdictReason = $qaFinalVerdictReason
+try {
+    # Re-import at the report scope so a nested runner/exception handler cannot
+    # hide the exported function from this final call.
+    Import-Module $qaCommonModulePath -Force -Global
+    if (-not (Get-Command Get-QAFinalVerdict -CommandType Function -ErrorAction SilentlyContinue)) {
+        throw 'QA.Common.psm1 did not expose Get-QAFinalVerdict at finalization scope.'
+    }
+    $qaFinalResult = Get-QAFinalVerdict `
+        -SuiteExitCodes $requiredSuiteExitCodes `
+        -CaseStatuses $caseResultStatuses `
+        -VerifierExitCodes $resultVerifierExitCodes `
+        -RequiredEvidence $requiredEvidence `
+        -PartialScope $qaPartialScope
+    $qaFinalVerdict = $qaFinalResult.Status
+    $qaFinalVerdictReason = $qaFinalResult.Reason
+    $qaFinalVerdictHelperStatus = 'PASS'
+    $qaFinalVerdictHelperReason = ''
+} catch {
+    $qaFinalVerdictHelperStatus = 'BLOCKED'
+    $qaFinalVerdictHelperReason = $_.Exception.GetType().Name + ': ' + $_.Exception.Message
+    $hasRecordedSuiteFailure = @($requiredSuiteExitCodes.GetEnumerator() | Where-Object {
+        $null -ne $_.Value -and [int]$_.Value -ne 0
+    }).Count -gt 0
+    $hasRecordedCaseFailure = @($caseResultStatuses.GetEnumerator() | Where-Object {
+        ([string]$_.Value).Trim().ToUpperInvariant() -eq 'FAIL'
+    }).Count -gt 0
+    if ($qaFinalVerdict -eq 'FAIL' -or $hasRecordedSuiteFailure -or $hasRecordedCaseFailure) {
+        $qaFinalVerdict = 'FAIL'
+    } else {
+        $qaFinalVerdict = 'BLOCKED'
+    }
+    $reasonParts = @()
+    if (-not [string]::IsNullOrWhiteSpace($priorVerdictReason)) { $reasonParts += $priorVerdictReason }
+    $reasonParts += "Final verdict helper failed; fallback status is $qaFinalVerdict. $qaFinalVerdictHelperReason"
+    $qaFinalVerdictReason = $reasonParts -join ' | '
+    Write-Warning "Get-QAFinalVerdict unavailable at finalization; preserved report generation with $qaFinalVerdict. $qaFinalVerdictHelperReason"
+}
 ```
 
 Console stages are retained as logs. Finalize native videos by closing their contexts, save and validate required page evidence, and retain the final verdict in the log.
 
 ```powershell
-Write-Host "[QA_PROGRESS] 6/6 Provisional verdict: $qaFinalVerdict; account cleanup: $accountCleanupStatus; server cleanup: $serverCleanupStatus" -ForegroundColor Cyan
+Write-Host "[QA_PROGRESS] 6/6 Provisional verdict: $qaFinalVerdict; verdict helper: $qaFinalVerdictHelperStatus; server startup gate: $serverStartupGateStatus; account cleanup: $accountCleanupStatus; server cleanup: $serverCleanupStatus" -ForegroundColor Cyan
 ```
 If native browser video finalization or validation fails, retain partial artifacts and mark MVP 41 and the selected profile BLOCKED unless a test failure already determines FAIL. Include the validation JSON and Playwright error in the Korean report; do not mark missing or unreadable required evidence PASS.
 
@@ -2565,10 +2656,12 @@ Before saving:
 1. Create the report directory if it does not exist.
 2. Do not overwrite an existing report with the same filename.
 3. Include the actual execution ID, commands, console output, test results, MVP status, failures, root causes, and artifact paths.
-4. If E2E is disabled, include `E2E: NOT RUN` and the reason in the report.
-5. If a test is blocked or not executed, do not mark it as `PASS`.
-6. Report the absolute saved file path in the final response.
-7. For every profile, include browser WebM and validation JSON paths, file sizes, EBML results, duration, dimensions and decoded-frame results. Missing or invalid required browser video blocks MVP 41 and the selected profile.
+4. Include `Get-QAFinalVerdict` lookup status/reason and the server process-tracking gate status/reason. A verdict-helper error must be reported as `BLOCKED` unless an independently recorded required failure makes the result `FAIL`; continue cleanup and write the report.
+5. If E2E is disabled, include `E2E: NOT RUN` and the reason in the report.
+6. If a test is blocked or not executed, do not mark it as `PASS`.
+7. Report the absolute saved file path in the final response.
+8. For every profile, include browser WebM and validation JSON paths, file sizes, EBML results, duration, dimensions and decoded-frame results. Missing or invalid required browser video blocks MVP 41 and the selected profile.
+9. Keep structured evidence and the report together under the exact current `qa-run-<E2E_RUN_ID>` directory. Confirm referenced JSON/JSONL files belong to that run ID; do not use a later rerun's files to support an earlier report. If a referenced source artifact is missing, identify it and do not claim the dependent stage `PASS`.
 
 The PowerShell setup for the report path is:
 
@@ -2589,7 +2682,7 @@ Use the file-writing mechanism supported by the execution environment to persist
 
 Write the report in the following order:
 
-1. Execution environment
+1. Execution environment, including QA.Common import and final-verdict helper status
 2. MariaDB preflight and dependency availability
    Include the effective host, port, and schema (never credentials), whether the
    authenticated read-only `SELECT 1` succeeded, the local/remote SSL policy used,
@@ -2600,7 +2693,7 @@ Write the report in the following order:
 4. Commands executed
 5. Java test summary and details
 6. JavaScript test summary and details
-7. Server startup and health-check result
+7. Server process-tracking gate, startup and health-check result; when the gate blocks startup, record health/browser as `NOT RUN` and server cleanup as `NOT RUN` because no server process was launched
 8. Playwright discovery inventory, requested/effective workers, and E2E summary
    Include the selected `$e2eProfile`, effective player counts, replay scope, UI scope,
    phase profile, trace/video/screenshot policy, exact required case IDs/results from

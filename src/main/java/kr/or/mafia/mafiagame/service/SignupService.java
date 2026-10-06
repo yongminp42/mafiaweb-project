@@ -14,7 +14,9 @@ import kr.or.mafia.mafiagame.domain.User;
 
 @Service
 public class SignupService {
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+    private static final String EMAIL_DOMAIN_LABEL = "[\\p{L}\\p{N}](?:(?:[\\p{L}\\p{N}]|-){0,61}[\\p{L}\\p{N}])?";
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(
+            "^[^\\s@]+@(?:" + EMAIL_DOMAIN_LABEL + "\\.)+[\\p{L}\\p{N}](?:[\\p{L}\\p{N}]|-){0,61}[\\p{L}\\p{N}]$");
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
@@ -25,7 +27,7 @@ public class SignupService {
     }
 
     @Transactional
-    public void signup(String nickname, String email, String password, String passwordConfirm) {
+    public void signup(String nickname, String email, String password) {
         String normalizedNickname = nickname == null ? "" : nickname.trim();
         String normalizedEmail = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
 
@@ -38,9 +40,6 @@ public class SignupService {
         if (password == null || password.length() < 8
                 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new SignupException("비밀번호는 8자 이상, UTF-8 기준 72바이트 이하로 입력해 주세요.");
-        }
-        if (!password.equals(passwordConfirm)) {
-            throw new SignupException("비밀번호가 서로 다릅니다.");
         }
         if (userMapper.existsByEmail(normalizedEmail)) {
             throw new SignupException("이미 사용 중인 이메일입니다.");
