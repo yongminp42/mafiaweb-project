@@ -48,6 +48,8 @@
             <label class="form-label fw-semibold" for="signupEmail">이메일</label>
             <input class="form-control" id="signupEmail" type="email" name="email"
                    th:value="${email}" placeholder="name@example.com"
+                   pattern="[^@\s]+@(?:[\p{L}\p{N}](?:(?:[\p{L}\p{N}]|-){0,61}[\p{L}\p{N}])?\.)+[\p{L}\p{N}](?:[\p{L}\p{N}]|-){0,61}[\p{L}\p{N}]"
+                   title="도메인 접미부가 포함된 이메일 주소를 입력해 주세요."
                    maxlength="255" autocomplete="email" required>
           </div>
           <div>
@@ -58,7 +60,7 @@
           </div>
           <div>
             <label class="form-label fw-semibold" for="passwordConfirm">비밀번호 확인</label>
-            <input class="form-control" id="passwordConfirm" type="password" name="passwordConfirm"
+            <input class="form-control" id="passwordConfirm" type="password"
                    placeholder="비밀번호를 한 번 더 입력하세요" minlength="8" maxlength="72"
                    autocomplete="new-password" required>
           </div>
@@ -160,5 +162,27 @@
 </div>
 
 <script src="/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  const signupForm = document.getElementById('signupForm');
+  const signupPassword = document.getElementById('signupPassword');
+  const passwordConfirm = document.getElementById('passwordConfirm');
+
+  function validatePasswordConfirmation() {
+    const hasPasswordValue = signupPassword.value || passwordConfirm.value;
+    const passwordsMatch = signupPassword.value === passwordConfirm.value;
+    passwordConfirm.setCustomValidity(
+      hasPasswordValue && !passwordsMatch ? '비밀번호가 서로 다릅니다.' : ''
+    );
+  }
+
+  signupPassword.addEventListener('input', validatePasswordConfirmation);
+  passwordConfirm.addEventListener('input', validatePasswordConfirmation);
+  signupForm.addEventListener('submit', event => {
+    validatePasswordConfirmation();
+    if (!signupForm.reportValidity()) {
+      event.preventDefault();
+    }
+  });
+</script>
 </body>
 </html>
