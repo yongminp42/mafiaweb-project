@@ -15,6 +15,7 @@ export function resolveE2EProfile(value = process.env.E2E_PROFILE) {
 
 export const E2E_PROFILE = resolveE2EProfile();
 export const PROFILE_CONFIG = PROFILE_DEFINITIONS[E2E_PROFILE];
+export const BASE_E2E_PROFILE = PROFILE_CONFIG.baseProfile;
 export const FULL_TIMING_ASSERTIONS = PROFILE_CONFIG.phaseProfile === 'production';
 
 export const E2E_NICKNAME_MAX_LENGTH = 30;
@@ -101,7 +102,7 @@ export function shouldReplayPlayerCount(playerCount) {
 }
 
 export function representativeItems(items) {
-  if (E2E_PROFILE === 'full') {
+  if (BASE_E2E_PROFILE === 'full') {
     return items;
   }
   return items.slice(0, Math.min(2, items.length));

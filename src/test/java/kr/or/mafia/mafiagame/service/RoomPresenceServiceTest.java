@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -65,6 +66,11 @@ class RoomPresenceServiceTest {
 
     private RoomPresenceService presenceService;
     private RoomGameLifecycleService lifecycleService;
+
+    @AfterEach
+    void stopPresenceWorkers() {
+        presenceService.shutdownCleanupExecutor();
+    }
 
     @BeforeEach
     void setUp() {
@@ -147,10 +153,14 @@ class RoomPresenceServiceTest {
     @Test
     void notifiesTheGameWhenTheLastSessionOfAPlayerLeaves() {
         presenceService.join(1L, "session-1", principal(10L, "host"));
+        // Keep the room alive so empty-room deletion cannot supersede player departure.
+        presenceService.join(1L, "guest-session", principal(11L, "guest"));
 
         presenceService.leave("session-1");
 
         verify(roomGameService).handlePlayerDeparture(1L, 10L);
+        assertThat(presenceService.currentCount(1L)).isEqualTo(1);
+        verify(roomGameService, never()).handlePlayerDeparture(1L, 11L);
     }
 
     @Test

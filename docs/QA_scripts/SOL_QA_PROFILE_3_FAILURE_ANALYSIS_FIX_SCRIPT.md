@@ -1,6 +1,8 @@
 # SOL 작업 지시: QA 프로필 3 실패 심층 분석 및 수정
 
-아래 지시 전체를 작업 대상으로 사용한다.
+이 문서는 2026-10-05 실패에 대한 별도 수정 작업 지시다. 일반 QA 프로필 3 실행만으로 앱 수정 권한이 생기지 않으며, 현재 실행에는 공통 QA 스크립트와 프로필 정책을 적용한다. 검사 전에 `node scripts/qa/inspect-environment.mjs`로 Windows/Linux 개발환경을 확인한다.
+
+아래 경로는 저장소 루트에 대한 상대 경로다. 이전 실행의 산출물이 없으면 재현 자료 부재를 기록하고 현재 실행 결과로 대체하지 않는다.
 
 ## 목표
 
@@ -10,14 +12,14 @@
 
 1. `AGENTS.md`와 `docs/QA_scripts/MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md`의 실행·녹화·정리 규칙
 2. 실행 보고서:
-   `C:\workspace\mafiaweb-project\output\test_output\2026-10-05\qa-run-qa-20261005-113733-106\MAFIAGAME_QA_REPORT_2026-10-05_qa-20261005-113733-106.md`
+   `output/test_output/2026-10-05/qa-run-qa-20261005-113733-106/MAFIAGAME_QA_REPORT_2026-10-05_qa-20261005-113733-106.md`
 3. 보정 Full 실행의 구조화 결과와 gate:
-   - `C:\workspace\mafiaweb-project\output\test_output\2026-10-05\playwright-qa-20261005-123146-108\core\results.json`
-   - `C:\workspace\mafiaweb-project\output\test_output\2026-10-05\qa-run-qa-20261005-123146-108\playwright-core-result-gate.json`
-   - `C:\workspace\mafiaweb-project\output\test_output\2026-10-05\qa-run-qa-20261005-123146-108\qa-e2e-lifecycle-result.json`
-   - `C:\workspace\mafiaweb-project\output\test_output\2026-10-05\playwright-qa-20261005-123146-108\core\` 아래의 실패별 trace 및 부가 결과
+   - `output/test_output/2026-10-05/playwright-qa-20261005-123146-108/core/results.json`
+   - `output/test_output/2026-10-05/qa-run-qa-20261005-123146-108/playwright-core-result-gate.json`
+   - `output/test_output/2026-10-05/qa-run-qa-20261005-123146-108/qa-e2e-lifecycle-result.json`
+   - `output/test_output/2026-10-05/playwright-qa-20261005-123146-108/core/` 아래의 실패별 trace 및 부가 결과
 4. 영상 증거:
-   `C:\workspace\mafiaweb-project\output\test_output\2026-10-05\mafia-mvp-test-full-qa-20261005-123146-108\`
+   `output/test_output/2026-10-05/mafia-mvp-test-full-qa-20261005-123146-108/`
 
 보고서의 결론을 그대로 가정하지 말고 Playwright 원결과, trace, validation JSON, 실제 코드와 대조한다. 특히 보고서의 6→5 사례는 표에는 보정 실행 PASS로, 바로 아래 설명에는 보정 실행에서 도달하지 못했다고 적혀 있으므로 구조화 결과의 정확한 식별자와 상태를 기준으로 모순을 확인하고 보고서를 바로잡는다.
 
