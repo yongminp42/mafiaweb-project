@@ -50,7 +50,7 @@
         if (status) {
           status.dataset.lifeStatus = player ? (isDead ? 'dead' : 'alive') : 'waiting';
           status.textContent = player
-            ? (isDead ? '사망' : (article.classList.contains('host') && Number(article.dataset.userId) === userId ? '방장 · 나' : '생존'))
+            ? (isDead ? '사망' : '생존')
             : status.dataset.baseStatus;
         }
       });

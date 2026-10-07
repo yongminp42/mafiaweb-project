@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono&amp;family=Noto+Sans+KR:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
-  
-  
+
+
   <style>
     dialog::backdrop {
       background: rgba(9, 12, 20, .62);
@@ -34,11 +34,11 @@
       -webkit-text-fill-color: #1a1e28;
     }
   </style>
-<link rel="stylesheet" href="/css/tailwind.css"></head>
+<link rel="stylesheet" th:href="@{/css/tailwind.css}"></head>
 <body class="min-h-screen bg-white font-sans text-mafia-ink antialiased">
   <main class="min-h-screen lg:grid lg:grid-cols-[minmax(340px,43.333333vw)_minmax(0,1fr)]">
     <aside class="relative hidden min-h-screen flex-col justify-between overflow-hidden bg-[#eaf1f6] px-12 py-10 lg:flex xl:px-16 xl:py-12" aria-label="MAFIAGAME 소개">
-      <a class="relative z-10 inline-flex w-fit items-center gap-2.5" href="/rooms" aria-label="MAFIAGAME 로비로 이동">
+      <a class="relative z-10 inline-flex w-fit items-center gap-2.5" th:href="@{/rooms}" aria-label="MAFIAGAME 로비로 이동">
         <span class="h-7 w-1.5 rounded-sm bg-mafia-coral" aria-hidden="true"></span>
         <span class="font-mono text-[17px] font-bold tracking-[-1px] text-mafia-ink">MAFIA<span class="text-mafia-coral">GAME</span></span>
       </a>
@@ -65,12 +65,12 @@
 
     <section class="flex min-h-screen flex-col px-6 py-7 sm:px-10 sm:py-10 lg:px-12 lg:py-12 xl:px-24" aria-labelledby="signup-title">
       <nav class="flex min-h-7 items-center justify-between" aria-label="회원가입 메뉴">
-        <a class="inline-flex items-center gap-2.5 lg:hidden" href="/rooms" aria-label="MAFIAGAME 로비로 이동">
+        <a class="inline-flex items-center gap-2.5 lg:hidden" th:href="@{/rooms}" aria-label="MAFIAGAME 로비로 이동">
           <span class="h-7 w-1.5 rounded-sm bg-mafia-coral" aria-hidden="true"></span>
           <span class="font-mono text-[17px] font-bold tracking-[-1px] text-mafia-ink">MAFIA<span class="text-mafia-coral">GAME</span></span>
         </a>
         <span class="hidden lg:block"></span>
-        <a class="ml-auto text-xs text-mafia-muted transition-colors hover:text-mafia-coral focus-visible:rounded focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-100" href="/rooms">로비로 돌아가기 <span aria-hidden="true">↗</span></a>
+        <a class="ml-auto text-xs text-mafia-muted transition-colors hover:text-mafia-coral focus-visible:rounded focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-100" th:href="@{/rooms}">로비로 돌아가기 <span aria-hidden="true">↗</span></a>
       </nav>
 
       <div class="flex flex-1 items-center justify-center py-8 sm:py-12 lg:justify-start lg:py-8">
@@ -162,7 +162,7 @@
 
           <p class="mt-5 flex flex-wrap items-center gap-x-3 text-xs leading-5 text-mafia-muted">
             <span>이미 계정이 있으신가요?</span>
-            <a class="font-bold text-mafia-coral transition-colors hover:text-[#df4d40] focus-visible:rounded focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-100" href="/login">로그인 <span aria-hidden="true">→</span></a>
+            <a class="font-bold text-mafia-coral transition-colors hover:text-[#df4d40] focus-visible:rounded focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-100" th:href="@{/login}">로그인 <span aria-hidden="true">→</span></a>
           </p>
         </div>
       </div>

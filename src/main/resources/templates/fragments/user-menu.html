@@ -6,15 +6,15 @@
     <button class="user-menu-toggle btn btn-sm dropdown-toggle d-flex align-items-center gap-2 px-2 py-1"
             type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="게스트 계정 메뉴">
       <span class="user-avatar-sm">G</span>
-      <span class="d-none d-sm-block text-start">
-        <span class="d-block user-menu-name">게스트 계정</span>
-        <span class="d-block user-menu-level">GUEST</span>
+      <span class="hidden sm:block text-left">
+        <span class="block user-menu-name">게스트 계정</span>
+        <span class="block user-menu-level">GUEST</span>
       </span>
     </button>
     <ul class="dropdown-menu dropdown-menu-end user-menu-dropdown p-2">
       <li class="px-3 py-2">
-        <span class="d-block text-secondary small">GUEST ACCOUNT</span>
-        <strong class="d-block mt-1">게스트 계정</strong>
+        <span class="block text-mafia-muted small">GUEST ACCOUNT</span>
+        <strong class="block mt-1">게스트 계정</strong>
         <span class="user-menu-level">로그인이 필요합니다</span>
       </li>
       <li><hr class="dropdown-divider my-2"></li>
@@ -36,15 +36,15 @@
     <button class="user-menu-toggle btn btn-sm dropdown-toggle d-flex align-items-center gap-2 px-2 py-1"
             type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="사용자 메뉴">
       <span class="user-avatar-sm" th:text="${#strings.substring(#authentication.principal.nickname, 0, 1)}">U</span>
-      <span class="d-none d-sm-block text-start">
-        <span class="d-block user-menu-name" sec:authentication="principal.nickname">사용자</span>
-        <span class="d-block user-menu-level">Lv. <span class="user-menu-level-value" data-player-level-value sec:authentication="principal.level">1</span></span>
+      <span class="hidden sm:block text-left">
+        <span class="block user-menu-name" sec:authentication="principal.nickname">사용자</span>
+        <span class="block user-menu-level">Lv. <span class="user-menu-level-value" data-player-level-value sec:authentication="principal.level">1</span></span>
       </span>
     </button>
     <ul class="dropdown-menu dropdown-menu-end user-menu-dropdown p-2">
       <li class="px-3 py-2">
-        <span class="d-block text-secondary small">PLAYER ACCOUNT</span>
-        <strong class="d-block mt-1" sec:authentication="principal.nickname">사용자</strong>
+        <span class="block text-mafia-muted small">PLAYER ACCOUNT</span>
+        <strong class="block mt-1" sec:authentication="principal.nickname">사용자</strong>
         <span class="user-menu-level">Lv. <span class="user-menu-level-value" data-player-level-value sec:authentication="principal.level">1</span></span>
       </li>
       <li><hr class="dropdown-divider my-2"></li>
