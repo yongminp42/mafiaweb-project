@@ -13,17 +13,19 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProjectPath = [IO.Path]::GetFullPath($ProjectPath)
+Import-Module (Join-Path $ProjectPath 'scripts/qa/QA.Common.psm1') -Force
 $ArtifactDirectory = [IO.Path]::GetFullPath($ArtifactDirectory)
 $testOutputRoot = [IO.Path]::GetFullPath((Join-Path $ProjectPath 'output\test_output')) + [IO.Path]::DirectorySeparatorChar
-if (-not $ArtifactDirectory.StartsWith($testOutputRoot, [StringComparison]::OrdinalIgnoreCase)) {
+$pathComparison = if ((Get-QAPlatform).IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+if (-not $ArtifactDirectory.StartsWith($testOutputRoot, $pathComparison)) {
     throw 'Account cleanup artifacts must be inside output/test_output.'
 }
 if (-not (Test-Path -LiteralPath $ArtifactDirectory -PathType Container)) {
     throw "Account cleanup artifact directory is missing: $ArtifactDirectory"
 }
 if (-not (Test-Path -LiteralPath $DatabaseClientPath -PathType Leaf) -or
-    [IO.Path]::GetFileName($DatabaseClientPath) -notin @('mariadb.exe', 'mysql.exe')) {
-    throw 'DatabaseClientPath must identify an existing mariadb.exe or mysql.exe.'
+    [IO.Path]::GetFileName($DatabaseClientPath) -notin $(if ((Get-QAPlatform).IsWindows) { @('mariadb.exe', 'mysql.exe') } else { @('mariadb', 'mysql') })) {
+    throw 'DatabaseClientPath must identify a compatible client for the current operating system.'
 }
 if (-not (Test-Path Env:DB_PASSWORD)) {
     throw 'DB_PASSWORD is not set for the child database process.'

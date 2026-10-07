@@ -128,3 +128,20 @@ test('a passing Full subset is reported as PARTIAL and never as complete Full QA
   assert.equal(result.status, 'PARTIAL');
   assert.equal(result.completeScope, false);
 });
+
+test('all six profiles preserve initial failures and reject retries or expected-failure overrides', () => {
+  for (const profile of ['smoke', 'regression', 'full', 'smoke-self-healing', 'regression-self-healing', 'full-self-healing']) {
+    const expected = expectedPlaywrightCases({ profile, stage: 'ui' });
+    for (const outcomes of [['failed', 'passed'], ['timedOut', 'passed'], ['passed', 'passed']]) {
+      const report = reportFor(expected);
+      const current = report.suites[0].specs[0].tests[0];
+      current.results = outcomes.map(status => ({ status }));
+      const result = evaluatePlaywrightResults({ report, profile, stage: 'ui', suiteExitCode: 0 });
+      assert.equal(result.status, outcomes[0] === 'passed' ? 'BLOCKED' : 'FAIL');
+      assert.equal(result.retried.length, 1);
+    }
+    const report = reportFor(expected);
+    report.suites[0].specs[0].tests[0].expectedStatus = 'failed';
+    assert.equal(evaluatePlaywrightResults({ report, profile, stage: 'ui', suiteExitCode: 0 }).status, 'BLOCKED');
+  }
+});

@@ -68,6 +68,24 @@ if ($runbookParseFailures.Count -gt 0) {
     throw "PowerShell parser rejected QA runbook examples: $($runbookParseFailures -join ' | ')"
 }
 Import-Module $modulePath -Force
+$currentPlatform = Get-QAPlatform
+$requiredVersion = if ($currentPlatform.IsWindows) { [version]'5.1' } else { [version]'7.0' }
+if ($PSVersionTable.PSVersion -lt $requiredVersion) { throw 'The current platform PowerShell version is unsupported.' }
+$liveRunner = Get-Process -Id $PID -ErrorAction Stop
+$liveMetadata = Get-QAProcessMetadata -ProcessId $PID
+if ($null -eq $liveMetadata -or $liveMetadata.ProcessId -ne $PID -or
+    [Math]::Abs(($liveMetadata.CreationTime - $liveRunner.StartTime).TotalSeconds) -gt 2) {
+    throw 'The native process metadata does not match the current runner.'
+}
+$liveTree = Get-QAOwnedProcessTree -RootProcessId $PID -RootStartedAt $liveRunner.StartTime `
+    -ExpectedRootName $(if ($currentPlatform.IsWindows) { $liveRunner.ProcessName + '.exe' } else { $liveRunner.ProcessName })
+if ($liveTree.Status -ne 'PASS') { throw "Native process inventory failed: $($liveTree.Reason)" }
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try {
+    $listener.Start()
+    $listenerPort = $listener.LocalEndpoint.Port
+    if ($PID -notin @(Get-QAListeningProcessIds -Port $listenerPort)) { throw 'Native listener ownership was not detected.' }
+} finally { $listener.Stop() }
 $accountCleanupScriptPath = Join-Path $ProjectPath 'scripts\qa\Remove-QATestAccounts.ps1'
 $accountCleanupScriptCheck = Test-QAUtf8BomScript -Path $accountCleanupScriptPath
 if ($accountCleanupScriptCheck.Status -ne 'PASS') {
@@ -176,6 +194,7 @@ if ((Get-QANativeVideoEvidence -VideoPath $fixtureVideo).Status -ne 'BLOCKED') {
 $unicodeDirectory = Join-Path $ArtifactDirectory 'PowerShell QA 한글 경로 with spaces'
 New-Item -ItemType Directory -Force -Path $unicodeDirectory | Out-Null
 $clientFixturePath = Join-Path $unicodeDirectory 'mariadb.exe'
+if (-not (Get-QAPlatform).IsWindows) { $clientFixturePath = Join-Path $unicodeDirectory 'mariadb' }
 [System.IO.File]::WriteAllBytes($clientFixturePath, [byte[]]@(0))
 $resolvedFixture = Resolve-QADatabaseClient -ProjectPath $ProjectPath -ClientPath $clientFixturePath
 if ($resolvedFixture -ne $clientFixturePath) { throw 'Explicit MariaDB client path was not preserved.' }
@@ -322,6 +341,9 @@ if (-not $invalidRunDateRejected) { throw 'An impossible fixed report date must 
 
 $validation = [pscustomobject]@{
     Status = 'PASS'
+    Platform = $currentPlatform.Name
+    NativeProcessMetadata = 'PASS'
+    NativeListenerOwnership = 'PASS'
     PowerShellVersion = $PSVersionTable.PSVersion.ToString()
     ModulePath = $modulePath
     ModuleBom = 'EF BB BF'
@@ -394,5 +416,5 @@ $validationPath = Join-Path $unicodeDirectory ("powershell-validation-$RunId.jso
     ($validation | ConvertTo-Json -Depth 10),
     (New-Object System.Text.UTF8Encoding($false))
 )
-Write-Output "PowerShell $($PSVersionTable.PSVersion) BOM/parser/runbook-blocks=$($powerShellBlocks.Count)/한국어/worker-probe/UI gate 검증: PASS"
+Write-Output "PowerShell $($PSVersionTable.PSVersion) BOM/parser/runbook-blocks=$($powerShellBlocks.Count)/Unicode paths/worker-probe/UI gate validation: PASS"
 Write-Output "Validation report: $validationPath"

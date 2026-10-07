@@ -191,7 +191,7 @@ test('only missing Playwright recording bundles trigger installation', async () 
   const oldBrowserPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
   process.env.PLAYWRIGHT_BROWSERS_PATH = 'qa-test-browser-cache';
   const cachePath = path.resolve('qa-test-browser-cache');
-  const exists = async file => file.includes('chromium-1243') && file.includes('chrome-win64') || present;
+  const exists = async file => isFixtureChromium(file) || present;
   try {
     const result = await ensureNativeVideoBundle({ execute, exists });
     assert.equal(result.installed, true);
@@ -200,6 +200,11 @@ test('only missing Playwright recording bundles trigger installation', async () 
     assert.deepEqual(calls[1].args, ['install', 'ffmpeg', '--no-remove', '--no-progress']);
     assert.equal(calls[0].browserCachePath, cachePath);
     assert.equal(calls[1].browserCachePath, cachePath);
+    present = false;
+    calls.length = 0;
+    await assert.rejects(ensureNativeVideoBundle({ execute, exists, allowInstall: false }), /read-only environment inspection/);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].args.includes('--dry-run'));
     calls.length = 0;
     assert.equal((await ensureNativeVideoBundle({ execute, exists: async () => true })).installed, false);
     assert.equal(calls.length, 1);
@@ -214,7 +219,7 @@ test('bundle installation failure and missing post-install binary remain blocked
   const stdout = 'Chrome for Testing 153.0.8010.12 (playwright chromium v1243)\n  Install location: C:/native-cache/chromium-1243\nFFmpeg (playwright ffmpeg v1011)\n  Install location: C:/native-cache/ffmpeg-1011\nWinldd (playwright winldd v1007)\n  Install location: C:/native-cache/winldd-1007\n';
   const oldBrowserPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
   process.env.PLAYWRIGHT_BROWSERS_PATH = 'qa-test-browser-cache';
-  const exists = async file => file.includes('chromium-1243') && file.includes('chrome-win64');
+  const exists = async file => isFixtureChromium(file);
   try {
   for (const code of [1, 0]) {
     await assert.rejects(ensureNativeVideoBundle({ execute: async args => ({ code: args.includes('--dry-run') ? 0 : code, stdout }), exists }), /failed|unavailable/);
@@ -223,5 +228,39 @@ test('bundle installation failure and missing post-install binary remain blocked
   } finally {
     if (oldBrowserPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
     else process.env.PLAYWRIGHT_BROWSERS_PATH = oldBrowserPath;
+  }
+});
+
+function isFixtureChromium(file) {
+  const executable = process.platform === 'win32' ? path.join('chrome-win64', 'chrome.exe')
+    : process.platform === 'darwin' ? path.join('chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium')
+    : path.join('chrome-linux', 'chrome');
+  return file.includes('chromium-1243') && file.endsWith(executable);
+}
+
+test('successful bundle installation cannot pass a failed or incomplete post-install inspection', async () => {
+  const inventory = 'Chromium (playwright chromium v1243)\n  Install location: /qa-fixture/chromium-1243\nFFmpeg (playwright ffmpeg v1011)\n  Install location: /qa-fixture/ffmpeg-1011\nWinldd (playwright winldd v1007)\n  Install location: /qa-fixture/winldd-1007\n';
+  const previousCache = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  process.env.PLAYWRIGHT_BROWSERS_PATH = 'qa-test-browser-cache';
+  try {
+    for (const postInstall of [
+      { code: 1, stdout: inventory }, { code: 0, stdout: 'unexpected inventory' },
+      { code: 0, stdout: inventory, timedOut: true },
+      { code: 0, stdout: inventory, signal: 'SIGTERM' },
+      { code: 0, stdout: inventory, spawnError: 'fixture failure' },
+      { code: 0, stdout: inventory.split('Winldd')[0] }
+    ]) {
+      let installed = false;
+      await assert.rejects(ensureNativeVideoBundle({
+        execute: async args => {
+          if (!args.includes('--dry-run')) { installed = true; return { code: 0, stdout: '' }; }
+          return installed ? postInstall : { code: 0, stdout: inventory };
+        },
+        exists: async file => isFixtureChromium(file) || installed
+      }), /post-install inspection failed/);
+    }
+  } finally {
+    if (previousCache === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+    else process.env.PLAYWRIGHT_BROWSERS_PATH = previousCache;
   }
 });

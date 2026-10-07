@@ -69,16 +69,19 @@ test('phase rendering immediately replaces the old countdown while its interval 
     });
     const common = { roomId: 7, gameId: 'timer-game', gameNumber: 1, players: [] };
     ui.renderGameState({ ...common, phase: 'DAY_DISCUSSION', phaseSequence: 3, stateVersion: 1, phaseEndsAt: now + 1_000 });
-    assert.equal(timer.textContent, '1초');
+    assert.equal(timer.textContent, '00:01');
+    assert.equal(timer.getAttribute('aria-label'), '남은 시간 1초');
     ui.renderGameState({ ...common, phase: 'NOMINATION_VOTE', phaseSequence: 4, stateVersion: 2, phaseEndsAt: now + 20_000 });
     assert.equal(phase.textContent, '지목 투표');
-    assert.equal(timer.textContent, '20초');
+    assert.equal(timer.textContent, '00:20');
+    assert.equal(timer.getAttribute('aria-label'), '남은 시간 20초');
     assert.equal(intervals.length, 1);
     // A rejected older payload must not restore the previous phase or deadline.
     ui.renderGameState({ ...common, phase: 'DAY_DISCUSSION', phaseSequence: 3, stateVersion: 1, phaseEndsAt: now + 1_000 });
-    assert.equal(timer.textContent, '20초');
+    assert.equal(timer.textContent, '00:20');
     ui.renderGameState({ ...common, phase: 'NOMINATION_VOTE', phaseSequence: 4, stateVersion: 3, phaseEndsAt: now + 18_000 });
-    assert.equal(timer.textContent, '18초');
+    assert.equal(timer.textContent, '00:18');
+    assert.equal(timer.getAttribute('aria-label'), '남은 시간 18초');
     assert.equal(intervals.length, 1);
   } finally { dom.window.close(); }
 });
@@ -297,7 +300,8 @@ test('player cards select game targets and allow private role memos throughout a
       new dom.window.Event('submit', { bubbles: true, cancelable: true })
     );
     assert.deepEqual(JSON.parse(dom.window.localStorage.getItem('mafiagame:room-memos:7:10')), { 11: 'MAFIA' });
-    assert.equal(memoCard.querySelector('.memo-badge').textContent, '내 추정 · 마피아');
+    assert.equal(memoCard.querySelector('.memo-badge').textContent, '추정 마피아');
+    assert.equal(memoCard.querySelector('.memo-badge').getAttribute('aria-label'), '내 추정 · 마피아');
 
     socket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
       JSON.stringify({ roomId: 7, phase: 'FINAL_DEFENSE',
@@ -482,7 +486,8 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
 
     assert.equal(dom.window.document.querySelector('#roomReadySummary').textContent, '준비 1/2명');
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, true);
-    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 대기 중');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host .member-caption').textContent, '방장 · 나');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '대기 중');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'waiting');
     assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '채팅');
     assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '전체 채널');
@@ -498,7 +503,7 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
     assert.equal(dom.window.document.querySelector('#roomReadySummary').hidden, true);
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 2명');
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, false);
-    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 생존');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '생존');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'alive');
     assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '읽기 전용');
     assert.equal(dom.window.document.querySelector('#chatPermissionNotice').textContent,
@@ -514,7 +519,7 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
       { userId: 11, nickname: 'bob', alive: true }
     ]);
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 1명');
-    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 사망');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '사망');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'dead');
     assert.equal(dom.window.document.querySelector('#chatChannel').value, 'DEAD');
     assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '사망자 채널');
@@ -2201,8 +2206,9 @@ test('chat renders incoming content as text instead of HTML', () => {
     ));
 
     const bubble = dom.window.document.querySelector('.chat-message-bubble');
-    assert.equal(bubble.textContent, '<img src=x onerror=alert(1)>');
-    assert.equal(bubble.querySelector('img'), null);
+    const messageText = bubble.querySelector('.chat-message-text');
+    assert.equal(messageText.textContent, '<img src=x onerror=alert(1)>');
+    assert.equal(messageText.querySelector('img'), null);
 
     for (let index = 0; index < 205; index += 1) {
       socket.receive(createFrame(
@@ -2295,7 +2301,7 @@ test('chat renders system phase guidance as a distinct message', () => {
     assert.equal(message.classList.contains('channel-system'), true);
     assert.equal(message.querySelector('.chat-message-sender').textContent, '게임 안내');
     assert.equal(
-      message.querySelector('.chat-message-bubble').textContent,
+      message.querySelector('.chat-message-text').textContent,
       '【낮 토론 안내】 낮이 시작되었습니다. 지목 투표를 준비하세요.'
     );
   } finally {

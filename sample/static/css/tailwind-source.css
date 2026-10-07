@@ -13,7 +13,7 @@
 /* PDF participant cards and compact channel caption. */
 
 /* PDF room layout. The state and channel styling in room-detail.css remains active. */
-body[data-room-id] .room-workspace-layout { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 24px; }
+body[data-room-id] .room-workspace-layout { grid-template-columns: minmax(0, var(--room-left-width, 48%)) 8px minmax(300px, 1fr); gap: 12px; }
 body[data-room-id] .room-identity { margin-top: 0; }
 body[data-room-id] .room-identity h1 { font-size: 30px; }
 body[data-room-id] .room-title-row { flex-wrap: wrap; }
@@ -133,10 +133,17 @@ body[data-room-id].night-phase header nav { background: var(--room-surface); }
   .dropdown-menu.show { display: block; }
   .dropdown-item { @apply flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-mafia-canvas; }
   .dropdown-divider { @apply my-2 border-mafia-line; }
-  .user-menu-toggle { @apply flex items-center gap-2 rounded-full px-2 py-1; }
+  .user-menu-toggle { @apply flex shrink-0 items-center gap-2 rounded-full border border-transparent px-2 py-1 text-left whitespace-nowrap text-mafia-ink transition-colors; }
+  .user-menu-toggle:hover, .user-menu-toggle:focus-visible, .user-menu-toggle.show { @apply border-mafia-line bg-white text-mafia-ink; }
+  .user-menu-toggle::after { display: inline-block; margin-left: .5rem; vertical-align: .15em; content: ''; border-top: .3em solid; border-right: .3em solid transparent; border-bottom: 0; border-left: .3em solid transparent; }
   .user-avatar-sm { @apply grid h-8 w-8 shrink-0 place-items-center rounded-full bg-mafia-coral text-xs font-bold text-white; }
-  .user-menu-name { @apply block text-xs font-bold; }
-  .user-menu-level { @apply text-xs text-mafia-muted; }
+  .user-menu-name { @apply block max-w-[120px] overflow-hidden text-ellipsis whitespace-nowrap text-xs font-bold; }
+  .user-menu-level { @apply text-xs text-mafia-coral; font-family: 'DM Mono', monospace; letter-spacing: .4px; }
+  .user-menu-dropdown { @apply mt-2 min-w-[220px] rounded-[14px] border border-mafia-line shadow-dialog; }
+  .user-menu-item { @apply text-mafia-ink; }
+  .user-menu-item:hover, .user-menu-item:focus { @apply bg-[#fff3f1] text-mafia-ink; }
+  .user-menu-icon { @apply inline-grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-[#fff0ee] text-xs font-bold text-mafia-coral; }
+  .user-menu-logout, .user-menu-logout:hover, .user-menu-logout:focus { color: #9a4d45; }
   .toast { @apply fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-mafia-navy px-5 py-3 text-sm text-white; }
   .toast:not(.show) { display: none; }
   .patch-notes-header { @apply bg-white text-mafia-ink; }

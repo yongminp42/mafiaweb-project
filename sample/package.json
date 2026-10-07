@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node prepare-templates.mjs && tailwindcss -c tailwind.config.cjs -i static/css/tailwind-source.css -o static/css/tailwind.css --minify"
+    "build": "node prepare-templates.mjs && tailwindcss -c tailwind.config.cjs -i static/css/tailwind-source.css -o static/css/tailwind.css --minify",
+    "sync-to-main": "node sync-to-main.mjs",
+    "sync-check": "node sync-to-main.mjs --check"
   },
   "devDependencies": {
     "tailwindcss": "3.4.19"

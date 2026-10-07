@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-test('E2E scopes and the three QA profiles are isolated', async () => {
+test('E2E scopes and the six QA profiles are isolated', async () => {
   const previousProfile = process.env.E2E_PROFILE;
   const previousRoomLayoutMode = process.env.ROOM_LAYOUT_MODE;
   const previousRunId = process.env.E2E_RUN_ID;
@@ -98,7 +98,8 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(preflightSection, /--skip-ssl/);
   assert.match(preflightSection, /MYSQL_PWD/);
   assert.match(runbook, /\$projectPath = \(Resolve-Path -LiteralPath '\.'\)\.Path/);
-  assert.match(runbook, /requiredProjectFiles = @\('gradlew\.bat', 'build\.gradle'/);
+  assert.match(runbook, /requiredProjectFiles = @\(\$qaGradleWrapperName, 'build\.gradle'/);
+  assert.match(runbook, /\$qaGradleWrapperName = if \(\$qaWindows\) \{ 'gradlew\.bat' \} else \{ 'gradlew' \}/);
   assert.match(runbook, /Set-Location -LiteralPath \$projectPath/);
   assert.match(runbook, /\$env:E2E_OUTPUT_DATE = \$testOutputDate/);
   assert.match(outputPathSource, /process\.env\.E2E_OUTPUT_DATE/);
@@ -140,7 +141,9 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(runbook, /if \(\$e2eEnabled -and -not \$qaStopAfterTestFailure -and\s+\$javaProcessTrackingPreflightStatus -eq 'PASS'/);
   assert.match(runbook, /\$canStartUiSuite = \$e2eEnabled -and -not \$qaStopAfterTestFailure/);
   assert.match(runbook, /If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID`/);
-  assert.match(runbook, /If the main application source is defective, do not modify `src\/main\/\*\*` or start later tests/);
+  assert.match(runbook, /For standard profiles 1-3: If the main application source is defective, do not modify `src\/main\/\*\*` or start later tests/);
+  assert.match(runbook, /For self-healing profiles 4-6, finish this attempt's cleanup and report/);
+  assert.match(runbook, /every source, test, or QA-script repair must follow the dedicated self-healing decision/);
   assert.doesNotMatch(runbook, /Record every failure and continue independently executable stages/);
   assert.match(runbook, /qa-stage-results\.json/);
   assert.match(runbook, /qa-failures\.json/);
@@ -159,6 +162,12 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.doesNotMatch(runbook, /Read-Host 'Start this QA scenario now\?/,
     'Selecting or explicitly naming a profile is sufficient to proceed.');
   const profileSetupSection = runbook.slice(profileDefaultsStart, runbook.indexOf('## 0. Environment Preflight'));
+  assert.match(profileSetupSection, /smoke-self-healing.*regression-self-healing.*full-self-healing/);
+  assert.match(profileSetupSection, /\$qaBaseProfile = \[string\]\$selectedProfileDefaults\.baseProfile/);
+  assert.match(profileSetupSection, /\$applicationSourceModificationAllowed = \$selfHealingEnabled/);
+  assert.match(profileSetupSection, /\$maxSourceRepairAttempts = \[int\]\$selectedProfileDefaults\.maxRepairAttempts/);
+  assert.match(profileSetupSection, /\$qaSelfHealingOutputDate = \$testOutputDate/);
+  assert.match(runbook, /### 6\.2 Self-Healing Continuation \(Choices 4-6\)/);
   assert.match(profileSetupSection, /PLAYER_COUNTS repeats/);
   assert.match(profileSetupSection, /outside the \$e2eProfile profile/);
   assert.match(profileSetupSection, /A complete Full QA run requires PLAYER_COUNTS/);
@@ -174,7 +183,8 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.ok(coreSuiteExitIndex < videoGateIndex && videoGateIndex < uiSuiteStartIndex,
     'PowerShell must validate finalized core WEBM evidence before the UI suite starts.');
   assert.match(runbook, /same read-only probe in an authorized execution context/);
-  assert.match(runbook, /netstat\.exe -ano/);
+  assert.match(qaCommonModule, /netstat\.exe -ano/);
+  assert.match(qaCommonModule, /\/proc\/net\/tcp/);
   assert.match(preflightSection, /Import-Module \$qaCommonModulePath -Force/);
   assert.match(preflightSection, /Test-QAUtf8BomScript -Path/);
   assert.match(preflightSection, /Invoke-QAWorkerProbe `\s+-ProjectPath \$projectPath/);
@@ -235,10 +245,10 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(packageJson.scripts['test:js'], /--test-reporter=tap/);
   assert.equal(new Set(javascriptTestFiles).size, javascriptTestFiles.length,
     'The package test command must not list a JavaScript suite more than once.');
-  assert.match(jsRunbookSection, /npm\.cmd --silent run test:js/);
+  assert.match(jsRunbookSection, /& \$qaNpmCommand --silent run test:js/);
   assert.doesNotMatch(jsRunbookSection, /(?:test\/js|src\/test\/js)\/[^\s`]+\.m?js/);
   assert.match(jsRunbookSection, /optimized lobby room-card flow/i);
-  assert.match(jsRunbookSection, /used by all three QA profiles/);
+  assert.match(jsRunbookSection, /used by all six QA profiles/);
   for (const file of javascriptTestFiles) {
     assert.ok(file.endsWith('.js') || file.endsWith('.mjs'), `${file} must be a JavaScript test path.`);
   }
@@ -420,6 +430,9 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
       delete process.env.E2E_RUN_ID;
       const profile = await import(`../e2e/e2e-profile.js?qa-profile=${expected.name}`);
       assert.equal(profile.E2E_PROFILE, expected.name);
+      assert.equal(profile.BASE_E2E_PROFILE, profileConfiguration.profiles[expected.name].baseProfile);
+      assert.deepEqual(profile.representativeItems([1, 2, 3]),
+        profile.BASE_E2E_PROFILE === 'full' ? [1, 2, 3] : [1, 2]);
       assert.deepEqual(profile.parseConfiguredPlayerCounts(), expected.counts);
       assert.deepEqual(profile.PROFILE_CONFIG.replayPlayerCounts, expected.replay);
       assert.equal(profile.PROFILE_CONFIG.uiCapacity, expected.capacity);
@@ -526,7 +539,9 @@ test('game QA profiles share orphan-safe server startup and cleanup', async () =
   assert.match(lifecycle, /Use `test\/e2e\/qa-profiles\.json` for profile-specific counts, timing, screenshots,/);
   assert.match(lifecycle, /server-startup-events\.jsonl/);
   assert.match(lifecycle, /Write-QAServerStartupDiagnostic -Event 'health-poll'/);
-  assert.match(lifecycle, /-PassThru\s*\n\s*\$startedServer = \$true/);
+  assert.match(lifecycle, /-RedirectStandardError \$startupStderrPath\s*\n\s*\$startedServer = \$true/);
+  assert.match(lifecycle, /Start-Process @qaServerStartOptions/);
+  assert.match(qaCommonModule, /PassThru = \$true/);
   assert.match(lifecycle, /\$startedServer = \$true[\s\S]*?\$launcherStartTime = \$appProcess\.StartTime/);
   assert.match(lifecycle, /Get-QAObservedServerProcessStatus/);
   assert.match(lifecycle, /remainingOwnedProcessIds/);
@@ -576,8 +591,8 @@ test('game QA profiles share orphan-safe server startup and cleanup', async () =
   const uiInvocation = lifecycle.slice(uiStart, cleanupStart);
   const launcherCleanup = lifecycle.slice(cleanupStart, cleanupWaitStart);
   for (const [name, invocation, command] of [
-    ['Core', coreInvocation, /npm\.cmd run test:e2e/],
-    ['UI', uiInvocation, /npm\.cmd run test:e2e:ui/],
+    ['Core', coreInvocation, /& \$qaNpmCommand run test:e2e/],
+    ['UI', uiInvocation, /& \$qaNpmCommand run test:e2e:ui/],
     ['launcher cleanup', launcherCleanup, /\$launcherTreeOutput = @\(& taskkill\.exe/]
   ]) {
     assert.match(invocation, /\$savedNativeErrorActionPreference = \$ErrorActionPreference/,
@@ -611,7 +626,8 @@ test('all QA profiles gate release coverage on current Java and JavaScript artif
   assert.match(preflight, /java-process-preflight\.json/);
   assert.match(runbook.slice(javaStart, javascriptStart), /-PreflightProcessId \$javaProcessTrackingPreflightProcessId/);
   assert.match(javaRunner, /Java process-tree preflight belongs to a different PowerShell process instance/);
-  assert.match(javaRunner, /Get-CimInstance Win32_Process -Filter "ProcessId = \$PID"/);
+  assert.match(javaRunner, /Get-QAProcessInventory -ProcessId \$PID/);
+  assert.match(javaRunner, /Get-QAGradleLaunch/);
   assert.match(javaRunner, /failFast = true/);
   const coverage = runbook.slice(coverageStart, coverageEnd);
 
