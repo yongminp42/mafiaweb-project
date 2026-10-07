@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono&amp;family=Noto+Sans+KR:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
-  
-  
+
+
   <style>
     [hidden] { display: none !important; }
     input[aria-invalid="true"] { border-color: #fb7185 !important; }
@@ -23,12 +23,12 @@
       }
     }
   </style>
-<link rel="stylesheet" href="/css/tailwind.css"></head>
+<link rel="stylesheet" th:href="@{/css/tailwind.css}"></head>
 <body class="min-h-screen bg-[#f6f7f9] font-sans text-mafia-ink antialiased">
   <!-- Static sample: form submission is disabled. The live template supplies the Spring Security CSRF token. -->
   <main class="flex min-h-screen flex-col lg:flex-row">
     <section class="relative hidden min-h-screen w-full flex-col justify-between overflow-hidden bg-[#eaf1f6] px-7 py-7 sm:px-10 sm:py-9 lg:flex lg:w-[43.333%] lg:px-12 lg:py-10 xl:px-16 xl:py-12" aria-labelledby="brand-story-title">
-      <a class="relative z-10 inline-flex w-fit items-center gap-2.5" href="/rooms" aria-label="MAFIAGAME 로비로 이동">
+      <a class="relative z-10 inline-flex w-fit items-center gap-2.5" th:href="@{/rooms}" aria-label="MAFIAGAME 로비로 이동">
         <span class="h-7 w-1.5 rounded-sm bg-mafia-coral" aria-hidden="true"></span>
         <span class="font-mono text-[17px] font-bold tracking-[-1px] text-mafia-ink">MAFIA<span class="text-mafia-coral">GAME</span></span>
       </a>
@@ -55,11 +55,11 @@
 
     <section class="relative flex min-h-[620px] flex-1 flex-col bg-white px-6 py-8 sm:px-10 lg:min-h-screen lg:px-14 lg:py-10 xl:px-24 xl:py-12" aria-labelledby="login-title">
       <nav class="flex items-center justify-between lg:justify-end" aria-label="인증 메뉴">
-        <a class="inline-flex items-center gap-2.5 lg:hidden" href="/rooms" aria-label="MAFIAGAME 로비로 이동">
+        <a class="inline-flex items-center gap-2.5 lg:hidden" th:href="@{/rooms}" aria-label="MAFIAGAME 로비로 이동">
           <span class="h-7 w-1.5 rounded-sm bg-mafia-coral" aria-hidden="true"></span>
           <span class="font-mono text-[17px] font-bold tracking-[-1px] text-mafia-ink">MAFIA<span class="text-mafia-coral">GAME</span></span>
         </a>
-        <a class="text-xs leading-5 text-mafia-muted transition hover:text-mafia-ink focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-mafia-coral" href="/rooms">로비로 돌아가기 <span aria-hidden="true">↗</span></a>
+        <a class="text-xs leading-5 text-mafia-muted transition hover:text-mafia-ink focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-mafia-coral" th:href="@{/rooms}">로비로 돌아가기 <span aria-hidden="true">↗</span></a>
       </nav>
 
       <div class="my-auto flex w-full justify-center py-8 lg:my-0 lg:mt-[78px] lg:justify-start lg:py-0">
@@ -100,7 +100,7 @@
           </form>
 
           <div class="my-6 h-px w-full bg-zinc-200" aria-hidden="true"></div>
-          <p class="text-xs leading-5 text-mafia-muted">아직 계정이 없으신가요? <a class="ml-1 font-bold text-mafia-coral transition hover:text-[#df4d40] focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mafia-coral" href="/signup">회원가입 <span aria-hidden="true">→</span></a></p>
+          <p class="text-xs leading-5 text-mafia-muted">아직 계정이 없으신가요? <a class="ml-1 font-bold text-mafia-coral transition hover:text-[#df4d40] focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mafia-coral" th:href="@{/signup}">회원가입 <span aria-hidden="true">→</span></a></p>
         </div>
       </div>
 
@@ -122,12 +122,12 @@
     const password = document.getElementById('password');
     const email = document.getElementById('email');
     if (notice.has('error')) {
-      
+
       email.setAttribute('aria-invalid', 'true');
       document.getElementById('login-email-error').hidden = false;
-      
+
     } else if (notice.has('signup')) {
-      
+
     }
     const passwordToggle = document.getElementById('password-toggle');
     passwordToggle.addEventListener('click', () => {

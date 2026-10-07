@@ -167,7 +167,7 @@ async function inspectCache(cachePath, attempt, exists) {
   };
 }
 
-export async function ensureNativeVideoBundle({ execute = runCLI, exists = file => stat(file).then(info => info.isFile() && info.size > 0, () => false) } = {}) {
+export async function ensureNativeVideoBundle({ execute = runCLI, exists = file => stat(file).then(info => info.isFile() && info.size > 0, () => false), allowInstall = true } = {}) {
   const evidence = {
     attempts: [],
     cacheCandidates: browserCacheCandidates().map(value => value ?? 'Playwright default'),
@@ -214,15 +214,23 @@ export async function ensureNativeVideoBundle({ execute = runCLI, exists = file 
     let installed = false;
     let installExitCode = null;
     if (evidence.missingPaths.length > 0) {
+      if (!allowInstall) throw new Error('Playwright native recording bundles are missing; read-only environment inspection does not install them.');
       const result = await attempt(['install', 'ffmpeg', '--no-remove', '--no-progress'], selectedCache);
       installExitCode = result.code;
       if (result.code !== 0 || result.timedOut || result.signal || result.spawnError) {
         const afterFailure = await inspectCache(selectedCache, attempt, exists);
-        evidence.missingPaths = afterFailure.missingPaths;
+        // A failed inspection cannot establish that previously missing files appeared.
+        if (afterFailure.inventory?.FFmpeg) evidence.missingPaths = afterFailure.missingPaths;
         throw new Error('Playwright native recording bundle installation failed. No recording fallback is permitted.');
       }
       installed = true;
       const afterInstall = await inspectCache(selectedCache, attempt, exists);
+      if (afterInstall.result.code !== 0 || afterInstall.result.timedOut || afterInstall.result.signal ||
+          afterInstall.result.spawnError || !afterInstall.inventory?.Chromium || !afterInstall.inventory?.FFmpeg ||
+          !afterInstall.browserExecutablePath ||
+          evidence.components.some(name => !afterInstall.inventory[name])) {
+        throw new Error('Playwright recording bundle post-install inspection failed or returned incomplete inventory.');
+      }
       evidence.components = Object.keys(afterInstall.inventory ?? {}).filter(name => name === 'FFmpeg' || name === 'Winldd');
       evidence.paths = afterInstall.files;
       evidence.missingPaths = afterInstall.missingPaths;
