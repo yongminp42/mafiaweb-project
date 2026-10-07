@@ -1,0 +1,39 @@
+{
+  "banner": 111.1875,
+  "bubbles": [
+    {
+      "background": "rgb(244, 245, 247)",
+      "color": "rgb(117, 128, 149)",
+      "scroll": 234,
+      "width": 234
+    },
+    {
+      "background": "rgb(244, 245, 247)",
+      "color": "rgb(117, 128, 149)",
+      "scroll": 280,
+      "width": 280
+    }
+  ],
+  "chat": 490,
+  "composer": [
+    {
+      "tag": "SELECT",
+      "width": 92,
+      "y": 402.1875
+    },
+    {
+      "tag": "INPUT",
+      "width": 164.90625,
+      "y": 402.1875
+    },
+    {
+      "tag": "BUTTON",
+      "width": 42.09375,
+      "y": 402.1875
+    }
+  ],
+  "night": false,
+  "phase": "낮",
+  "scroll": 375,
+  "width": 390
+}

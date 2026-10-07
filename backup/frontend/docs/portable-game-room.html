@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>MAFIAGAME · 게임방</title>
+<style>
+#room-inline-actions .app{--bg:light-dark(#f4f5f8,#11151e);--surface:light-dark(#fff,#1b2230);--ink:light-dark(#243046,#edf1f9);--muted:light-dark(#637086,#aeb9cc);--line:light-dark(#e0e5ee,#354056);--soft:light-dark(#eef1f6,#263044);--coral:light-dark(#d84637,#ff8879);--coral-soft:light-dark(#fff0ec,#3f292b);--green:light-dark(#25734e,#8ed8b2);background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,'Malgun Gothic',sans-serif;border-radius:16px;overflow:hidden}
+#room-inline-actions .app *{box-sizing:border-box}#room-inline-actions .app button,#room-inline-actions .app input{font:inherit}#room-inline-actions .app button{border:1px solid var(--line);border-radius:9px;padding:9px 13px;color:var(--ink);background:var(--surface)}#room-inline-actions .app button:disabled{opacity:.55;cursor:default}#room-inline-actions .app button.primary{background:var(--coral);color:light-dark(#fff,#19151a);border-color:var(--coral);font-weight:600}
+#room-inline-actions .chrome{padding:16px 22px;background:var(--surface);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}#room-inline-actions .brand{font-weight:700;letter-spacing:1px}#room-inline-actions .brand span{color:var(--coral)}#room-inline-actions .app p,#room-inline-actions .app h2,#room-inline-actions .app h3{margin:0}#room-inline-actions .app h2{font-size:22px}#room-inline-actions .app h3{font-size:15px}#room-inline-actions .muted{font-size:12px;color:var(--muted)}
+#room-inline-actions .content{padding:22px}#room-inline-actions .heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}#room-inline-actions .status-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 20px;font-size:13px}#room-inline-actions .status-line strong{color:var(--coral)}#room-inline-actions .time{margin-left:auto;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+#room-inline-actions .layout{display:grid;grid-template-columns:minmax(0,var(--left,40%)) minmax(0,1fr);gap:16px;align-items:stretch}#room-inline-actions .panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;min-width:0}#room-inline-actions .panel-head{padding:16px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}#room-inline-actions .role{padding:4px 8px;border-radius:6px;background:var(--soft);font-size:12px}
+#room-inline-actions .players{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:16px}#room-inline-actions .app .person{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;padding:12px 6px;min-width:0;background:var(--surface)}#room-inline-actions .avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--soft);font-weight:600}#room-inline-actions .person b{font-size:13px}#room-inline-actions .person small{font-size:11px;color:var(--muted)}#room-inline-actions .person small.ready{color:var(--green)}#room-inline-actions .app .person[aria-pressed="true"]{border:2px solid var(--coral);padding:11px 5px;background:var(--coral-soft)}#room-inline-actions .app .empty{border-style:dashed;color:var(--muted)}
+#room-inline-actions .action-strip{padding:16px;border-top:1px solid var(--line)}#room-inline-actions .action-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}#room-inline-actions .action-strip button{flex-shrink:0}#room-inline-actions .feedback{min-height:20px;margin-top:7px!important;font-size:12px;color:var(--green)}#room-inline-actions .role-detail{padding:10px 16px;border-bottom:1px solid var(--line);font-size:12px}#room-inline-actions .role-detail summary{cursor:default}
+#room-inline-actions .chat{display:flex;flex-direction:column}#room-inline-actions .connected{font-size:12px;color:var(--green)}#room-inline-actions .messages{padding:20px;flex:1;display:flex;flex-direction:column;gap:18px;min-height:330px}#room-inline-actions .system{font-size:12px;text-align:center;color:var(--muted)}#room-inline-actions .bubble{background:var(--soft);padding:10px 13px;border-radius:0 10px 10px 10px;margin-top:5px!important;overflow-wrap:anywhere}#room-inline-actions .message{max-width:90%}#room-inline-actions .mine{align-self:flex-end}#room-inline-actions .mine .bubble{background:var(--coral-soft);border-radius:10px 0 10px 10px}#room-inline-actions .chat-bottom{padding:16px;border-top:1px solid var(--line)}#room-inline-actions .composer{display:flex;gap:8px;margin-bottom:7px}#room-inline-actions .composer input{width:100%;min-width:0;padding:10px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+@media(max-width:650px){#room-inline-actions .layout{grid-template-columns:1fr}#room-inline-actions .content{padding:14px}#room-inline-actions .time{margin-left:0}#room-inline-actions .app button{min-height:44px}#room-inline-actions .composer input{font-size:16px}}
+#room-inline-actions .channel-picker{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+#room-inline-actions .channel-picker select{font:inherit;font-size:14px;min-height:40px;padding:7px 28px 7px 10px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;max-width:100%}
+#room-inline-actions .composer input:disabled{background:var(--soft)}
+#room-inline-actions .composer{flex-wrap:wrap;align-items:center}
+#room-inline-actions .composer>input{flex:1 1 150px;width:auto}
+#room-inline-actions .channel-picker{flex:0 1 auto}
+#room-inline-actions .person{border:1px solid var(--line);border-radius:9px}
+#room-inline-actions .person.selected{border:2px solid var(--coral);padding:11px 5px;background:var(--coral-soft)}
+#room-inline-actions .app .target{display:flex;flex-direction:column;align-items:center;gap:5px;width:100%;padding:0;border:0;background:transparent}
+#room-inline-actions .app .target:disabled{opacity:1}
+#room-inline-actions .memo{width:100%;text-align:left;font-size:11px;color:var(--muted);margin-top:4px}
+#room-inline-actions .memo input{width:100%;min-width:0;margin-top:3px;border:1px solid var(--line);border-radius:6px;padding:6px;background:var(--surface);color:var(--ink);font:inherit;font-size:12px}
+#room-inline-actions .memo-note{padding:0;margin-top:3px!important;font-size:12px;color:var(--muted)}
+#room-inline-actions .players{grid-template-columns:repeat(2,minmax(0,1fr))}
+#room-inline-actions .app .target{flex-direction:row;text-align:left;gap:7px}
+#room-inline-actions .target .avatar{flex-shrink:0;width:30px;height:30px}
+#room-inline-actions .target b{flex:1;min-width:0;overflow-wrap:anywhere}
+#room-inline-actions .target small{flex-shrink:0;padding:3px 5px;background:var(--soft);border-radius:6px}
+#room-inline-actions .memo{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-top:5px}
+#room-inline-actions .memo input{min-width:0;width:100%;margin-top:0}
+#room-inline-actions .role-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#room-inline-actions .app .role-tools button{padding:6px 9px;font-size:12px}
+#room-inline-actions .role-modal{width:calc(100% - 32px);max-width:400px;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);font:inherit}
+#room-inline-actions .role-modal::backdrop{background:light-dark(#20273888,#00000099)}
+#room-inline-actions .modal-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+#room-inline-actions .role-modal p{line-height:1.8}
+#room-inline-actions .modal-foot{margin-top:18px;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+#room-inline-actions .memo-badge{width:100%;padding:5px 7px;border-radius:6px;background:var(--soft);text-align:left;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+#room-inline-actions .app button.memo-badge{width:100%;padding:7px;background:var(--soft);text-align:left;color:var(--ink);font-size:12px;min-height:36px}
+#room-inline-actions .memo-field{display:flex;flex-direction:column;gap:6px;margin:14px 0;font-size:13px}
+#room-inline-actions .memo-field select,#room-inline-actions .memo-field input{width:100%;min-height:42px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface);color:var(--ink);font:inherit}
+#room-inline-actions .memo-field[hidden]{display:none}
+#room-inline-actions .modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+#room-inline-actions .chrome{background:var(--surface);border-bottom:1px solid var(--line);align-items:center;position:relative;overflow:visible}
+#room-inline-actions .brand{display:flex;align-items:center;gap:8px;font:700 17px monospace;letter-spacing:-1px;color:var(--ink)}
+#room-inline-actions .brand .brand-mark{display:grid;place-items:center;width:29px;height:29px;border-radius:8px;background:light-dark(#f45d4d,#ff8879);color:light-dark(#fff,#19151a);font-size:16px}
+#room-inline-actions .brand .brand-word{color:var(--ink)}
+#room-inline-actions .brand .brand-word span{color:light-dark(#f45d4d,#ff8879)}
+#room-inline-actions .account{position:relative;flex-shrink:0}
+#room-inline-actions .app .account-toggle{display:flex;align-items:center;gap:9px;border:1px solid transparent;border-radius:999px;background:transparent;padding:4px 8px}
+#room-inline-actions .app .account-toggle:hover,#room-inline-actions .app .account-toggle[aria-expanded="true"]{border-color:var(--line);background:var(--surface)}
+#room-inline-actions .account-avatar{display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;border-radius:50%;background:light-dark(#f45d4d,#ff8879);color:light-dark(#fff,#19151a);font-weight:700;font-size:13px}
+#room-inline-actions .account-info{display:flex;flex-direction:column;text-align:left}
+#room-inline-actions .account-name{font-size:12px;font-weight:600}
+#room-inline-actions .account-level{font:11px monospace;color:var(--coral)}
+#room-inline-actions .account-chevron{font-size:12px;color:var(--muted)}
+#room-inline-actions .account-dropdown{position:absolute;right:0;top:calc(100% + 8px);width:220px;max-width:calc(100vw - 32px);border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);padding:8px;box-shadow:0 14px 35px light-dark(#1a1e2822,#00000055);z-index:20}
+#room-inline-actions .account-dropdown[hidden]{display:none}
+#room-inline-actions .account-summary{padding:10px 14px;display:flex;flex-direction:column;gap:3px}
+#room-inline-actions .account-summary small{font-size:11px;color:var(--muted);letter-spacing:.5px}
+#room-inline-actions .account-divider{height:1px;background:var(--line);margin:8px 0}
+#room-inline-actions .app .account-item{width:100%;display:flex;align-items:center;gap:10px;border:0;border-radius:9px;padding:9px 12px;font-size:13px;text-align:left}
+#room-inline-actions .app .account-item:hover{background:var(--coral-soft)}
+#room-inline-actions .account-icon{width:22px;height:22px;display:grid;place-items:center;border-radius:7px;background:var(--coral-soft);color:var(--coral)}
+#room-inline-actions .app .back-link{margin-bottom:16px;padding:6px 10px;font-size:12px;background:var(--surface)}
+@media(max-width:400px){#room-inline-actions .account-info{display:none}#room-inline-actions .chrome{padding:14px}}
+#room-inline-actions .action-strip,#room-inline-actions .chat-bottom{padding:10px 12px}
+#room-inline-actions .composer{margin-bottom:0}
+#room-inline-actions .action-strip button{padding:7px 11px}
+#room-inline-actions .feedback{min-height:0;margin-top:5px!important}
+#room-inline-actions .feedback:empty,#room-inline-actions #inline-channel-help:empty{display:none}
+#room-inline-actions #inline-channel-help:not(:empty){margin-top:6px}
+#room-inline-actions .phase-guide{padding:10px 16px;border-bottom:1px solid var(--line)}
+#room-inline-actions .phase-guide b{font-size:13px}
+#room-inline-actions .action-row{justify-content:flex-end}
+#room-inline-actions .action-strip:has(#inline-action[hidden]):has(.feedback:empty){display:none}
+#room-inline-actions .participant-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+#room-inline-actions .participant-title .memo-note{margin-top:0!important;font-size:11px}
+#room-inline-actions .participant-title .memo-note:empty{display:none}
+#room-inline-actions .panel-head{min-height:56px;padding:8px 14px}
+#room-inline-actions .phase-guide{padding:7px 14px}
+#room-inline-actions .app .person:disabled{opacity:1}
+#room-inline-actions .person .memo-badge{display:block;border:0;border-radius:6px}
+#room-inline-actions #inline-role-modal{max-width:760px;padding:0;max-height:calc(100% - 32px);overflow:auto}
+#room-inline-actions #inline-role-modal .modal-heading{padding:18px 20px;border-bottom:1px solid var(--line);margin-bottom:0}
+#room-inline-actions .guide-eyebrow{font:12px monospace;color:var(--coral);margin-bottom:4px!important}
+#room-inline-actions .guide-body{padding:20px;font-size:13px}
+#room-inline-actions .guide-body h3{margin-bottom:8px}
+#room-inline-actions .guide-rules,#room-inline-actions .guide-composition{padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--soft);margin-bottom:20px}
+#room-inline-actions .guide-body ul,#room-inline-actions .guide-body ol{padding-left:20px}
+#room-inline-actions .guide-body li{margin-bottom:7px}
+#room-inline-actions .guide-composition-heading{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#room-inline-actions .guide-role-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+#room-inline-actions .guide-role-counts>div{display:flex;justify-content:space-between;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+#room-inline-actions .guide-columns{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px}
+#room-inline-actions .guide-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#room-inline-actions .guide-roles article{padding:10px;border:1px solid var(--line);border-radius:8px}
+#room-inline-actions .guide-roles article>div{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+#room-inline-actions .guide-footer{padding:12px 20px;border-top:1px solid var(--line);text-align:right}
+@media(max-width:550px){#room-inline-actions .guide-columns{grid-template-columns:1fr}#room-inline-actions .guide-role-counts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+body{margin:0;min-height:100vh;padding:24px 16px;background:light-dark(#f2f4f7,#10131b);font-family:system-ui,"Malgun Gothic",sans-serif;color:light-dark(#243046,#edf1f9)}
+.portable-shell{max-width:1440px;margin:0 auto}
+.portable-controls{display:flex;align-items:center;gap:10px;margin:0 auto 12px;max-width:1440px;font-size:13px}
+.portable-controls select{font:inherit;padding:8px 12px;border:1px solid #ccd2dc;border-radius:8px;background:light-dark(#fff,#1b2230);color:light-dark(#243046,#edf1f9)}
+#room-inline-actions{max-width:1440px;margin:0 auto}
+@media(max-width:650px){body{padding:10px 8px}.portable-controls{margin-bottom:8px}}
+</style>
+</head>
+<body>
+
+<main class="portable-shell">
+  <div class="portable-controls">
+    <label for="inline-scenario">미리보기 상태</label>
+    <select id="inline-scenario">
+      <option value="wait">대기실 · 참가자</option>
+      <option value="host">대기실 · 방장</option>
+      <option value="day" selected>낮 토론</option>
+      <option value="vote">지목 투표</option>
+      <option value="night">밤 행동 · 마피아</option>
+      <option value="dead">사망 후 · 시민</option>
+      <option value="result">게임 종료</option>
+    </select>
+  </div>
+<div id="room-inline-actions">
+
+
+<div class="app" aria-label="준비 카드 없이 참가자 영역에 행동을 배치한 게임방 초안">
+<header class="chrome"><span class="brand"><span class="brand-mark">M</span><span class="brand-word">MAFIA<span>GAME</span></span></span><div class="account"><button type="button" class="account-toggle cursor-interaction" id="inline-account-toggle" aria-expanded="false" aria-controls="inline-account-dropdown" aria-label="사용자 메뉴"><span class="account-avatar">플</span><span class="account-info"><span class="account-name">플레이어</span><span class="account-level">Lv. 1</span></span><span class="account-chevron" aria-hidden="true">▾</span></button><div class="account-dropdown" id="inline-account-dropdown" aria-label="계정 메뉴" hidden><div class="account-summary"><small>PLAYER ACCOUNT</small><strong>플레이어</strong><span class="account-level">Lv. 1</span></div><div class="account-divider"></div><button type="button" class="account-item cursor-interaction" id="inline-account-profile"><span class="account-icon" aria-hidden="true">◎</span>마이페이지</button><button type="button" class="account-item cursor-interaction" id="inline-account-logout"><span class="account-icon" aria-hidden="true">↪</span>로그아웃</button></div></div></header>
+<div class="content">
+<header class="heading"><div><p class="muted">ROOM 01 · 초보 환영</p><h2>달빛 아래의 마피아</h2></div><button type="button" id="inline-leave">나가기</button></header>
+<div class="status-line" aria-live="polite"><strong id="inline-phase">대기 중</strong><span id="inline-count">참가 8/8명 · 준비 6/8명</span><span class="time" id="inline-timer"></span></div>
+<div class="layout">
+<section class="panel"><div class="panel-head"><div class="participant-title"><h3>참가자</h3></div><div class="role-tools"><span class="role" id="inline-role">나 · 준비 전</span><button type="button" id="inline-role-open" aria-haspopup="dialog">도움말</button></div></div><div class="phase-guide"><b id="inline-action-label">준비하고 기다려주세요</b><p class="muted" id="inline-action-help">전원 준비 후 방장이 시작합니다.</p></div><div class="players" id="inline-players"></div><footer class="action-strip"><div class="action-row"><button type="button" class="primary cursor-interaction" id="inline-action">준비 완료</button></div><p class="feedback" id="inline-feedback" aria-live="polite"></p></footer></section>
+<section class="panel chat"><div class="panel-head"><h3 id="inline-channel">채팅</h3><span class="connected">● 연결됨</span></div><div class="messages" id="inline-messages"></div><div class="chat-bottom"><form class="composer" id="inline-chat-form"><label class="channel-picker"><select id="inline-channel-select" aria-label="채팅 채널 선택"><option value="PUBLIC">전체 채널</option></select></label><input id="inline-input" aria-label="채팅 메시지" placeholder="메시지를 입력하세요" maxlength="300"><button type="submit" class="primary cursor-interaction">전송</button></form><p class="muted" id="inline-channel-help"></p></div></section>
+</div></div><dialog class="role-modal" id="inline-role-modal" aria-labelledby="inline-modal-title">
+<div class="modal-heading"><div><p class="guide-eyebrow">GAME GUIDE</p><h3 id="inline-modal-title">마피아 게임 도움말</h3></div><button type="button" id="inline-role-close" aria-label="닫기">닫기</button></div>
+<div class="guide-body">
+<section class="guide-rules"><h3>게임 규칙</h3><p>4~8명이 시민팀과 마피아팀으로 나뉘어 토론과 투표, 밤 능력으로 승부합니다.</p><ul><li><strong>시민팀 승리:</strong> 생존한 마피아팀 직업이 모두 탈락하면 승리합니다.</li><li><strong>마피아팀 승리:</strong> 동수 판정에 포함되는 마피아팀 생존 인원이 시민 진영 생존자 수 이상이면 승리합니다. 접선하지 않은 스파이는 동수 판정에서 제외됩니다.</li></ul><p class="muted">정원별 역할 구성은 아래 표를 참고해 주세요. 실제 게임 역할은 시작 시 참가 인원수에 맞춰 배정됩니다.</p></section>
+<section class="guide-composition"><h3>방 최대 인원 기준 직업 구성</h3><div class="guide-composition-heading"><p class="muted">최대 <strong>8명</strong> 방 기준</p><span class="role">직업별 배정 인원</span></div><div class="guide-role-counts"><div>마피아 <strong>2명</strong></div><div>스파이 <strong>1명</strong></div><div>경찰 <strong>1명</strong></div><div>의사 <strong>1명</strong></div><div>군인 <strong>1명</strong></div><div>영매사 <strong>1명</strong></div><div>시민 <strong>1명</strong></div></div><p class="muted">실제 게임에서는 시작 시 참가한 인원수에 맞춰 직업이 배정됩니다.</p></section>
+<div class="guide-columns"><section><h3>진행 순서</h3><ol><li><strong>역할 확인</strong><span class="muted"> · 15초</span></li><li><strong>첫 밤 능력 사용</strong><span class="muted"> · 35초</span></li><li><strong>낮 토론</strong><span class="muted"> · 60초</span></li><li><strong>지목 투표</strong><span class="muted"> · 20초</span></li><li><strong>최종 변론</strong><span class="muted"> · 20초</span></li><li><strong>처형 투표</strong><span class="muted"> · 20초</span></li><li><strong>밤 능력 사용</strong><span class="muted"> · 35초</span></li></ol><p class="muted">역할 확인 뒤 첫 밤을 진행합니다. 이후 낮 토론부터 낮·투표·밤 순서로 반복하며, 지목 동점이면 처형 없이 밤으로 넘어갑니다.</p></section>
+<section><h3>직업별 설명</h3><div class="guide-roles"><article><div><strong>마피아</strong><span class="role">마피아팀</span></div><p class="muted">밤에 시민팀 한 명을 제거합니다.</p></article><article><div><strong>스파이</strong><span class="role">마피아팀</span></div><p class="muted">밤에 다른 참가자의 직업을 조사하고, 마피아를 찾으면 마피아 채널에 합류합니다.</p></article><article><div><strong>경찰</strong><span class="role">시민팀</span></div><p class="muted">밤에 한 명을 조사해 마피아팀인지 시민팀인지 확인합니다.</p></article><article><div><strong>의사</strong><span class="role">시민팀</span></div><p class="muted">밤에 한 명을 마피아 공격으로부터 보호합니다.</p></article><article><div><strong>군인</strong><span class="role">시민팀</span></div><p class="muted">마피아의 공격을 한 번 막고, 능력이 발동되면 정체가 공개됩니다.</p></article><article><div><strong>영매사</strong><span class="role">시민팀</span></div><p class="muted">밤에 사망한 참가자 한 명의 직업을 조사합니다.</p></article><article><div><strong>시민</strong><span class="role">시민팀</span></div><p class="muted">밤 능력은 없으며, 낮 토론과 투표로 마피아를 찾습니다.</p></article></div></section></div>
+</div><div class="guide-footer"><button type="button" id="inline-help-confirm">확인</button></div>
+</dialog>
+<dialog class="role-modal" id="inline-memo-modal" aria-labelledby="inline-memo-title"><div class="modal-heading"><h3 id="inline-memo-title">직업 메모</h3><button type="button" id="inline-memo-close" aria-label="직업 메모 닫기">닫기</button></div><p class="muted">나만 보는 직업 추정 메모입니다.</p><label class="memo-field">추정 직업<select id="inline-memo-job"><option value="">미정 · 메모 없음</option><option value="시민">시민</option><option value="마피아">마피아</option><option value="스파이">스파이</option><option value="경찰">경찰</option><option value="의사">의사</option><option value="군인">군인</option><option value="영매사">영매사</option></select></label><div class="modal-actions"><button type="button" id="inline-memo-cancel">취소</button><button type="button" id="inline-memo-save" class="primary cursor-interaction">메모 저장</button></div></dialog></div>
+
+</div>
+
+</main>
+<script>
+(()=>{
+const root=document.getElementById('room-inline-actions');const q=s=>s==='#inline-scenario'?document.querySelector(s):root.querySelector(s);
+const names=['플레이어','참가자 A','참가자 B','참가자 C','참가자 D','참가자 E','참가자 F','참가자 G'];
+const memoJobs=['','시민','마피아','스파이','경찰','의사','군인','영매사'];
+let memoTarget=null;
+function openMemo(index){if(state.scenario!=='day')return;memoTarget=index;q('#inline-memo-title').textContent=names[index]+' · 직업 메모';const value=state.memos[index]||'';q('#inline-memo-job').value=memoJobs.includes(value)?value:'';q('#inline-memo-modal').showModal();}
+const state={scenario:'day',ready:false,target:null,submitted:false,channel:'PUBLIC',memos:{}};const layout={left:48};
+try{const savedMemos=JSON.parse(localStorage.getItem('mafiagame-room-memos')||'{}');if(savedMemos&&typeof savedMemos==='object'){for(let i=1;i<names.length;i++){if(typeof savedMemos[i]==='string')state.memos[i]=savedMemos[i].slice(0,40);}}}catch{}
+const channelNames={PUBLIC:'전체 채널',MAFIA:'마피아 채널',DEAD:'사망자 채널'};
+const history={PUBLIC:[['참가자 A','모두 반갑습니다. 함께 이야기해봐요.'],['나','안녕하세요. 잘 부탁드립니다!']],MAFIA:[['참가자 E','대상을 정해볼까요?']],DEAD:[['참가자 D','여기서 게임을 지켜봐요.']]};
+function renderChannel(){
+const allowed=state.scenario==='night'?['PUBLIC','MAFIA']:state.scenario==='dead'?['PUBLIC','DEAD']:['PUBLIC'];
+if(!allowed.includes(state.channel))state.channel='PUBLIC';
+const picker=q('#inline-channel-select');picker.replaceChildren();allowed.forEach(key=>{const option=document.createElement('option');option.value=key;option.textContent=channelNames[key];picker.append(option);});picker.value=state.channel;
+q('#inline-channel').textContent='채팅';
+const locked=state.channel==='PUBLIC'&&(state.scenario==='night'||state.scenario==='dead');
+const input=q('#inline-input');input.disabled=locked;q('#inline-chat-form button').disabled=locked;
+input.placeholder=locked?'전체 채널은 읽기만 가능합니다':channelNames[state.channel]+'에 메시지 입력';
+q('#inline-channel-help').textContent=locked?(state.scenario==='dead'?'사망 후에는 전체 대화를 읽기만 할 수 있습니다. 사망자 채널에서 대화하세요.':'밤에는 전체 채널 전송이 제한됩니다. 마피아 채널을 선택하세요.'):state.channel==='MAFIA'?'마피아 동료에게만 보이는 대화입니다.':state.channel==='DEAD'?'사망한 참가자에게만 보이는 대화입니다.':'';
+const messages=q('#inline-messages');messages.replaceChildren();const notice=document.createElement('p');notice.className='system';notice.textContent=channelNames[state.channel]+(locked?' · 읽기 전용':' · 대화 중');messages.append(notice);
+history[state.channel].forEach(([who,text])=>{const item=document.createElement('div');item.className='message'+(who==='나'?' mine':'');const label=document.createElement('span');label.className='muted';label.textContent=who;const bubble=document.createElement('p');bubble.className='bubble';bubble.textContent=text;item.append(label,bubble);messages.append(item);});
+}
+const scenarios={wait:['대기 중','','준비하고 기다려주세요','전원 준비 후 방장이 시작합니다.','준비 완료','대기실 채팅'],host:['대기 중','','모두 준비되었습니다','참가 8명 · 전원 준비 완료','게임 시작','대기실 채팅'],day:['첫째 날 · 낮 토론','01:42','대화를 나누며 추리하세요','토론이 끝나면 지목 투표가 시작됩니다.','','전체 채팅'],vote:['첫째 날 · 지목 투표','00:28','지목할 참가자를 선택하세요','카드 선택 → 지목하기','지목하기','전체 채팅'],night:['첫째 날 · 밤 행동','00:35','공격할 참가자를 선택하세요','마피아 역할의 행동 예시입니다.','공격하기','마피아 채팅'],result:['게임 종료 · 시민 승리','','다음 게임을 준비하세요','같은 방에서 다시 준비할 수 있습니다.','다시 준비','대기실 채팅']};
+scenarios.dead=['첫째 날 · 낮 토론','01:42','게임을 관전 중입니다','사망 후에는 투표와 역할 행동을 할 수 없습니다.','','사망자 채팅'];
+function persist(){try{localStorage.setItem('mafiagame-room-memos',JSON.stringify(state.memos));}catch{}}
+function render(){
+q('.layout').style.setProperty('--left',layout.left+'%');q('#inline-scenario').value=state.scenario;
+const k=state.scenario,d=scenarios[k],waiting=k==='wait'||k==='host',targeting=k==='vote'||k==='night';
+if(k!=='day'&&q('#inline-memo-modal').open)q('#inline-memo-modal').close();
+q('#inline-phase').textContent=d[0];q('#inline-timer').textContent=d[1]?'남은 시간 '+d[1]:'';
+q('#inline-count').textContent=waiting?'참가 8/8명 · 준비 '+(k==='host'?8:state.ready?7:6)+'/8명':k==='result'?'참가 8명 · 최종 역할 공개 가능':'생존 8명';
+q('#inline-role').textContent=waiting?(k==='host'?'나 · 방장':state.ready?'나 · 준비 완료':'나 · 준비 전'):'내 역할 · '+(k==='night'?'마피아':'시민');
+q('#inline-players').replaceChildren();
+names.forEach((name,i)=>{const memoMode=k==='day';const clickable=memoMode||targeting;const el=document.createElement(clickable?'button':'div');el.className='person'+(state.target===i?' selected':'')+(clickable?' cursor-interaction':'');if(clickable){el.type='button';el.disabled=i===0||(targeting&&state.submitted);el.setAttribute('aria-label',memoMode?name+' 직업 메모 열기':name+' 대상 선택');if(memoMode)el.setAttribute('aria-haspopup','dialog');else el.setAttribute('aria-pressed',String(state.target===i));el.addEventListener('click',()=>{if(i===0||el.disabled)return;if(memoMode)openMemo(i);else{state.target=i;render();}});}const identity=document.createElement('span');identity.className='target';
+const ready=k==='host'||(i===0?state.ready:i>1);let status=waiting?(ready?'✓ 준비 완료':i===1?'방장':'준비 전'):'생존';if(k==='result')status=i===4?'마피아':'시민';
+identity.innerHTML=`<span class="avatar">${i===0?'나':String.fromCharCode(64+i)}</span><b>${name}${i===0?' · 나':''}</b><small class="${waiting&&ready?'ready':''}">${status}</small>`;el.append(identity);
+if(i!==0){const badge=document.createElement('span');badge.className='memo-badge';badge.textContent=state.memos[i]?'내 추정 · '+state.memos[i]:'직업 메모 · 미정';el.append(badge);}
+q('#inline-players').append(el);});
+q('#inline-action-label').textContent=state.submitted?'제출 완료':state.target!==null?'선택한 대상: '+names[state.target]:k==='day'?'참가자를 클릭해 직업 메모 · 나만 보는 추정 기록':d[2];
+q('#inline-action-help').textContent=state.submitted?'결과를 기다리는 중입니다.':d[3];
+const action=q('#inline-action');action.hidden=k==='day';action.disabled=state.submitted||(targeting&&state.target===null);action.textContent=state.submitted?'제출 완료':k==='wait'&&state.ready?'준비 취소':d[4];
+q('#inline-feedback').textContent=k==='wait'&&state.ready?'준비되었습니다. 다른 참가자를 기다려주세요.':'';
+q('#inline-channel').textContent=d[5];
+q('#inline-messages').innerHTML=`<p class="system">${waiting?'참가자 A님이 입장했습니다.':k==='result'?'게임이 종료되었습니다.':k==='night'?'마피아 전용 채널입니다.':'첫째 날이 시작되었습니다.'}</p><div class="message"><span class="muted">${k==='night'?'참가자 E':'참가자 A'} · 방금</span><p class="bubble">${waiting?'모두 준비되면 시작할게요!':k==='night'?'대상을 정해볼까요?':k==='result'?'수고하셨습니다! 한 번 더 할까요?':'한 명씩 의견을 이야기해봐요.'}</p></div><div class="message mine"><span class="muted">나 · 방금</span><p class="bubble">${waiting?'안녕하세요. 잘 부탁드립니다!':k==='result'?'좋아요!':'좋아요. 이야기 들어볼게요.'}</p></div>`;
+if(k==='dead'){action.hidden=true;q('#inline-role').textContent='내 역할 · 시민 · 사망';q('#inline-count').textContent='생존 7명 · 나 관전 중';q('#inline-players .person small').textContent='사망';}
+renderChannel();
+}
+q('#inline-channel-select').addEventListener('change',e=>{state.channel=e.target.value;renderChannel();});
+q('#inline-scenario').addEventListener('change',e=>{state.scenario=e.target.value;state.channel=state.scenario==='night'?'MAFIA':state.scenario==='dead'?'DEAD':'PUBLIC';state.ready=false;state.target=null;state.submitted=false;render();persist();});
+q('#inline-action').addEventListener('click',()=>{if(state.scenario==='wait')state.ready=!state.ready;else if(state.scenario==='host'){state.scenario='day';}else if(state.scenario==='result'){state.scenario='wait';state.ready=true;}else if(state.target!==null)state.submitted=true;render();persist();});
+q('#inline-chat-form').addEventListener('submit',e=>{e.preventDefault();const input=q('#inline-input');if(input.disabled||!input.value.trim())return;history[state.channel].push(['나',input.value.trim()]);input.value='';renderChannel();});
+q('#inline-leave').addEventListener('click',()=>{q('#inline-feedback').textContent='나가기 확인 창이 열리는 위치입니다. (초안)';});
+function closeAccount(){q('#inline-account-dropdown').hidden=true;q('#inline-account-toggle').setAttribute('aria-expanded','false');}
+q('#inline-account-toggle').addEventListener('click',()=>{const menu=q('#inline-account-dropdown');menu.hidden=!menu.hidden;q('#inline-account-toggle').setAttribute('aria-expanded',String(!menu.hidden));});
+document.addEventListener('click',e=>{if(!q('.account').contains(e.target))closeAccount();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!q('#inline-account-dropdown').hidden){closeAccount();q('#inline-account-toggle').focus();}});
+q('#inline-account-profile').addEventListener('click',()=>{closeAccount();q('#inline-feedback').textContent='마이페이지로 이동하는 메뉴입니다. (초안)';});
+q('#inline-account-logout').addEventListener('click',()=>{closeAccount();q('#inline-feedback').textContent='로그아웃 메뉴입니다. (초안)';});
+q('#inline-role-open').addEventListener('click',()=>q('#inline-role-modal').showModal());
+q('#inline-role-close').addEventListener('click',()=>q('#inline-role-modal').close());
+q('#inline-help-confirm').addEventListener('click',()=>q('#inline-role-modal').close());
+q('#inline-memo-close').addEventListener('click',()=>q('#inline-memo-modal').close());
+q('#inline-memo-cancel').addEventListener('click',()=>q('#inline-memo-modal').close());
+q('#inline-memo-save').addEventListener('click',()=>{if(state.scenario!=='day'||memoTarget===null)return;const value=q('#inline-memo-job').value;if(!memoJobs.includes(value))return;if(value)state.memos[memoTarget]=value;else delete state.memos[memoTarget];q('#inline-memo-modal').close();render();persist();});
+render();
+</script>
+</body>
+</html>

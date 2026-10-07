@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-07",
+  "scope": "sample only",
+  "reference": "PDF page 20",
+  "preview": "Actual Spring Boot /rooms/2 with local H2",
+  "mobileWaitingTools": "PASS: tools placed in chat header",
+  "mobileHelpDialog": "PASS: opened and closed",
+  "mobileSettingsDialog": "PASS: opened and closed",
+  "viewportWidths": [
+    390,
+    320
+  ],
+  "horizontalOverflow": false,
+  "mobileCardHeight": 120,
+  "mobileCardBottomPadding": 20,
+  "measuredStatusBottomGap": 21,
+  "desktopToolsRestore": "PASS: tools in title, one instance per button",
+  "tailwindBuild": "PASS",
+  "javascriptSyntax": "PASS",
+  "applicationAssemble": "PASS",
+  "browserErrors": [],
+  "e2eSuite": "NOT RUN: not requested",
+  "screenshots": [
+    "mobile-waiting.png",
+    "mobile-320.png"
+  ]
+}

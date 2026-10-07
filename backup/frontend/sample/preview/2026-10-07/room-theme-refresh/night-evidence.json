@@ -1,0 +1,48 @@
+{
+  "bannerHeight": 104,
+  "bubbleOverflow": false,
+  "night": true,
+  "phase": "밤",
+  "regions": [
+    {
+      "background": "rgb(17, 21, 30)",
+      "color": "rgb(237, 241, 249)",
+      "selector": "body"
+    },
+    {
+      "background": "rgb(17, 21, 30)",
+      "color": "rgb(237, 241, 249)",
+      "selector": "body > header"
+    },
+    {
+      "background": "rgb(27, 34, 48)",
+      "color": "rgb(237, 241, 249)",
+      "selector": ".chat-panel"
+    },
+    {
+      "background": "rgb(27, 34, 48)",
+      "color": "rgb(174, 185, 204)",
+      "selector": ".chat-channel-context"
+    },
+    {
+      "background": "rgb(27, 34, 48)",
+      "color": "rgb(237, 241, 249)",
+      "selector": ".messages"
+    },
+    {
+      "background": "rgb(27, 34, 48)",
+      "color": "rgb(237, 241, 249)",
+      "selector": ".card-footer"
+    },
+    {
+      "background": "rgba(0, 0, 0, 0)",
+      "color": "rgb(237, 241, 249)",
+      "selector": "#chatChannelContextName"
+    },
+    {
+      "background": "rgba(0, 0, 0, 0)",
+      "color": "rgb(174, 185, 204)",
+      "selector": "#chatChannelContextStatus"
+    }
+  ]
+}
