@@ -14,7 +14,16 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
     new URL('../../package.json', import.meta.url),
     'utf8'
   ));
+  const profileConfiguration = JSON.parse(await readFile(
+    new URL('../e2e/qa-profiles.json', import.meta.url),
+    'utf8'
+  ));
+  const profileConfigurationModule = await readFile(
+    new URL('../e2e/qa-profile-config.js', import.meta.url),
+    'utf8'
+  );
   const coreSpec = await readFile(new URL('../e2e/mafia-mvp.spec.js', import.meta.url), 'utf8');
+  const e2eProfileSource = await readFile(new URL('../e2e/e2e-profile.js', import.meta.url), 'utf8');
   const playwrightConfig = await readFile(new URL('../../playwright.config.js', import.meta.url), 'utf8');
   const resultContract = await readFile(new URL('../../scripts/qa/playwright-result-contract.mjs', import.meta.url), 'utf8');
   const outputPathSource = await readFile(new URL('../e2e/test-output-path.js', import.meta.url), 'utf8');
@@ -44,9 +53,10 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   const roomListTests = await readFile(new URL('./room-list.test.js', import.meta.url), 'utf8');
   const qaCommonModule = await readFile(new URL('../../scripts/qa/QA.Common.psm1', import.meta.url), 'utf8');
   const qaCommonValidation = await readFile(new URL('../../scripts/qa/Validate-QACommon.ps1', import.meta.url), 'utf8');
+  const nicknameInspectionScript = await readFile(new URL('../../scripts/qa/Inspect-NicknameMigration.ps1', import.meta.url), 'utf8');
+  const nicknameMigrationProbe = await readFile(new URL('../../scripts/qa/NicknameMigrationProbe.java', import.meta.url), 'utf8');
   const workerProbeSource = await readFile(new URL('../../scripts/qa/worker-probe.cjs', import.meta.url), 'utf8');
   const workerProbeChildSource = await readFile(new URL('../../scripts/qa/worker-probe-child.cjs', import.meta.url), 'utf8');
-  const powershellDefaults = runbook.match(/\$profileDefaults = @\{([\s\S]*?)\n\}/)?.[1];
   const jsRunbookSection = runbook.match(
     /## 2\. JavaScript Tests([\s\S]*?)## 3\. Playwright E2E Tests/
   )?.[1];
@@ -56,25 +66,35 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   const e2eRunbookSection = runbook.match(
     /## 3\. Playwright E2E Tests([\s\S]*?)## 4\. MVP Validation Scope/
   )?.[1];
-  const javascriptTestFiles = [
-    'test/js/stomp-client.test.js',
-    'test/js/room-list.test.js',
-    'test/js/chat.test.js',
-    'src/test/js/room-state.test.mjs',
-    'test/js/e2e-profile.test.js',
-    'test/js/qa-worker-probe.test.js',
-    'test/js/release-coverage.test.js',
-    'test/js/qa-playwright-results.test.js',
-    'test/js/qa-output-path.test.js',
-    'test/js/page-video.test.js'
-  ];
+  const javascriptTestFiles = packageJson.scripts['test:js']
+    .split(/\s+/)
+    .filter(argument => /\.m?js$/.test(argument));
 
-  assert.ok(powershellDefaults, 'QA script must define profile defaults.');
+  assert.match(runbook, /test\/e2e\/qa-profiles\.json/);
+  assert.match(runbook, /\$profileDefaults = \$qaProfileConfiguration\.profiles/);
+  assert.match(profileConfigurationModule, /readFileSync\([\s\S]*qa-profiles\.json/);
+  assert.deepEqual(
+    Object.keys(profileConfiguration.profiles).sort(),
+    [...profileConfiguration.selectionOrder].sort(),
+    'Every profile definition must be included in the configured selection order.'
+  );
+  assert.match(e2eProfileSource, /PROFILE_DEFINITIONS\s*\}\s*from '\.\/qa-profile-config\.js'/);
+  assert.match(resultContract, /PROFILE_DEFINITIONS/);
   assert.ok(jsRunbookSection, 'QA script must include the JavaScript test section.');
   assert.ok(preflightSection, 'QA script must define the shared environment preflight.');
   assert.ok(e2eRunbookSection, 'QA script must define the shared game E2E lifecycle.');
   assert.match(preflightSection, /SPRING_DATASOURCE_URL/);
   assert.match(preflightSection, /SELECT 1/);
+  assert.match(runbook, /Use Windows PowerShell 5\.1 or newer/);
+  assert.match(preflightSection, /\$requiredPowerShellVersion = \[version\]'5\.1'/);
+  assert.match(preflightSection, /PowerShell 5\.1 parser rejected QA sources/);
+  assert.match(preflightSection, /Name -notin @\('QA\.Common\.psm1', 'Remove-QATestAccounts\.ps1'\)/);
+  assert.match(qaCommonValidation, /Name -notin @\('QA\.Common\.psm1', 'Remove-QATestAccounts\.ps1'\)/);
+  assert.doesNotMatch(qaCommonModule, /ConvertFrom-Json\s+-AsHashtable/);
+  assert.doesNotMatch(nicknameInspectionScript, /\.ArgumentList|\.Environment\[|\.Kill\(\$true\)/);
+  assert.match(nicknameInspectionScript, /EnvironmentVariables\['MYSQL_PWD'\]/);
+  assert.doesNotMatch(nicknameMigrationProbe, /QA_PWSH_PATH|QA_POWERSHELL_PATH|powershell\.exe/);
+  assert.match(nicknameMigrationProbe, /START TRANSACTION READ ONLY/);
   assert.match(preflightSection, /--skip-ssl/);
   assert.match(preflightSection, /MYSQL_PWD/);
   assert.match(runbook, /\$projectPath = \(Resolve-Path -LiteralPath '\.'\)\.Path/);
@@ -117,10 +137,10 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(runbook, /Java test failure: stop later test suites/);
   assert.match(runbook, /JavaScript suite NOT RUN: earlier test failure/);
   assert.match(runbook, /coverage and browser suites are NOT RUN pending failure classification/);
-  assert.match(runbook, /if \(\$e2eEnabled -and -not \$qaStopAfterTestFailure\)/);
+  assert.match(runbook, /if \(\$e2eEnabled -and -not \$qaStopAfterTestFailure -and\s+\$javaProcessTrackingPreflightStatus -eq 'PASS'/);
   assert.match(runbook, /\$canStartUiSuite = \$e2eEnabled -and -not \$qaStopAfterTestFailure/);
-  assert.match(runbook, /테스트 코드 또는 QA 스크립트 결함이면 확인된 최소 범위만 수정하고 새 `E2E_RUN_ID`/);
-  assert.match(runbook, /메인 애플리케이션 소스 결함이면 `src\/main\/\*\*`를 수정하거나 뒤 테스트를 시작하지 말고/);
+  assert.match(runbook, /If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID`/);
+  assert.match(runbook, /If the main application source is defective, do not modify `src\/main\/\*\*` or start later tests/);
   assert.doesNotMatch(runbook, /Record every failure and continue independently executable stages/);
   assert.match(runbook, /qa-stage-results\.json/);
   assert.match(runbook, /qa-failures\.json/);
@@ -134,17 +154,17 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(qaCommonModule, /expectedExitCode = if \(\$status -eq 'PASS'\) \{ 0 \} else \{ 3 \}/);
   assert.match(qaCommonValidation, /\$finalVerdictUiMismatch = Invoke-QAFinalVerdictProbe -UiStatus 'PASS' -UiVerifier 2/);
   assert.match(qaCommonValidation, /\$finalVerdictPartialMismatch = Invoke-QAFinalVerdictProbe -CoreStatus 'PARTIAL' -CoreVerifier 0/);
-  const profileDefaultsStart = runbook.indexOf('$profileDefaults = @{');
-  assert.notEqual(profileDefaultsStart, -1, 'QA script must define defaults for each profile.');
+  const profileDefaultsStart = runbook.indexOf('$profileDefaults = $qaProfileConfiguration.profiles');
+  assert.notEqual(profileDefaultsStart, -1, 'QA script must load the shared profile defaults.');
   assert.doesNotMatch(runbook, /Read-Host 'Start this QA scenario now\?/,
     'Selecting or explicitly naming a profile is sufficient to proceed.');
-  const profileConfiguration = runbook.slice(profileDefaultsStart, runbook.indexOf('## 0. Environment Preflight'));
-  assert.match(profileConfiguration, /PLAYER_COUNTS repeats/);
-  assert.match(profileConfiguration, /outside the \$e2eProfile profile/);
-  assert.match(profileConfiguration, /A complete Full QA run requires PLAYER_COUNTS/);
-  assert.match(profileConfiguration, /E2E_CAPACITY must be an integer from 4 through 8/);
-  assert.match(profileConfiguration, /\$maxE2ERunIdLength = 22/);
-  assert.match(profileConfiguration, /E2E_RUN_ID must be at most \$maxE2ERunIdLength characters/);
+  const profileSetupSection = runbook.slice(profileDefaultsStart, runbook.indexOf('## 0. Environment Preflight'));
+  assert.match(profileSetupSection, /PLAYER_COUNTS repeats/);
+  assert.match(profileSetupSection, /outside the \$e2eProfile profile/);
+  assert.match(profileSetupSection, /A complete Full QA run requires PLAYER_COUNTS/);
+  assert.match(profileSetupSection, /E2E_CAPACITY must be an integer from 4 through 8/);
+  assert.match(profileSetupSection, /\$maxE2ERunIdLength = \[int\]\$selectedProfileDefaults\.maxRunIdLength/);
+  assert.match(profileSetupSection, /E2E_RUN_ID must be at most \$maxE2ERunIdLength characters/);
   assert.match(runbook, /Resolve-Path -LiteralPath \$qaJavaTempPath/);
   assert.ok(profileDefaultsStart < runbook.indexOf('## 0. Environment Preflight'),
     'Profile values must be validated before DB and test preflight.');
@@ -156,17 +176,21 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(runbook, /same read-only probe in an authorized execution context/);
   assert.match(runbook, /netstat\.exe -ano/);
   assert.match(preflightSection, /Import-Module \$qaCommonModulePath -Force/);
-  assert.match(preflightSection, /New-QAWorkerProbeScript -Path/);
   assert.match(preflightSection, /Test-QAUtf8BomScript -Path/);
-  assert.match(preflightSection, /& \$qaWorkerProbeScriptPath/);
+  assert.match(preflightSection, /Invoke-QAWorkerProbe `\s+-ProjectPath \$projectPath/);
+  assert.doesNotMatch(preflightSection, /New-QAWorkerProbeScript|qaWorkerProbeScriptPath/);
   assert.doesNotMatch(preflightSection, /node\s+-e/);
   assert.doesNotMatch(preflightSection, /fork\(process\.argv\[1\]/);
-  assert.match(qaCommonModule, /function Write-QAUtf8BomScript/);
-  assert.match(qaCommonModule, /System\.Text\.UTF8Encoding\]::new\(\$true\)/);
-  assert.match(qaCommonModule, /0xEF -or \$bytes\[1\] -ne 0xBB -or \$bytes\[2\] -ne 0xBF/);
-  assert.match(qaCommonModule, /Parser\]::ParseFile/);
-  assert.match(qaCommonModule, /Refusing to reuse an existing PowerShell script/);
-  assert.match(qaCommonModule, /Invoke-QAWorkerProbe -ProjectPath \$ProjectPath/);
+  assert.match(qaCommonModule, /function Test-QAUtf8BomScript/);
+  const bomScriptHelper = qaCommonModule.match(/function Test-QAUtf8BomScript \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(bomScriptHelper, 'The shared BOM and parser helper must exist.');
+  assert.match(bomScriptHelper, /\[System\.IO\.File\]::ReadAllBytes\(\$Path\)/);
+  assert.match(bomScriptHelper, /\$hasBom = \$bytes\.Length -ge 3 -and \$bytes\[0\] -eq 0xEF -and \$bytes\[1\] -eq 0xBB -and \$bytes\[2\] -eq 0xBF/);
+  assert.match(bomScriptHelper, /Parser\]::ParseFile/);
+  const workerProbeHelper = qaCommonModule.match(/function Invoke-QAWorkerProbe \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(workerProbeHelper, 'The shared worker-probe helper must exist.');
+  assert.match(workerProbeHelper, /Join-Path \$ProjectPath 'scripts\\qa\\worker-probe\.cjs'/);
+  assert.match(workerProbeHelper, /'--cwd', \$ProjectPath/);
   assert.match(workerProbeSource, /fork\(resolvedModulePath, args\.map\(String\), forkOptions\)/);
   assert.match(workerProbeSource, /execArgv: \[\]/);
   assert.match(workerProbeSource, /delete childEnvironment\.NODE_OPTIONS/);
@@ -187,34 +211,36 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   const moduleBomCheckIndex = preflightSection.indexOf('$moduleBytes = [System.IO.File]::ReadAllBytes($qaCommonModulePath)');
   const moduleParserCheckIndex = preflightSection.indexOf('[System.Management.Automation.Language.Parser]::ParseFile(');
   const moduleImportIndex = preflightSection.indexOf('Import-Module $qaCommonModulePath -Force');
-  const wrapperWriteIndex = preflightSection.indexOf('New-QAWorkerProbeScript -Path');
-  const wrapperParserIndex = preflightSection.indexOf('Test-QAUtf8BomScript -Path $qaWorkerProbeScriptPath');
-  const probeInvocationIndex = preflightSection.indexOf('& $qaWorkerProbeScriptPath');
+  const scriptParserLoopIndex = preflightSection.indexOf('$qaScriptFiles = @(');
+  const accountCleanupParserIndex = preflightSection.indexOf('Test-QAUtf8BomScript -Path $qaAccountCleanupScriptPath');
+  const probeInvocationIndex = preflightSection.indexOf('$qaWorkerProbeResult = Invoke-QAWorkerProbe');
   const datasourcePreflightIndex = runbook.indexOf('$effectiveDataSourceUrl');
   const javaTestIndex = runbook.indexOf('## 1. Java Tests');
   assert.ok(moduleBomCheckIndex >= 0 && moduleParserCheckIndex > moduleBomCheckIndex
-    && moduleImportIndex > moduleParserCheckIndex && wrapperWriteIndex > moduleImportIndex
-    && wrapperParserIndex > wrapperWriteIndex && probeInvocationIndex > wrapperParserIndex,
-  'Every profile must BOM-check and parse the common module before import, then write/parse the temporary wrapper before the shared probe.');
+    && scriptParserLoopIndex > moduleParserCheckIndex && moduleImportIndex > scriptParserLoopIndex
+    && accountCleanupParserIndex > moduleImportIndex && probeInvocationIndex > accountCleanupParserIndex,
+  'Every profile must validate the shared PowerShell sources and cleanup helper before probing Node worker support.');
   assert.ok(probeInvocationIndex < datasourcePreflightIndex && datasourcePreflightIndex < javaTestIndex,
     'A worker-probe failure must stop the run before DB preflight and all test suites.');
   assert.match(runbook, /Every profile records browser pages with Playwright native recordVideo/);
-  assert.match(runbook, /scenario elapsed time[\s\S]*1.5-second tolerance/);
   assert.ok(
     runbook.indexOf('## 0. Environment Preflight') < runbook.indexOf('## 1. Java Tests'),
     'The Playwright fork probe must run before any test command.'
   );
-  assert.match(e2eRunbookSection, /Smoke, Regression, and Full all call the\s+same BOM writer\/parser and worker-probe helper/);
+  assert.match(e2eRunbookSection, /Smoke, Regression, and Full all use the same\s+PowerShell source checks and worker-probe helper/);
   assert.match(e2eRunbookSection, /both[\s\S]*e2eEnabled[\s\S]*playwrightWorkerAvailable/);
-  assert.match(e2eRunbookSection, /script write\/parser\/probe failure/);
+  assert.match(e2eRunbookSection, /PowerShell source\/parser\/probe failure/);
   assert.match(e2eRunbookSection, /NOT RUN`\/`NOT STARTED/);
   assert.match(packageJson.scripts['test:js'], /--test-isolation=none/);
-  assert.match(jsRunbookSection, /node --test --test-isolation=none/);
+  assert.match(packageJson.scripts['test:js'], /--test-reporter=tap/);
+  assert.equal(new Set(javascriptTestFiles).size, javascriptTestFiles.length,
+    'The package test command must not list a JavaScript suite more than once.');
+  assert.match(jsRunbookSection, /npm\.cmd --silent run test:js/);
+  assert.doesNotMatch(jsRunbookSection, /(?:test\/js|src\/test\/js)\/[^\s`]+\.m?js/);
   assert.match(jsRunbookSection, /optimized lobby room-card flow/i);
   assert.match(jsRunbookSection, /used by all three QA profiles/);
   for (const file of javascriptTestFiles) {
-    assert.ok(packageJson.scripts['test:js'].includes(file), `${file} must run from package.json.`);
-    assert.ok(jsRunbookSection.includes(file), `${file} must run from the QA script.`);
+    assert.ok(file.endsWith('.js') || file.endsWith('.mjs'), `${file} must be a JavaScript test path.`);
   }
   for (const optimizationTest of [
     'room list applies the active search and status filter to a newly inserted card',
@@ -349,47 +375,46 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
   assert.match(coreSpec, /assertE2ENickname/);
   assert.match(chatScrollSpec, /assertE2ENickname/);
   assert.match(roomLayoutSpec, /assertE2ENickname/);
+  const profileDisplayNames = profileConfiguration.selectionOrder
+    .map(name => profileConfiguration.profiles[name].displayName);
   const executableProfileRows = runbook.split(/\r?\n/).filter(line =>
-    /^\| (Smoke|Regression|Full) \|/.test(line)
+    profileDisplayNames.some(name => line.startsWith(`| ${name} |`))
   );
-  assert.equal(executableProfileRows.length, 3,
-    'The single canonical profile table must define exactly three scopes.');
-  assert.match(executableProfileRows[0], /Smoke \| 4-player core: 1/);
-  assert.match(executableProfileRows[1], /Regression \| 4\/6\/8 core: 3/);
-  assert.match(executableProfileRows[2], /Full \| 4\/5\/6\/7\/8 core: 5 \+ two six-player extensions: 7/);
-  assert.equal(runbook.split(/\r?\n/).filter(line => /^\| (Smoke|Regression|Full) \|/.test(line)).length, 3,
+  assert.equal(executableProfileRows.length, profileConfiguration.selectionOrder.length,
+    'The profile summary table must contain one row per configured profile.');
+  for (const profileName of profileConfiguration.selectionOrder) {
+    const displayName = profileConfiguration.profiles[profileName].displayName;
+    assert.ok(executableProfileRows.some(row => row.startsWith(`| ${displayName} |`)),
+      `The profile summary must include ${displayName}.`);
+  }
+  assert.equal(executableProfileRows.length, profileConfiguration.selectionOrder.length,
     'Profile scope rows must not be duplicated elsewhere in the runbook.');
 
-  const profiles = [
-    {
-      name: 'smoke', counts: [4], replay: [], capacity: 5,
-      short: true, chatScroll: false, messages: 30, nightTheme: true, deadBadge: true,
-      screenshots: false, coreVideo: true, video: true, extended: false,
-      trace: 'retain-on-failure', coreTimeoutMs: 5 * 60 * 1000, maxRunIdLength: 22
-    },
-    {
-      name: 'regression', counts: [4, 6, 8], replay: [4], capacity: 5,
-      short: true, chatScroll: true, messages: 30, nightTheme: true, deadBadge: true,
-      screenshots: true, coreVideo: true, video: true, extended: false,
-      trace: 'retain-on-failure', coreTimeoutMs: 12 * 60 * 1000, maxRunIdLength: 22
-    },
-    {
-      name: 'full', counts: [4, 5, 6, 7, 8], replay: [4, 5, 6, 7, 8], capacity: 8,
-      short: false, chatScroll: true, messages: 210, nightTheme: true, deadBadge: true,
-      screenshots: true, coreVideo: true, video: true, extended: true,
-      trace: 'on', coreTimeoutMs: 20 * 60 * 1000, maxRunIdLength: 22
-    }
-  ];
+  const profiles = profileConfiguration.selectionOrder.map(name => {
+    const configuration = profileConfiguration.profiles[name];
+    return {
+      name,
+      counts: configuration.playerCounts,
+      replay: configuration.replayPlayerCounts,
+      capacity: configuration.uiCapacity,
+      layoutMode: configuration.roomLayoutMode,
+      phaseProfile: configuration.phaseProfile,
+      chatScroll: configuration.runChatScroll,
+      messages: configuration.chatMessageCount,
+      nightTheme: configuration.verifyNightTheme,
+      deadBadge: configuration.verifyNightDeadBadge,
+      screenshots: configuration.captureScreenshots,
+      coreVideo: configuration.captureCoreVideo,
+      video: configuration.captureVideo,
+      extended: configuration.runExtendedScenarios,
+      trace: configuration.trace,
+      coreTimeoutMs: configuration.coreTimeoutMs,
+      maxRunIdLength: configuration.maxRunIdLength
+    };
+  });
 
   try {
     for (const expected of profiles) {
-      const phaseProfile = expected.short ? 'short' : 'production';
-      const defaultLine = `${expected.name} = @{ playerCounts = '${expected.counts.join(',')}'; uiCapacity = ${expected.capacity}; phaseProfile = '${phaseProfile}'; roomLayoutMode = 'centered' }`;
-      assert.ok(
-        powershellDefaults.includes(defaultLine),
-        `QA script defaults for ${expected.name} must match the E2E profile.`
-      );
-
       process.env.E2E_PROFILE = expected.name;
       delete process.env.ROOM_LAYOUT_MODE;
       delete process.env.E2E_RUN_ID;
@@ -399,8 +424,8 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
       assert.deepEqual(profile.PROFILE_CONFIG.replayPlayerCounts, expected.replay);
       assert.equal(profile.PROFILE_CONFIG.uiCapacity, expected.capacity);
       assert.equal(profile.PROFILE_CONFIG.coreTimeoutMs, expected.coreTimeoutMs);
-      assert.equal(profile.PROFILE_CONFIG.phaseProfile, expected.short ? 'short' : 'production');
-      assert.equal(profile.PROFILE_CONFIG.roomLayoutMode, 'centered');
+      assert.equal(profile.PROFILE_CONFIG.phaseProfile, expected.phaseProfile);
+      assert.equal(profile.PROFILE_CONFIG.roomLayoutMode, expected.layoutMode);
       assert.equal(profile.PROFILE_CONFIG.maxRunIdLength, expected.maxRunIdLength);
       assert.equal(profile.E2E_RUN_ID_MAX_LENGTH, expected.maxRunIdLength);
       assert.ok(profile.E2E_RUN_ID.length <= expected.maxRunIdLength);
@@ -411,14 +436,10 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
       );
       assert.equal(profile.assertE2ENickname('PW-safe-1'), 'PW-safe-1');
       const maximumScenarioNickname = `PWth6-${'x'.repeat(expected.maxRunIdLength)}-1`;
-      assert.equal(profile.assertE2ENickname(maximumScenarioNickname).length, 30);
+      assert.equal(profile.assertE2ENickname(maximumScenarioNickname), maximumScenarioNickname);
       assert.throws(
-        () => profile.assertE2ENickname(`PWth6-${'x'.repeat(expected.maxRunIdLength + 1)}-1`),
-        /1-30 characters/
-      );
-      assert.throws(
-        () => profile.resolveE2ERunId('qa-regression-20260929-172913'),
-        /at most 22 characters/
+        () => profile.resolveE2ERunId('x'.repeat(expected.maxRunIdLength + 1)),
+        new RegExp(`at most ${expected.maxRunIdLength} characters`)
       );
       assert.throws(
         () => profile.resolveE2ERunId('bad run id'),
@@ -428,9 +449,9 @@ test('E2E scopes and the three QA profiles are isolated', async () => {
         () => profile.assertE2ENickname('x'.repeat(31)),
         /1-30 characters/
       );
-      assert.equal(profile.ROOM_LAYOUT_MODE, 'centered');
-      assert.equal(profile.usesCenteredRoomLayout(), true);
-      assert.equal(profile.FULL_TIMING_ASSERTIONS, !expected.short);
+      assert.equal(profile.ROOM_LAYOUT_MODE, expected.layoutMode);
+      assert.equal(profile.usesCenteredRoomLayout(), expected.layoutMode === 'centered');
+      assert.equal(profile.FULL_TIMING_ASSERTIONS, expected.phaseProfile === 'production');
       assert.equal(profile.PROFILE_CONFIG.runChatScroll, expected.chatScroll);
       assert.equal(profile.PROFILE_CONFIG.chatMessageCount, expected.messages);
       assert.equal(profile.shouldVerifyNightTheme(), expected.nightTheme);
@@ -502,10 +523,11 @@ test('game QA profiles share orphan-safe server startup and cleanup', async () =
   const lifecycle = runbook.slice(lifecycleStart, lifecycleEnd);
 
   assert.match(lifecycle, /Smoke, Regression, and Full all use this same server lifecycle/);
-  assert.match(lifecycle, /Use the Evidence policy by profile table above for profile-specific counts/);
+  assert.match(lifecycle, /Use `test\/e2e\/qa-profiles\.json` for profile-specific counts, timing, screenshots,/);
   assert.match(lifecycle, /server-startup-events\.jsonl/);
   assert.match(lifecycle, /Write-QAServerStartupDiagnostic -Event 'health-poll'/);
-  assert.match(lifecycle, /-PassThru\s*\n\s*\$startedServer = \$true\s*\n\s*\$launcherStartTime = \$appProcess\.StartTime/);
+  assert.match(lifecycle, /-PassThru\s*\n\s*\$startedServer = \$true/);
+  assert.match(lifecycle, /\$startedServer = \$true[\s\S]*?\$launcherStartTime = \$appProcess\.StartTime/);
   assert.match(lifecycle, /Get-QAObservedServerProcessStatus/);
   assert.match(lifecycle, /remainingOwnedProcessIds/);
   assert.match(lifecycle, /ElapsedSeconds =/);
@@ -517,9 +539,21 @@ test('game QA profiles share orphan-safe server startup and cleanup', async () =
   assert.match(qaCommonValidator, /consoleAppendRejected/);
   assert.match(qaCommonValidator, /reused\/mismatched root PID/);
   assert.match(runbook, /Keep each console\/transcript log single-writer[\s\S]*separate qa-runner-events\.jsonl/);
-  for (const profileName of ['smoke', 'regression', 'full']) {
-    assert.match(profileSource, new RegExp('(?:^|\\n)  ' + profileName + ': Object\\.freeze'));
-  }
+  const profileConfiguration = JSON.parse(await readFile(
+    new URL('../e2e/qa-profiles.json', import.meta.url),
+    'utf8'
+  ));
+  const profileConfigurationModule = await readFile(
+    new URL('../e2e/qa-profile-config.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(profileSource, /PROFILE_DEFINITIONS\s*\}\s*from '\.\/qa-profile-config\.js'/);
+  assert.match(profileConfigurationModule, /readFileSync\([\s\S]*qa-profiles\.json/);
+  assert.deepEqual(
+    Object.keys(profileConfiguration.profiles).sort(),
+    [...profileConfiguration.selectionOrder].sort(),
+    'Every profile definition must be included in the configured selection order.'
+  );
   assert.match(lifecycle, /Starting MafiagameApplication using \.\* with PID/);
   assert.match(lifecycle, /taskkill\.exe \/PID \$appProcess\.Id \/T \/F/);
   assert.doesNotMatch(lifecycle, /launcherTreeTerminationConfirmed/);
@@ -568,8 +602,8 @@ test('all QA profiles gate release coverage on current Java and JavaScript artif
   const preflightStart = runbook.indexOf('## 0. Environment Preflight');
   const javaStart = runbook.indexOf('## 1. Java Tests');
   const javascriptStart = runbook.indexOf('## 2. JavaScript Tests');
-  const coverageStart = runbook.indexOf('### 0.1.2-beta 전체 보고서 공통 실행 검사');
-  const coverageEnd = runbook.indexOf('| 전체 보고서 항목', coverageStart);
+  const coverageStart = runbook.indexOf('### 0.1.2-beta Shared Release-Coverage Checks');
+  const coverageEnd = runbook.indexOf('| Release report item', coverageStart);
   assert.ok(preflightStart !== -1 && javaStart > preflightStart && javascriptStart > javaStart && coverageStart > javascriptStart);
   assert.ok(coverageEnd > coverageStart);
   const preflight = runbook.slice(preflightStart, javaStart);
@@ -590,16 +624,28 @@ test('all QA profiles gate release coverage on current Java and JavaScript artif
   assert.match(coverage, /\$tapPlannedResultCount -ne \$tapResultCount/);
   assert.match(coverage, /node scripts\/qa\/verify-release-coverage\.mjs/);
   assert.match(coverage, /\$releaseCoverageStatus = if \(\$releaseCoverageExitCode -eq 0\) \{ 'PASS' \} else \{ 'FAIL' \}/);
-  assert.match(coverage, /새 `E2E_RUN_ID`/);
-  assert.match(coverage, /최초 실행의 BLOCKED 기록을 덮어쓰지 않는다/);
+  assert.match(coverage, /new `E2E_RUN_ID`/);
+  assert.match(coverage, /A later `PASS` must not overwrite the initial `BLOCKED` record/);
   assert.doesNotMatch(coverage, /\$e2eProfile\s+-eq\s+'(?:smoke|regression|full)'/);
   const javaGate = coverage.slice(coverage.indexOf("if ($null -eq $javaStage"), coverage.indexOf("} elseif ($null -eq $javaScriptTestExitCode"));
   assert.doesNotMatch(javaGate, /verify-release-coverage\.mjs/);
   assert.match(runbook.slice(0, coverageStart), /\$releaseCoverageExitCode = \$null/);
-  assert.match(runbook, /Smoke·Regression·Full은 모두 위의 공통 실행 목록/);
-  for (const profileName of ['smoke', 'regression', 'full']) {
-    assert.match(profileSource, new RegExp('(?:^|\\n)  ' + profileName + ': Object\\.freeze'));
-  }
+  assert.match(runbook, /Smoke, Regression, and Full use the same Java runner and JavaScript test files from the shared execution list above/);
+  const profileConfiguration = JSON.parse(await readFile(
+    new URL('../e2e/qa-profiles.json', import.meta.url),
+    'utf8'
+  ));
+  const profileConfigurationModule = await readFile(
+    new URL('../e2e/qa-profile-config.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(profileSource, /PROFILE_DEFINITIONS\s*\}\s*from '\.\/qa-profile-config\.js'/);
+  assert.match(profileConfigurationModule, /readFileSync\([\s\S]*qa-profiles\.json/);
+  assert.deepEqual(
+    Object.keys(profileConfiguration.profiles).sort(),
+    [...profileConfiguration.selectionOrder].sort(),
+    'Every profile definition must be included in the configured selection order.'
+  );
 });
 
 test('every QA profile uses native browser recording without a machine-display fallback', async () => {

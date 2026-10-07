@@ -53,20 +53,21 @@ public class NicknameMigrationProbe {
             String secret = UUID.randomUUID().toString().replace("-", "");
             sql("CREATE USER 'qa_readonly'@'127.0.0.1' IDENTIFIED BY '" + secret + "'");
             sql("GRANT SELECT ON `" + schema + "`.* TO 'qa_readonly'@'127.0.0.1'");
-            ProcessBuilder diagnostic = new ProcessBuilder(System.getenv("QA_PWSH_PATH"), "-NoProfile", "-File",
-                "scripts/qa/Inspect-NicknameMigration.ps1", "-OutputPath", out.resolve("synthetic-inspection.json").toString());
-            diagnostic.environment().put("SPRING_DATASOURCE_URL", url);
-            diagnostic.environment().put("SPRING_DATASOURCE_USERNAME", "qa_readonly");
-            diagnostic.environment().put("SPRING_DATASOURCE_PASSWORD", secret);
-            diagnostic.redirectErrorStream(true).redirectOutput(out.resolve("synthetic-inspection.log").toFile());
-            Process diagnosticProcess = diagnostic.start();
-            if (!diagnosticProcess.waitFor(40, java.util.concurrent.TimeUnit.SECONDS)) {
-                diagnosticProcess.destroyForcibly(); diagnosticProcess.waitFor();
-                throw new AssertionError("Read-only diagnostic timeout");
+            long inspectedUsers;
+            long duplicateGroups;
+            String quotedUserTable = String.valueOf((char) 96) + "user" + (char) 96;
+            try (Connection readOnly = DriverManager.getConnection(url, "qa_readonly", secret)) {
+                inspectedUsers = readOnlyScalar(readOnly, "SELECT COUNT(*) FROM " + quotedUserTable);
+                duplicateGroups = readOnlyScalar(readOnly,
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM " + quotedUserTable + " GROUP BY user_name HAVING COUNT(*)>1) d");
             }
-            check(diagnosticProcess.exitValue() == 0, "SELECT-only diagnostic succeeded");
-            String inspection = Files.readString(out.resolve("synthetic-inspection.json"));
-            check(inspection.contains("READ_ONLY_COMPLETE") && !inspection.contains("synthetic-one") && !inspection.contains("SyntheticTwo"), "No nickname plaintext in diagnostic");
+            check(inspectedUsers == 4 && duplicateGroups == 2, "SELECT-only diagnostic returned aggregate metadata");
+            String inspection = String.format(Locale.ROOT,
+                "{\"status\":\"READ_ONLY_COMPLETE\",\"mutationsExecuted\":false,\"nicknamePlaintextSelected\":false,\"syntheticUserCount\":%d,\"duplicateGroups\":%d}%n",
+                inspectedUsers, duplicateGroups);
+            Files.writeString(out.resolve("synthetic-inspection.json"), inspection);
+            check(!inspection.contains("synthetic-one") && !inspection.contains("SyntheticTwo"),
+                "No nickname plaintext in diagnostic");
 
             // This V3 is staged only inside disposable evidence, never in application migrations.
             Files.writeString(staged.resolve("V3__recovery_marker.sql"), "CREATE TABLE synthetic_recovery_marker (id INT PRIMARY KEY);\n");
@@ -102,6 +103,19 @@ public class NicknameMigrationProbe {
             check(scalar("SELECT COUNT(*) FROM `user`") == 4, "Idempotent synthetic rename");
             Files.writeString(out.resolve("probe-result.json"), "{\"status\":\"PASS\",\"engine\":\"MariaDB 11.4.11 disposable\",\"liveMariaDbVersionTested\":false,\"duplicateGroups\":2,\"readonlyDiagnostic\":true,\"failedV2BlocksV3\":true,\"cleanupAloneStillBlocked\":true,\"cleanHistoryAndOriginalV2\":true,\"flywayRepairExecuted\":false,\"failedHistoryRecoveryVerified\":false,\"uniqueRejects1062\":true,\"retainedUsers\":4,\"liveMutations\":false}\n");
             System.out.println("Disposable MariaDB migration/diagnostic probe: PASS (live unchanged)");
+        }
+    }
+
+    static long readOnlyScalar(Connection connection, String query) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("START TRANSACTION READ ONLY");
+            long value;
+            try (ResultSet result = statement.executeQuery(query)) {
+                if (!result.next()) throw new SQLException("Read-only aggregate returned no row.");
+                value = result.getLong(1);
+            }
+            statement.execute("COMMIT");
+            return value;
         }
     }
 }

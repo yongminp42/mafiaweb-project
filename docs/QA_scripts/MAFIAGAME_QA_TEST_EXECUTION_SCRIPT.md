@@ -6,20 +6,20 @@ You are the QA engineer for the MAFIAGAME project.
 
 Execute the project tests and validate the implementation against the MVP requirements. Produce a detailed QA report based only on actual test output, source code, and test evidence.
 
-## 테스트 실패 시 중단·원인 분류·재실행 (모든 프로필)
+## Stop, Triage, and Rerun After Test Failures (All Profiles)
 
-Smoke·Regression·Full에 동일하게 적용한다. 실제 테스트 실패가 확인되면 현재 실패 결과와 산출물을 보존하고 그 시점부터 뒤의 테스트 suite를 시작하지 않는다. Java FAIL이면 JavaScript·coverage·브라우저 테스트를, JavaScript FAIL이면 coverage·브라우저 테스트를, coverage FAIL이면 브라우저 테스트를, core FAIL이면 UI suite를 건너뛴다. Full discovery가 실패하면 core/UI를 시작하지 않는다. 이미 시작한 단계의 결과 검증, 실행 소유 계정·서버 정리, 실패 분류와 한국어 보고는 반드시 끝낸다. 실패 뒤 미실행 단계는 `NOT RUN`과 선행 실패 단계/사유를 기록하고, 후속 성공으로 이전 FAIL을 지우거나 최종 FAIL을 PASS로 바꾸지 않는다.
+Apply these rules to Smoke, Regression, and Full. When a test failure is confirmed, preserve its result and artifacts and do not start any later test suite. A Java FAIL skips JavaScript, coverage, and browser tests; a JavaScript FAIL skips coverage and browser tests; a coverage FAIL skips browser tests; and a core FAIL skips the UI suite. If Full discovery fails, do not start core or UI. Always finish result verification for started stages, cleanup of accounts and servers owned by this run, failure triage, and English reporting. Mark every later stage that did not run as `NOT RUN` with its prerequisite failure and reason. A later success must not erase an earlier FAIL or change a final FAIL to PASS.
 
-- 첫 실패 후 로그·종료 코드·구조화 결과와 관련 테스트 및 `src/main/**` 구현을 대조해 원인을 분류한다. 테스트 코드 또는 QA 스크립트 결함이면 확인된 최소 범위만 수정하고 새 `E2E_RUN_ID`와 새 산출물 디렉터리로 선택 프로필 전체를 재실행한다. 최초 실패 결과와 수정 후 실행 결과는 별도 시도로 모두 보고한다. 메인 애플리케이션 소스 결함이면 `src/main/**`를 수정하거나 뒤 테스트를 시작하지 말고, 재현·원인·영향 범위·권장 수정을 보고한 뒤 정리 후 종료한다.
-- Java Gradle 테스트는 공통 init script에서 `failFast = true`를 설정한다. Playwright는 `--retries=0 --max-failures=1`로 실행해 첫 실패 사례 뒤의 사례를 실행하지 않는다. JavaScript suite는 단일 Node 테스트 실행으로 취급하고, 종료 코드가 0이 아니거나 TAP 결과가 불완전하면 즉시 실패 중단 플래그를 설정해 coverage와 이후 suite를 시작하지 않는다. 자동 재시도는 하지 않는다.
-- 모든 후속 테스트 시작 지점은 `$qaStopAfterTestFailure`를 확인한다. 플래그가 참이면 해당 단계의 명령을 실행하지 않고 `NOT RUN`을 기록한다. 테스트 실패가 아닌 DB·권한·서비스 등 환경 `BLOCKED`는 실패로 오분류하지 않는다. 기존 환경별 선행 조건과 권한 경계에 따라 영향받는 의존 단계만 `BLOCKED`/`NOT RUN`으로 남기고, 실행이 안전하고 독립적인 진단은 이어갈 수 있다.
-- 사전 점검·suite·정리·보고의 오류는 해당 경계에서 기록하고, 실패 시에는 후속 테스트가 아니라 정리·보고 흐름으로 이동한다. 서버 lifecycle의 공통 `finally`는 유지한다. 네이티브 명령의 종료 코드는 호출 직후 저장하고 오류 정책은 `finally`에서 복구한다.
-- 각 단계의 시작/종료 시각, profile/run ID, 비밀값을 제거한 명령, 실제 exit code, PASS/FAIL/BLOCKED/NOT RUN, 예외 종류·메시지·stack·파일/행, assertion의 기대값/실제값, 실패 사례의 정확한 ID, 의존 단계가 미실행된 이유를 기록한다. 로그는 단계별 파일(`java-tests.log`, `javascript-tests.tap`, `playwright-core.log`, `playwright-ui.log` 등)로 나누고 stdout/stderr를 모두 보존한다. 비밀번호·토큰·인증 헤더·쿠키·비밀 환경변수는 로그에 쓰지 않는다.
-- 단계 결과는 실행별 디렉터리의 `qa-stage-results.json`에 모으고, 실패 상세는 `qa-failures.json`에 누적한다. 각 항목에 위 필드와 관련 JUnit XML/Gradle HTML/Playwright results.json/trace/스크린샷/WebM/validation JSON의 경로를 포함한다. 없는 산출물은 생성되지 않은 이유를 기록하고 가짜 경로·성공 결과로 대체하지 않는다. 실행 중 결과를 갱신해 중간 중단 시에도 완료한 단계 기록이 남도록 한다.
-- 계정 정리 실패가 서버 정리를 막거나 서버 정리 실패가 한국어 최종 보고 작성을 막지 않도록 각 정리도 별도 catch에서 기록한다. 식별된 이번 실행의 계정·프로세스만 정리한다. 보고서는 첫 실패, 원인 분류, 수정·재실행 여부, 뒤 단계가 미실행된 이유를 구분한다. 최종 판정은 기존 집계 규칙으로 FAIL/BLOCKED를 유지한다.
-- 차단·불완전 산출물의 선택 metadata는 누락될 수 있다. `Get-QAOptionalField` 또는 동등한 null-safe 접근을 사용하고, 파일 크기·헤더와 파싱된 부분 manifest는 확보한 범위에서 보존한다. 실패 증거를 요약하는 중 필드 누락이 생겨도 단계 기록, 정리, 한국어 최종 보고서 작성을 중단하지 않는다.
+- After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID` and artifact directory. Report the initial failure and the post-fix run as separate attempts. If the main application source is defective, do not modify `src/main/**` or start later tests; report reproduction steps, cause, impact, and recommended fix, then clean up and stop.
+- Set `failFast = true` for Java Gradle tests in the shared init script. Run Playwright with `--retries=0 --max-failures=1` so no case starts after the first failure. Treat the JavaScript suite as one Node test run. If its exit code is nonzero or TAP output is incomplete, set the stop-after-failure flag immediately and do not start coverage or later suites. Do not retry automatically.
+- Check `$qaStopAfterTestFailure` at every later test-stage entry point. If it is true, do not run that stage's command and record `NOT RUN`. Do not misclassify environment `BLOCKED` states caused by DB, permissions, or services as test failures. Following existing environment prerequisites and permission boundaries, mark only affected dependent stages `BLOCKED`/`NOT RUN`; independent diagnostics may continue when safe.
+- Record preflight, suite, cleanup, and reporting errors at their respective boundaries. On failure, proceed to cleanup and reporting rather than later tests. Keep the shared server lifecycle `finally` block. Save native exit codes immediately after invocation and restore the error policy in `finally`.
+- Record each stage's start/end time, profile/run ID, commands with secrets removed, actual exit code, PASS/FAIL/BLOCKED/NOT RUN status, exception type/message/stack/file/line, assertion expected/actual values, exact failed case ID, and reasons dependent stages did not run. Keep stage logs in separate files (`java-tests.log`, `javascript-tests.tap`, `playwright-core.log`, `playwright-ui.log`, etc.) and preserve both stdout and stderr. Never log passwords, tokens, authorization headers, cookies, or secret environment variables.
+- Store stage results in the run-specific `qa-stage-results.json` and append failure details to `qa-failures.json`. Include the fields above and paths to related JUnit XML, Gradle HTML, Playwright results.json, traces, screenshots, WebM, and validation JSON. Record why an artifact was not created; do not substitute a fake path or success result. Update results during execution so completed stages remain recorded if the run is interrupted.
+- Record each cleanup independently so account-cleanup failure cannot prevent server cleanup, and server-cleanup failure cannot prevent the final English report. Clean up only accounts and processes identified as belonging to this run. Distinguish the first failure, cause classification, whether a fix/rerun occurred, and why later stages did not run. Preserve FAIL/BLOCKED according to the existing aggregation rules.
+- Selected metadata may be absent from blocked or incomplete artifacts. Use `Get-QAOptionalField` or an equivalent null-safe accessor, and preserve available evidence such as file size, headers, and any parsed manifest fields. Missing fields while summarizing failure evidence must not stop stage recording, cleanup, or final English report generation.
 
-이 절의 실패 중단 규칙은 모든 프로필에 공통이다. 사전 조건 검증, 환경 차단 분류, 브라우저 내부 녹화 전용 원칙, 실패 후 정리·보고는 그대로 적용한다. 이는 실행 지침 변경이며 QA 실행 요청이 아니다.
+These failure-stop rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, browser-page-only recording policy, and post-failure cleanup/reporting flow. This is a change to execution guidance, not a request to run QA.
 
 ## Run Configuration
 
@@ -49,6 +49,16 @@ if (-not $projectPath) {
     throw "Could not find the MAFIAGAME project root above the current directory. Required files: $($requiredProjectFiles -join ', ')."
 }
 Set-Location -LiteralPath $projectPath
+$qaProfileConfigPath = Join-Path $projectPath 'test/e2e/qa-profiles.json'
+$qaProfileConfiguration = Get-Content -LiteralPath $qaProfileConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+$profileDefaults = $qaProfileConfiguration.profiles
+$profileNames = @($qaProfileConfiguration.selectionOrder)
+$missingProfileNames = @($profileNames | Where-Object { $null -eq $profileDefaults.PSObject.Properties[$_] })
+if ($profileNames.Count -ne 3 -or @($profileNames | Select-Object -Unique).Count -ne 3 -or
+    @($profileNames | Where-Object { $_ -notin @('smoke', 'regression', 'full') }).Count -gt 0 -or
+    $missingProfileNames.Count -gt 0) {
+    throw "QA profile configuration must define smoke, regression, and full: $qaProfileConfigPath"
+}
 $e2eEnabled = $true
 $e2eProfile = $null
 $e2eRunId = $null
@@ -115,50 +125,46 @@ database, Gradle cache, server startup, or browser delay can make a run longer.
 if ([string]::IsNullOrWhiteSpace($e2eProfile)) {
     Write-Host ''
     Write-Host 'Select the QA scenario to run:' -ForegroundColor Cyan
-    Write-Host '  1) Smoke      - 4-player core + room UI; 2 required browser cases; short phases.'
-    Write-Host '                    Estimated time: about 5-10 minutes; best for a quick daily check.'
-    Write-Host '  2) Regression - 4/6/8-player core + chat-scroll and room UI; 5 required browser cases; short phases.'
-    Write-Host '                    Estimated time: about 15-25 minutes; recommended before a normal merge.'
-    Write-Host '  3) Full       - five core flows, two six-player extensions, chat-scroll + room UI; 9 required browser cases; production timing.'
-    Write-Host '                    Estimated time: 60 minutes or more; use for release or timing validation.'
+    for ($profileIndex = 0; $profileIndex -lt $profileNames.Count; $profileIndex++) {
+        $profileName = $profileNames[$profileIndex]
+        $profile = $profileDefaults.PSObject.Properties[$profileName].Value
+        $countsLabel = $profile.playerCounts -join '/'
+        $coreLabel = "$countsLabel-player core"
+        if ($profile.runExtendedScenarios) { $coreLabel += ' + enabled extensions' }
+        $uiLabel = if ($profile.runChatScroll) { "chat-scroll ($($profile.chatMessageCount) messages) + room UI" } else { 'room UI' }
+        Write-Host ('  {0}) {1} - {2}; {3}; {4} phases.' -f `
+            ($profileIndex + 1), $profile.displayName, $coreLabel, $uiLabel, $profile.phaseProfile)
+        Write-Host "                    Estimated time: $($profile.estimatedTime)."
+    }
     Write-Host ''
     Write-Host 'No profile is selected by default. Enter 1, 2, or 3.' -ForegroundColor Yellow
 
     do {
         $profileChoice = (Read-Host 'Enter 1, 2, or 3').Trim()
-    } while ($profileChoice -notin @('1', '2', '3'))
+    } while ($profileChoice -notmatch '^\d+$' -or [int]$profileChoice -lt 1 -or [int]$profileChoice -gt $profileNames.Count)
 
-    $e2eProfile = @{
-        '1' = 'smoke'
-        '2' = 'regression'
-        '3' = 'full'
-    }[$profileChoice]
+    $e2eProfile = $profileNames[[int]$profileChoice - 1]
 }
 
-$profileDefaults = @{
-    smoke = @{ playerCounts = '4'; uiCapacity = 5; phaseProfile = 'short'; roomLayoutMode = 'centered' }
-    regression = @{ playerCounts = '4,6,8'; uiCapacity = 5; phaseProfile = 'short'; roomLayoutMode = 'centered' }
-    full = @{ playerCounts = '4,5,6,7,8'; uiCapacity = 8; phaseProfile = 'production'; roomLayoutMode = 'centered' }
-}
-
-if (-not $profileDefaults.ContainsKey($e2eProfile)) {
+if ($profileNames -notcontains $e2eProfile) {
     throw "Unsupported QA profile: $e2eProfile. Use smoke, regression, or full."
 }
+$selectedProfileDefaults = $profileDefaults.PSObject.Properties[$e2eProfile].Value
 
 if ([string]::IsNullOrWhiteSpace($playerCounts)) {
-    $playerCounts = $profileDefaults[$e2eProfile].playerCounts
+    $playerCounts = $selectedProfileDefaults.playerCounts -join ','
 }
 if ($null -eq $uiCapacity) {
-    $uiCapacity = $profileDefaults[$e2eProfile].uiCapacity
+    $uiCapacity = $selectedProfileDefaults.uiCapacity
 }
-$phaseProfile = $profileDefaults[$e2eProfile].phaseProfile
-$roomLayoutMode = $profileDefaults[$e2eProfile].roomLayoutMode
+$phaseProfile = $selectedProfileDefaults.phaseProfile
+$roomLayoutMode = $selectedProfileDefaults.roomLayoutMode
 
 if ($roomLayoutMode -ne 'centered') {
     throw "Unsupported room layout mode: $roomLayoutMode. The current UI requires centered. No DB check or test has started."
 }
 
-$maxE2ERunIdLength = 22
+$maxE2ERunIdLength = [int]$selectedProfileDefaults.maxRunIdLength
 if ([string]::IsNullOrWhiteSpace($e2eRunId)) {
     $e2eRunId = 'qa-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
 } else {
@@ -173,8 +179,8 @@ if ($e2eRunId.Length -gt $maxE2ERunIdLength) {
 
 if ($e2eEnabled) {
     $allowedPlayerCounts = @(
-        $profileDefaults[$e2eProfile].playerCounts -split ',' |
-            ForEach-Object { [int]$_.Trim() }
+        $selectedProfileDefaults.playerCounts |
+            ForEach-Object { [int]$_ }
     )
     $configuredPlayerCounts = [System.Collections.Generic.List[int]]::new()
     foreach ($playerCountText in ($playerCounts -split ',')) {
@@ -195,8 +201,9 @@ if ($e2eEnabled) {
         throw 'PLAYER_COUNTS cannot be empty when E2E is enabled. No DB check or test has started.'
     }
     $playerCounts = $configuredPlayerCounts -join ','
-    if ($e2eProfile -eq 'full' -and $playerCounts -ne $profileDefaults.full.playerCounts) {
-        throw "A complete Full QA run requires PLAYER_COUNTS=$($profileDefaults.full.playerCounts); current value is $playerCounts. No DB check or test has started."
+    $fullPlayerCounts = $profileDefaults.PSObject.Properties['full'].Value.playerCounts -join ','
+    if ($e2eProfile -eq 'full' -and $playerCounts -ne $fullPlayerCounts) {
+        throw "A complete Full QA run requires PLAYER_COUNTS=$fullPlayerCounts; current value is $playerCounts. No DB check or test has started."
     }
     if ([string]$uiCapacity -notmatch '^[4-8]$') {
         throw "E2E_CAPACITY must be an integer from 4 through 8; current value is '$uiCapacity'. No DB check or test has started."
@@ -206,7 +213,9 @@ if ($e2eEnabled) {
 
 Write-Host "Selected QA profile: $e2eProfile" -ForegroundColor Green
 Write-Host "Player counts: $playerCounts; UI capacity: $uiCapacity; server phase profile: $phaseProfile; room layout: $roomLayoutMode; E2E run ID: $e2eRunId"
-Write-Host "Expected Playwright cases: $(if ($e2eProfile -eq 'smoke') { 2 } elseif ($e2eProfile -eq 'regression') { 5 } else { 9 }); estimated time: $(if ($e2eProfile -eq 'smoke') { '5-10 minutes' } elseif ($e2eProfile -eq 'regression') { '15-25 minutes' } else { '60 minutes or more' }). Proceeding with the selected profile."
+$uiScopeLabel = if ($selectedProfileDefaults.runChatScroll) { 'chat-scroll + room UI' } else { 'room UI' }
+$extensionScopeLabel = if ($selectedProfileDefaults.runExtendedScenarios) { 'enabled extensions' } else { 'no extensions' }
+Write-Host "Profile scope: core player counts $playerCounts; $extensionScopeLabel; $uiScopeLabel. Estimated time: $($selectedProfileDefaults.estimatedTime). Proceeding with the selected profile."
 ```
 
 Configuration rules:
@@ -217,11 +226,11 @@ Configuration rules:
 - The Playwright configuration also rejects a missing `E2E_PROFILE`; running Playwright directly is not a way to skip profile selection.
 - Reset `$e2eProfile` to `$null` for every new QA request unless the user explicitly named the profile in that request; never carry a profile forward from an earlier QA run.
 - A previous PASS, FAIL, BLOCKED, or cancelled QA result does not satisfy profile selection for the next request.
-- Profile defaults, required browser-case counts, replay/resilience scope, and evidence policy are defined once in the Evidence policy by profile table below; shared UI assertions are listed once under that policy.
-- Use profile defaults for `$playerCounts`, `$uiCapacity`, and `$roomLayoutMode` unless a narrower targeted investigation is intentionally configured. Reject empty, repeated, malformed, or out-of-profile player counts, capacities outside 4–8, and unsupported layout modes before database preflight. Complete Full requires all five player counts; a passing subset is reported as `PARTIAL`.
-- `$e2eRunId` is generated as `qa-yyyyMMdd-HHmmss-fff` when omitted. Explicit IDs must start with a letter or digit, contain only letters/digits/`_`/`-`, and be at most 22 characters. This leaves room for the longest Full-profile `th6-`/`gr6-` scenario prefix and keeps every generated signup nickname within the 30-character application limit. Invalid IDs are rejected before DB preflight, build, or server startup.
+- Profile defaults, selection order, and estimates come from `test/e2e/qa-profiles.json`; required case counts are derived from that data and the executable case contract. The table below summarizes each profile's scope and evidence.
+- Use profile defaults for `$playerCounts`, `$uiCapacity`, and `$roomLayoutMode` unless a narrower targeted investigation is intentionally configured. Reject empty, repeated, malformed, or out-of-profile player counts, capacities outside 4–8, and unsupported layout modes before database preflight. Complete Full requires every player count configured for Full; a passing subset is reported as `PARTIAL`.
+- `$e2eRunId` is generated as `qa-yyyyMMdd-HHmmss-fff` when omitted. Explicit IDs must start with a letter or digit, contain only letters/digits/`_`/`-`, and stay within the selected profile's configured limit. This leaves room for generated scenario prefixes and keeps signup nicknames within the application's 30-character limit. Invalid IDs are rejected before DB preflight, build, or server startup.
 - Leave `$onlineBaseline = $null` unless the existing online-user count is known and intentionally fixed. The first core scenario measures the baseline before its other test accounts sign in; set an explicit non-negative integer only when a shared-server count is externally verified.
-- Smoke/Regression use short phases; Full uses production phase timing. All profiles use the centered room layout and the same room UI assertions. See the single evidence/profile table below for profile-specific screenshots, traces, videos, message counts, and exact Playwright inventory.
+- Phase timing, room layout, and profile-specific evidence behavior come from the shared profile configuration. All profiles use the same room UI assertions. See the scope summary below for the common browser-case shape.
 - Use a new `E2E_RUN_ID` for every execution.
 - Use the same `E2E_RUN_ID` for the core and UI regression suites so their accounts and rooms can be cleaned up together.
 - Keep `$workerCount = 1` for the complete run. The suite shares a server, database, and lobby online-player baseline; running workers in parallel can mix those states.
@@ -243,16 +252,18 @@ Configuration rules:
 ### Evidence policy by profile
 
 All profiles retain console output, assertions, JUnit/Gradle reports, Playwright JSON
-results, and artifacts under `output/test_output/YYYY-MM-DD/<test-name>/`. This table
-is the single source for default profile scope, case counts, timing, and browser evidence.
+results, and artifacts under `output/test_output/YYYY-MM-DD/<test-name>/`. The profile
+JSON is the source for defaults and timing; this table summarizes each profile's scope.
 
-| Profile | Core cases | UI cases | Defaults and evidence |
+| Profile | Core scope | UI scope | Evidence policy |
 |---|---|---|---|
-| Smoke | 4-player core: 1 | Room layout at the profile UI capacity: 1; chat-scroll is excluded even if `--list` registers it | Capacity 5 by default; short phases; no replay/resilience; trace on failure; no routine UI screenshots; WebM for every executed Playwright page |
-| Regression | 4/6/8 core: 3 | Chat-scroll at the profile UI capacity with 30 messages + room layout at the profile UI capacity: 2 | Capacity 5 by default; short phases; replay 4 only; no extended cases; trace on failure; core/UI screenshots; WebM for every executed Playwright page |
-| Full | 4/5/6/7/8 core: 5 + two six-player extensions: 7 | Chat-scroll at the profile UI capacity with 210 messages + room layout at the profile UI capacity: 2 | Capacity 8 by default; production phases; replay every count; trace on; screenshots and WebM for every executed page; complete Full requires all five counts and both extensions |
+| Smoke | Configured core player counts | Room layout; chat-scroll is excluded even if `--list` registers it | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
+| Regression | Configured core player counts | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
+| Full | Configured core player counts and enabled extensions | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration; complete Full requires the configured scope |
 
-The required total is 2, 5, and 9 cases for Smoke, Regression, and complete Full.
+The exact player counts, capacities, timing, and evidence flags are read from
+`test/e2e/qa-profiles.json`. Required browser-case counts are calculated from the
+configured player counts, enabled extensions, and UI cases.
 Replay is part of each core test and is not counted as a separate case. A targeted
 subset is an investigation result (`PARTIAL`), never a complete-profile `PASS`.
 `captureCoreVideo` controls the separately required MVP 41 core-flow recording;
@@ -277,8 +288,8 @@ privacy settings, or run the shell as Administrator to work around them.
 - **PowerShell script blocked by policy:** start a new local PowerShell
   process with a process-scoped RemoteSigned argument. Do not change a
   persistent execution policy or use Bypass.
-- **Node `child_process.fork` returns `EPERM`:** retry the same common worker-probe
-  wrapper, module path, run ID, and timeout in a process-capable execution context.
+- **Node `child_process.fork` returns `EPERM`:** retry the same common
+  `Invoke-QAWorkerProbe` call, module path, run ID, and timeout in a process-capable execution context.
   Continue only if it confirms the expected ready message, exit code `0`, and child
   cleanup. If the selected Playwright lifecycle also needs an elevated Codex context,
   use `exec_command` with `sandbox_permissions: "require_escalated"`; that permission
@@ -286,14 +297,15 @@ privacy settings, or run the shell as Administrator to work around them.
   marks database preflight, Java, JavaScript, Playwright, and server startup `NOT RUN`.
 - All profiles exclusively use Playwright native `recordVideo`. No external recording or transcoding tools are prerequisites. Never use screen sharing or machine-display capture as a fallback.
 
-Use the single profile table above for each profile's scope and evidence. Smoke,
+Use `test/e2e/qa-profiles.json` and the executable case contract for each profile's
+scope and evidence. Smoke,
 Regression, and Full use this same startup, account cleanup, and server finalizer.
 
 ### WebM video evidence (core gameplay required for all profiles)
 
-모든 프로필은 E2E 브라우저 페이지 내부만 Playwright 내장 녹화로 저장한다. 사전 점검·단위 테스트·정리는 콘솔 로그만 보존한다. DB 차단 등으로 브라우저가 시작되지 않으면 영상은 `NOT RUN`이다. 실행한 필수 시나리오의 영상 누락·저장·검증 실패는 MVP 41 및 프로필을 `BLOCKED`로 기록한다.
+All profiles record only E2E browser pages with Playwright's built-in video capture. Keep preflight, unit-test, and cleanup output in console logs only. If the browser does not start because of a DB block or another prerequisite, mark video as `NOT RUN`. If recording, saving, or validating required scenario video fails after the scenario starts, mark MVP 41 and the profile `BLOCKED`.
 
-DB 클라이언트는 QA_MARIADB_CLIENT_PATH, PATH, 프로젝트 output/qa-tools/mariadb-client/bin, 표준 MariaDB 설치 경로 순으로 찾는다. 명시한 경로가 잘못되면 중단한다. 클라이언트 다운로드/설치는 QA 실행 중 수행하지 않는다.
+Resolve the DB client in this order: `QA_MARIADB_CLIENT_PATH`, `PATH`, the project's `output/qa-tools/mariadb-client/bin`, then standard MariaDB installation paths. Stop if an explicitly configured path is invalid. Do not download or install the client during a QA run.
 
 Every profile records browser pages with Playwright native recordVideo.
 `test/e2e/page-video.js` supplies recording options for all manually created test
@@ -302,7 +314,8 @@ Context creation starts native recording; context closure finalizes each page vi
 The required representative video remains `core-4/core-flow.webm`.
 The helper saves the required named video and a validation JSON, checks WebM EBML,
 Chromium playback metadata and decoded frames, and compares scenario elapsed time
-with video duration using a 1.5-second tolerance. Other pages retain their native
+with video duration; only a video more than 500ms shorter than the measured interval
+fails coverage. Other pages retain their native
 WebM files under `page-videos`. Recording failures have no alternative capture path.
 Playwright native recording still requires its own managed bundled encoder; it is
 not an external QA encoding command. If missing, the common preflight may install
@@ -312,7 +325,8 @@ installation failure or a missing post-install executable is BLOCKED. If the exe
 context cannot access its cache, use the permitted-context retry procedure; never
 substitute a machine-display recorder.
 
-Use PowerShell 7 for the common configuration, tests, cleanup, and reporting.
+Use Windows PowerShell 5.1 or newer for the common configuration, tests, cleanup,
+and reporting.
 Console output is retained as logs; window visibility is not a recording prerequisite.
 Keep each console/transcript log single-writer. Never append with Add-Content to the
 same path that Start-Transcript owns. Write structured stage failures to the run's
@@ -321,27 +335,24 @@ must not replace the original stage exception or skip cleanup.
 If a separate process-scoped execution-policy session is needed:
 
 ```powershell
-$qaPowerShellCommand = Get-Command pwsh.exe -ErrorAction Stop
+$qaPowerShellCommand = Get-Command powershell.exe -ErrorAction Stop
 Start-Process -FilePath $qaPowerShellCommand.Source -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned') -WorkingDirectory (Get-Location).Path
 ```
 
 `RemoteSigned` applies only to that process. Do not change persistent execution
 policy or use `Bypass`. Run configuration and profile selection in that session.
-Any generated or temporary `.ps1` file, especially one containing Korean, must be
-written by `Write-QAUtf8BomScript`. It uses explicit `UTF8Encoding($true)` bytes,
-refuses to reuse an existing path, verifies `EF BB BF`, and passes the file through
-the PowerShell parser before invocation. Smoke, Regression, and Full use this same
-writer for the worker-probe wrapper and must use it for any generated launcher,
-cleanup, or report script. Do not use `Set-Content` or a version-dependent default
-encoding for `.ps1`. Keep BOM handling scoped to PowerShell scripts; write JSON,
-logs, and Markdown with their explicit format encoding.
+No profile generates a temporary PowerShell wrapper. Smoke, Regression, and Full
+call the worker-probe module function directly. The checked-in account-cleanup
+script is BOM/parser-validated before DB access. Keep BOM handling scoped to
+PowerShell scripts; write JSON, logs, and Markdown with their explicit format encoding.
 
 Keep scripts that invoke the QA profile runner outside the runner-owned result
 directory. Store those bootstrap/invocation scripts in the per-run
 `qa-runner-<E2E_RUN_ID>` workspace below the same fixed date directory. The
 `qa-run-<E2E_RUN_ID>` directory is reserved for evidence created by the QA run;
 do not place `Invoke-QAProfile*.ps1` or other caller scripts there. The generated
-worker-probe script is an intentional run artifact and stays in the result directory.
+worker-probe output consists of run-specific logs and structured JSON; the profile
+runner does not generate a PowerShell wrapper.
 
 After profile selection, initialize the run-specific output directory and expected
 video paths before Initial Inspection and 0. Environment Preflight:
@@ -389,7 +400,7 @@ Therefore pre-roll/post-roll can make total playback longer than the measured
 interval and must not cause a failure. Compare coverage one-sided: only a video
 more than 500ms shorter than the measured interval is BLOCKED. Keep absolute
 duration difference as diagnostic metadata, not as a symmetric pass/fail limit.
-A Full profile checks all five core videos and both extension videos before UI;
+A Full profile checks every configured core video and each enabled extension video before UI;
 executed UI videos use the same gate afterward. Section 3.3 runs a PowerShell gate
 immediately after the core suite to verify both artifacts before the UI suite starts.
 
@@ -433,11 +444,15 @@ Run this gate after profile selection and before any Java, JavaScript, or Playwr
 ```powershell
 Write-Host '[QA_PROGRESS] 0/6 Environment preflight started.' -ForegroundColor Cyan
 
+$requiredPowerShellVersion = [version]'5.1'
+if ($PSVersionTable.PSVersion -lt $requiredPowerShellVersion) {
+    throw "Windows PowerShell $requiredPowerShellVersion or newer is required; current version is $($PSVersionTable.PSVersion)."
+}
+
 # This shared gate runs for Smoke, Regression, and Full after profile selection
 # and artifact preparation. No browser page or video recorder exists yet.
 $qaCommonModulePath = Join-Path $projectPath 'scripts\qa\QA.Common.psm1'
 $qaAccountCleanupScriptPath = Join-Path $projectPath 'scripts\qa\Remove-QATestAccounts.ps1'
-$qaWorkerProbeScriptPath = Join-Path $testResultPath ("worker-probe-preflight-$env:E2E_RUN_ID.ps1")
 $qaPreflightGateStatus = 'NOT RUN'
 $qaScriptBomStatus = 'NOT RUN'
 $qaScriptParserStatus = 'NOT RUN'
@@ -471,6 +486,29 @@ try {
         }) -join ' | '
         throw "PowerShell parser rejected $qaCommonModulePath : $moduleParseSummary"
     }
+    $qaScriptDirectory = Join-Path $projectPath 'scripts\qa'
+    $qaScriptFiles = @(Get-ChildItem -LiteralPath $qaScriptDirectory -File |
+        Where-Object {
+            $_.Extension -in @('.ps1', '.psm1') -and
+            $_.Name -notin @('QA.Common.psm1', 'Remove-QATestAccounts.ps1')
+        })
+    if ($qaScriptFiles.Count -eq 0) { throw "No QA PowerShell sources found in $qaScriptDirectory" }
+    $qaScriptParseFailures = [System.Collections.Generic.List[string]]::new()
+    foreach ($qaScriptFile in $qaScriptFiles) {
+        $tokens = $null
+        $parseErrors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile(
+            $qaScriptFile.FullName,
+            [ref]$tokens,
+            [ref]$parseErrors
+        ) | Out-Null
+        foreach ($parseError in $parseErrors) {
+            $qaScriptParseFailures.Add("$($qaScriptFile.Name):$($parseError.Extent.StartLineNumber): $($parseError.Message)")
+        }
+    }
+    if ($qaScriptParseFailures.Count -gt 0) {
+        throw "PowerShell 5.1 parser rejected QA sources: $($qaScriptParseFailures -join ' | ')"
+    }
     $qaScriptParserStatus = 'PASS'
 
     Import-Module $qaCommonModulePath -Force -Global
@@ -478,9 +516,6 @@ try {
         throw 'QA.Common.psm1 did not expose Get-QAFinalVerdict in the runner session.'
     }
     $qaFinalVerdictHelperStatus = 'PASS'
-    $moduleEncodingCheck = Test-QAUtf8BomScript -Path $qaCommonModulePath
-    $qaScriptBomStatus = $moduleEncodingCheck.Bom
-    $qaScriptParserStatus = $moduleEncodingCheck.Parser
 
     # Parse the checked-in account cleanup script before DB checks, tests, or startup.
     $accountCleanupScriptCheck = Test-QAUtf8BomScript -Path $qaAccountCleanupScriptPath
@@ -527,23 +562,10 @@ try {
     )
 
     if ($e2eEnabled) {
-        $scriptWriteResult = New-QAWorkerProbeScript -Path $qaWorkerProbeScriptPath
-        $qaScriptBomStatus = $scriptWriteResult.Bom
-        $scriptParseResult = Test-QAUtf8BomScript -Path $qaWorkerProbeScriptPath
-        $qaScriptParserStatus = $scriptParseResult.Parser
-
-        $workerProbeOutput = @(& $qaWorkerProbeScriptPath `
+        $qaWorkerProbeResult = Invoke-QAWorkerProbe `
             -ProjectPath $projectPath `
             -RunId $env:E2E_RUN_ID `
-            -ArtifactDirectory $testResultPath)
-        $workerProbeJsonLine = $workerProbeOutput |
-            ForEach-Object { [string]$_ } |
-            Where-Object { $_ -match '^\s*\{' } |
-            Select-Object -Last 1
-        if ([string]::IsNullOrWhiteSpace($workerProbeJsonLine)) {
-            throw "PowerShell probe wrapper produced no JSON result. Output: $($workerProbeOutput -join ' ')"
-        }
-        $qaWorkerProbeResult = $workerProbeJsonLine | ConvertFrom-Json -ErrorAction Stop
+            -ArtifactDirectory $testResultPath
         $qaWorkerProbeStatus = [string]$qaWorkerProbeResult.Status
         $probePassed = $qaWorkerProbeResult.Status -eq 'PASS' `
             -and $qaWorkerProbeResult.ReadyReceived `
@@ -566,7 +588,7 @@ try {
     if ($qaAccountCleanupScriptStatus -ne 'PASS') { $qaScriptParserStatus = 'FAIL' }
     if ($null -eq $qaWorkerProbeResult) {
         $qaWorkerProbeResult = [pscustomobject]@{
-            Status = if ($qaWorkerProbeStatus -eq 'NOT RUN') { 'SCRIPT_BOM_OR_PARSER_FAILED' } else { $qaWorkerProbeStatus }
+            Status = if ($qaWorkerProbeStatus -eq 'NOT RUN') { 'PREFLIGHT_FAILED' } else { $qaWorkerProbeStatus }
             RunId = $env:E2E_RUN_ID
             LauncherPid = $null
             WorkerPid = $null
@@ -585,7 +607,7 @@ try {
     $qaPreflightGateStatus = if ($qaWorkerProbeResult.Status -in @('SPAWN_ERROR', 'TIMEOUT', 'CLEANUP_FAILED', 'NO_RESULT', 'INTERRUPTED', 'EVENT_LOG_FAILED') -or $qaWorkerProbeResult.SpawnErrorCode -eq 'EPERM') { 'BLOCKED' } else { 'FAIL' }
     $qaFinalVerdict = $qaPreflightGateStatus
     $qaFinalVerdictReason = "PowerShell/worker preflight failed before database, tests, and server startup: $failureReason"
-    $qaPreflightReportPath = Join-Path $testResultPath 'qa-preflight-bom-parser-worker-report.md'
+    $qaPreflightReportPath = Join-Path $testResultPath 'qa-preflight-powershell-worker-report.md'
     if (Get-Command Save-QAWorkerProbeFailureReport -ErrorAction SilentlyContinue) {
         Save-QAWorkerProbeFailureReport `
             -Path $qaPreflightReportPath `
@@ -599,22 +621,22 @@ try {
             -Reason $failureReason | Out-Null
     } else {
         $fallbackReport = @"
-# MAFIAGAME QA 사전 점검 실패 보고서
+# MAFIAGAME QA Preflight Failure Report
 
-- 실행 ID: $env:E2E_RUN_ID
-- 선택 프로필: $e2eProfile
-- 최종 판정: $qaFinalVerdict
-- MVP 41: BLOCKED (worker 사전 점검이 테스트 시작 전에 중단됨)
+- Run ID: $env:E2E_RUN_ID
+- Selected profile: $e2eProfile
+- Final verdict: $qaFinalVerdict
+- MVP 41: BLOCKED (worker preflight stopped before tests started)
 - PowerShell: $($PSVersionTable.PSVersion)
-- UTF-8 BOM 확인: $qaScriptBomStatus
+- QA.Common UTF-8 BOM: $qaScriptBomStatus
 - PowerShell parser: $qaScriptParserStatus
 - Worker probe: $($qaWorkerProbeResult.Status)
-- 준비 응답: $($qaWorkerProbeResult.ReadyReceived)
-- Child 종료 코드: $($qaWorkerProbeResult.ExitCode)
-- Child/launcher 정리: $($qaWorkerProbeResult.ChildCleanupStatus) / $($qaWorkerProbeResult.CleanupStatus)
-- Java/JavaScript/Playwright/서버: NOT RUN / NOT STARTED
-- 원인: $failureReason
-- 산출물: $testResultPath
+- Ready response received: $($qaWorkerProbeResult.ReadyReceived)
+- Child exit code: $($qaWorkerProbeResult.ExitCode)
+- Child/launcher cleanup: $($qaWorkerProbeResult.ChildCleanupStatus) / $($qaWorkerProbeResult.CleanupStatus)
+- Java/JavaScript/Playwright/server: NOT RUN / NOT STARTED
+- Reason: $failureReason
+- Artifacts: $testResultPath
 "@
         [System.IO.File]::WriteAllText($qaPreflightReportPath, $fallbackReport, (New-Object System.Text.UTF8Encoding($false)))
     }
@@ -643,7 +665,7 @@ if ($e2eEnabled) {
     if ($nativeVideoBundleExitCode -ne 0 -or $null -eq $nativeVideoBundleResult -or $nativeVideoBundleResult.status -ne 'PASS') {
         $qaFinalVerdict = 'BLOCKED'
         $gameplayVideoState = 'BLOCKED'
-        $qaFinalVerdictReason = 'Playwright 전용 녹화 번들 준비 실패. 대체 녹화 없이 중단합니다.'
+        $qaFinalVerdictReason = 'Failed to prepare the Playwright recording bundle. Stopping without a fallback recorder.'
         throw $qaFinalVerdictReason
     }
     if ([string]::IsNullOrWhiteSpace([string]$nativeVideoBundleResult.browserCachePath)) {
@@ -763,7 +785,7 @@ if (-not $e2eEnabled) {
     $gameplayVideoState = 'NOT RUN'
     if ($qaFinalVerdict -ne 'FAIL') {
         $qaFinalVerdict = 'BLOCKED'
-        $qaFinalVerdictReason = 'E2E가 비활성화되어 필수 핵심 게임 WEBM 증거를 만들지 않았습니다.'
+        $qaFinalVerdictReason = 'E2E is disabled, so required core-game WebM evidence was not captured.'
     }
 }
 ```
@@ -772,7 +794,7 @@ if (-not $e2eEnabled) {
 
 If the shared Node worker probe returns `SPAWN_ERROR` with `EPERM`, first check
 whether the current execution boundary blocks Node from creating child processes.
-Retry the same generated BOM-checked wrapper, worker module path, run ID, and timeout
+Retry the same `Invoke-QAWorkerProbe` helper, worker module path, run ID, and timeout
 in an execution context that permits child creation. Continue to DB/tests/server
 only when that same helper records the expected ready response, exit code `0`, and
 verified child/launcher cleanup. If permission is not granted or the retry fails,
@@ -875,13 +897,13 @@ if ($javaStage.Status -eq 'FAIL' -or ($null -ne $javaTestExitCode -and $javaTest
 
 If Java exits nonzero, retain its failure details and leave JavaScript, coverage, server startup, and browser suites as `NOT RUN` for this attempt. Do not alter or erase its exit code.
 
-모든 프로필의 Java 단계는 위 공통 실행기로 최대 900초 동안 기다린다. 제한은 실행 전에 조정할 수 있지만 제거하지 않는다. 실행기는 별도 stdout/stderr 파일, `java-progress.jsonl`, `java-stage.json`을 실행 중 저장하며, 실행별 Gradle init script로 suite/test 시작·종료를 기록한다. Gradle stdout/stderr는 콘솔에 직접 표시하지 않고 로그 파일에 보존한다. 실행 시작 안내, 필터된 suite/test 시작·종료 표식, 15초 간격의 로그 크기 heartbeat를 콘솔에 표시한다. runner는 현재 `GRADLE_USER_HOME` 또는 프로젝트 `.gradle-test` 경로의 쓰기 가능 여부를 실행별 probe 파일로 확인하고, 쓸 수 없으면 무시 대상인 `build/qa-gradle-user-home`을 사용한다. 자식 프로세스 시작 직후 기존 환경값을 복구한다. 테스트 등록·시작만으로 통과 처리하지 않는다. PID·부모 PID·생성 시각으로 추적한 Gradle launcher/daemon/worker만 정리하고 추적 권한이나 정리 확인이 부족하면 BLOCKED로 유지한다. 제한 시간 중단 시 실제 Gradle 종료 코드는 null이며 강제 종료 코드를 테스트 assertion 실패로 해석하지 않는다.
+Every profile runs the Java stage with the shared runner and a timeout of up to 900 seconds. The timeout may be adjusted before a run but must not be removed. The runner writes separate stdout/stderr files, `java-progress.jsonl`, and `java-stage.json` during execution, and records suite/test start and finish events with a per-run Gradle init script. Gradle stdout/stderr are retained in log files rather than printed directly to the console. The console shows startup notices, filtered suite/test start and finish markers, and a log-size heartbeat every 15 seconds. The runner checks whether the current `GRADLE_USER_HOME` or project `.gradle-test` path is writable using a per-run probe file; if not, it uses the ignored `build/qa-gradle-user-home` directory. Restore inherited environment values immediately after starting the child process. Test registration or startup alone is not a pass. Clean up only Gradle launchers, daemons, and workers tracked by PID, parent PID, and creation time; retain `BLOCKED` if process tracking permission or cleanup verification is insufficient. If a timeout interrupts the run, the actual Gradle exit code is null; do not interpret a forced-termination code as a test assertion failure.
 
-모든 프로필은 Java 단계보다 앞서 현재 PowerShell PID와 시작 시각으로 읽기 전용 Win32_Process 트리 사전 점검을 수행한다. 사전 점검이 PASS일 때만 그 PID/시각을 Java runner에 넘긴다. runner는 같은 PowerShell 프로세스 인스턴스인지 다시 확인하고 일치하면 동일 CIM 사전 조회를 중복하지 않는다. 사전 점검이 BLOCKED이면 Gradle을 시작하지 않고 Java와 종속 coverage를 BLOCKED/NOT RUN으로 남긴다. 동일한 프로세스 추적 정보가 서버 PID·자식 프로세스 소유 확인과 안전한 정리에 필요하므로 서버 launcher도 시작하지 않는다. 서버 health와 core/UI 브라우저 단계는 BLOCKED/NOT RUN으로 남기고 계정 정리와 보고는 계속한다. JavaScript는 독립 단계로 자체 선행 조건을 만족하면 진행할 수 있다. 권한 경계가 원인이면 승인된 실행 컨텍스트에서 새 ID로 선택 프로필을 재실행한다. ACL·서비스·영구 실행 정책을 변경하지 않으며, 최초 차단과 승인 컨텍스트 결과를 각각 보존한다.
+Before the Java stage, every profile performs a read-only Win32_Process tree preflight using the current PowerShell PID and process start time. Pass that PID and time to the Java runner only if preflight passes. The runner verifies that it is the same PowerShell process instance and skips a duplicate CIM preflight when they match. If preflight is `BLOCKED`, do not start Gradle; record Java and dependent coverage as `BLOCKED`/`NOT RUN`. Because the same process-tracking data is required to verify server PID and child-process ownership and to clean them up safely, do not start the server launcher either. Record server health and core/UI browser stages as `BLOCKED`/`NOT RUN`, then continue account cleanup and reporting. JavaScript may proceed as an independent stage if its own prerequisites pass. If the permission boundary is the cause, rerun the selected profile with a new ID in an authorized execution context. Do not change ACLs, services, or persistent execution policy; preserve the initial block and the authorized-context result separately.
 
-Thread dump는 기본 NOT RUN이다. 별도 QA 실행에서 같은 권한으로 수집이 허용된 경우에만 `-CollectThreadDump`를 지정한다. 확인한 worker에 프로젝트 JDK의 `jcmd Thread.print`를 최대 10초 동안 시도하고 stdout/stderr를 보존한다. Access denied나 수집 실패는 진단 BLOCKED이며 테스트 정지의 원인이나 assertion 실패가 아니다. 권한 상승·ACL·방화벽·실행 정책 변경과 자동 재실행은 하지 않는다. 실행기 세션 자체가 중단됐으면 마지막 RUNNING 기록도 완료 결과로 간주하지 않는다.
+Thread dumps are `NOT RUN` by default. Specify `-CollectThreadDump` only when a separate QA run permits collection with the same permissions. For a verified worker, try the project's JDK `jcmd Thread.print` for up to 10 seconds and preserve stdout/stderr. Access denied or collection failure makes the diagnostic `BLOCKED`; it is not the reason tests stopped and is not an assertion failure. Do not elevate permissions, change ACLs, firewalls, or execution policy, or rerun automatically. If the runner session itself was interrupted, do not treat its last `RUNNING` record as a completed result.
 
-녹화 번들 JSON의 `attempts`에는 비밀값을 제거한 CLI stdout/stderr, 실제 종료 코드, signal, timeout, PID와 정리 확인 상태를 기록하고 `paths`/`missingPaths`에는 예상·누락 파일을 기록한다. 설치 명령 코드 0만으로 통과 처리하지 않고 파일 존재·크기를 확인한다. 다른 실행 컨텍스트의 설치 명령이나 외부 녹화기로 우회하지 않는다.
+In the recording-bundle JSON, record CLI stdout/stderr with secrets removed, actual exit code, signal, timeout, PID, and cleanup-verification status in `attempts`; record expected and missing files in `paths`/`missingPaths`. An install command exit code of 0 alone is not a pass; verify that files exist and check their sizes. Do not bypass this process with an install command from another execution context or an external recorder.
 
 `build.gradle` makes the Gradle `test` task depend on `jsTest`. The QA run executes
 the Java and JavaScript suites separately so that the Java result is not hidden by a
@@ -934,17 +956,7 @@ if ($qaStopAfterTestFailure) {
     $savedNativePreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        node --test --test-isolation=none --test-reporter=tap `
-            test/js/stomp-client.test.js `
-            test/js/room-list.test.js `
-            test/js/chat.test.js `
-            src/test/js/room-state.test.mjs `
-            test/js/e2e-profile.test.js `
-            test/js/qa-worker-probe.test.js `
-            test/js/release-coverage.test.js `
-            test/js/qa-playwright-results.test.js `
-            test/js/qa-output-path.test.js `
-            test/js/page-video.test.js 2>&1 |
+        npm.cmd --silent run test:js 2>&1 |
             Tee-Object $releaseJavaScriptTapPath
         $javaScriptTestExitCode = $LASTEXITCODE
     } finally {
@@ -965,7 +977,7 @@ if ($qaStopAfterTestFailure) {
 
 If JavaScript exits nonzero, retain its failure details and leave coverage, server startup, discovery, and browser suites as `NOT RUN` for this attempt.
 
-This is the same ten-file test set declared by `package.json`'s `test:js` script and used by all three QA profiles. It includes case-result, dated-output, and current Playwright page-video recorder regressions. The Java and JavaScript optimization and worker-probe regression checks are common gates in Smoke, Regression, and Full; only the Playwright scope and phase timing differ by profile.
+The `package.json` `test:js` script is the single source for the JavaScript test set used by all three QA profiles. It includes case-result, dated-output, and current Playwright page-video recorder regressions. The Java and JavaScript optimization and worker-probe regression checks are common gates in Smoke, Regression, and Full; only the Playwright scope and phase timing differ by profile.
 `--test-isolation=none` keeps the Node test runner in one process, which is required
 in restricted Windows environments where the default per-file child-process spawn can
 return `EPERM`. Do not run `npm install` or download test browsers as part of QA. The sole automatic-install exception is the missing Playwright native recording bundle and its required companions through the common preflight helper.
@@ -1015,11 +1027,11 @@ Report the standalone JavaScript result separately from the Gradle Java result. 
 direct Node command is unavailable, classify JavaScript as `BLOCKED`; do not silently
 replace it with source inspection.
 
-### 0.1.2-beta 전체 보고서 공통 실행 검사
+### 0.1.2-beta Shared Release-Coverage Checks
 
-Smoke·Regression·Full은 모두 위의 공통 실행 목록에 있는 JavaScript 테스트 파일과 같은 Java runner를 사용한다. Coverage는 현재 실행의 Java와 JavaScript suite가 모두 PASS하고 JavaScript TAP 결과가 완료된 뒤에만 한 번 실행한다. 실제 Java/JavaScript 실패나 불완전 TAP이 있으면 verifier를 실행하지 않고 coverage를 `NOT RUN`으로 남긴다. Java 또는 TAP의 선행 조건이 환경 차단으로 준비되지 않았으면 coverage는 `BLOCKED`/`NOT RUN`으로 기록하고, 준비되지 않은 산출물을 검사 실패로 기록하지 않는다. 검사는 이번 실행 시각 이후의 JUnit XML과 TAP에서 필수 사례의 실제 성공을 확인하며 누락·실패·건너뜀·이전 실행 결과 재사용은 통과로 처리하지 않는다. 파일 수와 테스트 사례 수를 고정해 판정하지 않는다.
+Smoke, Regression, and Full use the same Java runner and JavaScript test files from the shared execution list above. Run coverage exactly once, and only after Java and the JavaScript suite both pass for the current run and the JavaScript TAP result is complete. If Java or JavaScript fails, or TAP is incomplete, do not run the verifier and record coverage as `NOT RUN`. If an environment block prevents Java or TAP prerequisites from being prepared, record coverage as `BLOCKED`/`NOT RUN`; do not report missing prerequisite artifacts as failed checks. Verify actual required-case passes in JUnit XML and TAP generated after this run started. Missing, failed, skipped, or reused results from an earlier run are not passes. Do not base the verdict on fixed file or test-case counts.
 
-Java가 프로세스 추적 권한 문제로 BLOCKED이면 해당 실행의 Java와 coverage 결과를 BLOCKED로 보존하고, 그 산출물로 coverage를 재시도하지 않는다. 승인된 프로세스 실행 컨텍스트에서 다시 진행할 때는 새 `E2E_RUN_ID`로 QA를 실행해 Java XML·JavaScript TAP·보고서를 새 경로에 생성한다. 후속 실행의 PASS는 최초 실행의 BLOCKED 기록을 덮어쓰지 않는다.
+If Java is `BLOCKED` because process-tracking permission is unavailable, preserve Java and coverage as `BLOCKED` for that run and do not retry coverage with those artifacts. When continuing in an authorized process-execution context, run QA with a new `E2E_RUN_ID` so Java XML, JavaScript TAP, and the report are written to a new path. A later `PASS` must not overwrite the initial `BLOCKED` record.
 
 ```powershell
 $releaseJavaScriptTapComplete = $false
@@ -1105,27 +1117,27 @@ Write-Host "[QA_PROGRESS] Release coverage status=$releaseCoverageStatus; exit=$
 Smoke, Regression, and Full all use the required release execution gate against
 the current Java and JavaScript results before any browser suite can start.
 
-| 전체 보고서 항목 | 세 프로필 공통 검사 | 별도 브라우저·운영 증거 |
+| Release report item | Common check in all profiles | Separate browser/production evidence |
 |---|---|---|
-| TASK-01 | 마피아 일부/전체 미제출, 보호·방어·동시 제출·기한 경계 Java 회귀 | 선택과 실제 제출을 구분. 재현되지 않은 집계 버그를 수정 완료로 주장하지 않음 |
-| TASK-02 / FIND-01 | 저장 실패 비공개·재시도·중복 통계 방지·다른 방 타이머 Java 회귀 | 실제 운영 DB 지연은 별도 측정 |
-| TASK-03 | H2 생성→게임→전원 퇴장→삭제 100회, 삭제 실패·예약 정리 | heap 표본으로 장기 누수 부재를 확정하지 않음 |
-| TASK-04 | 설정·시작·대기 복귀·즉시/예약 방장 이전 지연 중 다른 방 Java 회귀 | mock 지연은 운영 처리량 보증이 아님 |
-| TASK-05 / FIND-02·04 | 공유 상태 정책, 역할 순서/UUID/만료, presence 버전 JS 회귀 | 실제 다중 브라우저 재접속은 해당 E2E 결과로 보고 |
-| TASK-06 | 종료 메모 저장소·선택 속성·대상 값 제거, 다음 게임·재접속 JS 회귀 | 실제 역할 공개 유지와 추정 메모 제거를 구분 |
-| TASK-07 | 준비·사망 상태 JS 회귀 | 공통 room-layout에서 실제 준비/취소 연두색, 모바일 준비색, 게임 중 방장/사망 우선순위 검사 |
-| TASK-08 / FEAT-01 | 채널·시스템 클래스 JS 회귀 | 공통 room-layout에서 본인/상대 마피아 낮→밤→낮 자주색과 4px 강조선, 모바일/reduced-motion 검사 |
-| TASK-09 / FIND-05 | 온라인/방 인원 분리, 복수 탭, 지연된 로비 스냅샷 Java/JS 회귀 | 실제 로비·연결 변화는 core/UI 결과와 구분 |
-| TASK-10 | 기존 채팅 권한·수신자 정책 Java 회귀 | 신규 기능 확장은 별도 미래 작업 |
-| TASK-11 | 요청에서 제외, 공통 실행 검사에도 제외 | 다중 서버 도입 검증 미실행 |
-| TASK-12 | 재접속/삭제/새 게임 예약 취소 Java 회귀 | 기존 키 직접 취소 구현 유지 |
-| TASK-13 / FIND-03 | 실제 Spring 템플릿·목적지 해석, 상태/역할/결과 요청 세션만 전달 Java 회귀 | 사용자 전체 알림·공개 topic 범위 보존도 검사 |
-| TASK-14 | 요청자 로비 스냅샷, stale fetch/삭제 보호 Java/JS 회귀 | 공통 로비 화면 검사 |
-| TASK-15 | 8명·100회 카드/옵션 재생성 0·포커스 유지 JS 회귀 | jsdom 수치와 실제 브라우저 성능을 구분 |
-| TASK-16 | 서버 페이즈 메타데이터·기본/현재 시간·최소 인원 Java 회귀 | Full만 실제 운영 페이즈 시간 판정 |
-| TASK-17 | 공통 WebSocket 오류 형식·한국어 메시지·broadcast=false Java 회귀 | 기대 오류와 서버 장애를 구분 |
+| TASK-01 | Java regressions for partial/full Mafia non-submission, protection/defense, concurrent submissions, and deadline boundaries | Distinguish selection from actual submission. Do not claim an aggregation bug is fixed unless it was reproduced. |
+| TASK-02 / FIND-01 | Java regressions for private handling of save failures, retries, duplicate-stat prevention, and timers in other rooms | Measure production DB latency separately. |
+| TASK-03 | 100 H2 create-game-all-players-leave-delete cycles, deletion failures, and scheduled-task cleanup | Heap samples alone do not establish the absence of long-term leaks. |
+| TASK-04 | Java regressions for room setup/start/return-to-waiting and immediate/scheduled host transfer while another room is delayed | Mock delays do not guarantee production throughput. |
+| TASK-05 / FIND-02·04 | JS regressions for shared-state policy, role ordering/UUID/expiry, and presence versions | Report actual multi-browser reconnect behavior using the relevant E2E results. |
+| TASK-06 | JS regressions for end-of-game memo storage, optional properties, target removal, next games, and reconnects | Distinguish actual role visibility from removal of inferred notes. |
+| TASK-07 | JS regressions for ready/dead states | The shared room-layout case checks ready/cancel green, the mobile ready color, and in-game host/dead-state priority. |
+| TASK-08 / FEAT-01 | JS regressions for channel and system-message classes | The shared room-layout case checks the 4px accent and purple day-to-night-to-day styling for own/other Mafia, including mobile and reduced-motion behavior. |
+| TASK-09 / FIND-05 | Java/JS regressions for online/room count separation, multiple tabs, and delayed lobby snapshots | Distinguish actual lobby/connection changes from core/UI results. |
+| TASK-10 | Java regressions for existing chat permissions and recipient policy | New feature expansion is separate future work. |
+| TASK-11 | Excluded from the request and the common execution checks | Multi-server adoption validation was not run. |
+| TASK-12 | Java regressions for reconnect/delete/new-game scheduled cancellation | Preserve the existing direct-key cancellation implementation. |
+| TASK-13 / FIND-03 | Java regressions for real Spring template/destination resolution and forwarding only the requesting session for state/role/result requests | Also verify preservation of user-wide notifications and public-topic scope. |
+| TASK-14 | Java/JS regressions for the requester's lobby snapshot and stale-fetch/deletion protection | Common lobby-screen checks. |
+| TASK-15 | JS regressions for 8 players, 100 iterations, zero card/option regeneration, and focus retention | Distinguish jsdom measurements from real-browser performance. |
+| TASK-16 | Java regressions for server phase metadata, default/current time, and minimum player count | Only Full checks actual production phase durations. |
+| TASK-17 | Java regressions for the shared WebSocket error format, Korean error messages, and `broadcast=false` | Distinguish expected errors from server outages. |
 
-필수 실행 항목의 클래스·메서드·JS 테스트명은 `scripts/qa/verify-release-coverage.mjs`에서 관리한다. `release-coverage.json`의 PASS는 공통 회귀 실행 증거이며 브라우저나 운영 부하 검증의 PASS를 대신하지 않는다. 파일의 browser 항목은 별도 증거가 필요하므로 NOT RUN으로 남고, 선택한 프로필의 실제 UI 결과를 최종 보고서에 따로 기록한다. 과거 실패 보고서를 덮어쓰지 않는다.
+Required class/method and JavaScript test names are maintained in `scripts/qa/verify-release-coverage.mjs`. A `PASS` in `release-coverage.json` is evidence of common regression execution; it does not replace browser or production-load validation. Browser entries remain `NOT RUN` because they require separate evidence. Record the selected profile's actual UI results separately in the final report. Do not overwrite reports from earlier failures.
 
 ## 3. Playwright E2E Tests
 
@@ -1133,15 +1145,15 @@ Print `[QA_PROGRESS] 3/6 Playwright/server lifecycle started.` before the shared
 lifecycle. Browser page recording runs during each selected browser scenario; preflight, suites and cleanup progress are retained as console logs.
 
 The shared preflight above checks the same `child_process.fork` capability that
-Playwright needs for its worker runner. Smoke, Regression, and Full all call the
-same BOM writer/parser and worker-probe helper. Run sections 3.1–3.5 only when both
+Playwright needs for its worker runner. Smoke, Regression, and Full all use the same
+PowerShell source checks and worker-probe helper. Run sections 3.1–3.5 only when both
 `$e2eEnabled` and `$playwrightWorkerAvailable` are `$true`. Within that branch, start
 the QA server only when `$javaProcessTrackingPreflightStatus` is `PASS`;
 Playwright discovery/core/UI also require a healthy QA server. When process tracking is blocked, do not start Gradle
 for the server or any Playwright command: record server startup as `BLOCKED`, health
 and browser suites as `NOT RUN`, and server cleanup as `NOT RUN` because no server
 process was started. Continue independent account cleanup and reporting. When
-`$e2eEnabled` is `$false`, mark E2E items `NOT RUN`. A script write/parser/probe failure produces a
+`$e2eEnabled` is `$false`, mark E2E items `NOT RUN`. A PowerShell source/parser/probe failure produces a
 Korean preflight report and aborts the whole run before database access,
 Java/JavaScript tests, server startup, or Playwright discovery; all those later items
 are `NOT RUN`/`NOT STARTED`. The report includes script BOM/parser status, readiness
@@ -1330,8 +1342,8 @@ profile. In particular, the `try` must begin before `Start-Process`, and
 `$startedServer` must be set immediately after it returns, before log inspection,
 health checks, or any other operation that can throw.
 
-Use the Evidence policy by profile table above for profile-specific counts, timing,
-screenshots, traces, and videos. This section defines the shared server lifecycle only.
+Use `test/e2e/qa-profiles.json` for profile-specific counts, timing, screenshots,
+traces, and videos. This section defines the shared server lifecycle only.
 
 Start a fresh application instance built from the current workspace. Do not stop or
 reuse the user's existing server. This block is the first body of the shared outer
@@ -1617,10 +1629,10 @@ if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
     Write-Host "[QA_PROGRESS] Core result gate: $coreResultStatus; verifier exit code: $playwrightCoreResultExitCode; evidence: $coreResultGatePath" -ForegroundColor Cyan
     if ($coreResultStatus -eq 'FAIL' -and $qaFinalVerdict -ne 'FAIL') {
         $qaFinalVerdict = 'FAIL'
-        $qaFinalVerdictReason = '핵심 Playwright 필수 사례가 실패했습니다.'
+        $qaFinalVerdictReason = 'A required core Playwright case failed.'
     } elseif ($coreResultStatus -eq 'BLOCKED' -and $qaFinalVerdict -ne 'FAIL') {
         $qaFinalVerdict = 'BLOCKED'
-        $qaFinalVerdictReason = '핵심 Playwright 필수 사례 결과가 누락·건너뜀·중단되어 판정할 수 없습니다.'
+        $qaFinalVerdictReason = 'A required core Playwright case is missing, skipped, or interrupted, so its result cannot be determined.'
     } elseif ($coreResultStatus -eq 'PARTIAL') {
         $qaPartialScope = $true
     }
@@ -1662,8 +1674,12 @@ if ($coreSuiteStarted) {
         $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $gameplayVideoDirectory 'six-to-five-threshold/six-to-five-threshold.webm')
         $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $gameplayVideoDirectory 'deadline-reconnect/deadline-reconnect.webm')
     }
-    $requiredCoreVideoEvidence | ConvertTo-Json -Depth 12 |
-        Set-Content -LiteralPath (Join-Path $testResultPath 'core-native-video-gate.json') -Encoding utf8
+    $coreVideoGateJson = ConvertTo-Json -InputObject $requiredCoreVideoEvidence -Depth 12
+    [IO.File]::WriteAllText(
+        (Join-Path $testResultPath 'core-native-video-gate.json'),
+        $coreVideoGateJson,
+        [Text.UTF8Encoding]::new($false)
+    )
     $representativeVideoEvidence = $requiredCoreVideoEvidence[0]
     $gameplayVideoPath = $representativeVideoEvidence.VideoPath
     $gameplayVideoValidationPath = Join-Path (Split-Path -Parent $gameplayVideoPath) 'core-video-validation.json'
@@ -1682,9 +1698,9 @@ if ($coreSuiteStarted) {
 if (-not $qaStopAfterTestFailure -and $gameplayVideoState -ne 'PASS' -and $qaFinalVerdict -ne 'FAIL') {
     $qaFinalVerdict = 'BLOCKED'
     $qaFinalVerdictReason = if ($e2eEnabled) {
-        '필수 핵심 게임 WEBM 또는 Chromium 재생 검증 결과가 없거나 유효하지 않습니다.'
+        'Required core-game WebM or Chromium playback validation is missing or invalid.'
     } else {
-        'E2E가 비활성화되어 필수 핵심 게임 WEBM 증거를 만들지 않았습니다.'
+        'E2E is disabled, so required core-game WebM evidence was not captured.'
     }
 }
 
@@ -1738,10 +1754,10 @@ if ($canStartUiSuite) {
     Write-Host "[QA_PROGRESS] UI result gate: $uiResultStatus; verifier exit code: $playwrightUiResultExitCode; evidence: $uiResultGatePath" -ForegroundColor Cyan
     if ($uiResultStatus -eq 'FAIL' -and $qaFinalVerdict -ne 'FAIL') {
         $qaFinalVerdict = 'FAIL'
-        $qaFinalVerdictReason = 'UI Playwright 필수 사례가 실패했습니다.'
+        $qaFinalVerdictReason = 'A required UI Playwright case failed.'
     } elseif ($uiResultStatus -eq 'BLOCKED' -and $qaFinalVerdict -ne 'FAIL') {
         $qaFinalVerdict = 'BLOCKED'
-        $qaFinalVerdictReason = 'UI Playwright 필수 사례 결과가 누락·건너뜀·중단되어 판정할 수 없습니다.'
+        $qaFinalVerdictReason = 'A required UI Playwright case is missing, skipped, or interrupted, so its result cannot be determined.'
     } elseif ($uiResultStatus -eq 'PARTIAL') {
         $qaPartialScope = $true
     }
@@ -1763,13 +1779,17 @@ if ($canStartUiSuite) {
     if ($e2eProfile -ne 'smoke') {
         $requiredUiVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $projectPath "output/test_output/$testOutputDate/chat-scroll-test-$e2eRunId/chat-scroll.webm")
     }
-    $requiredUiVideoEvidence | ConvertTo-Json -Depth 12 |
-        Set-Content -LiteralPath (Join-Path $testResultPath 'ui-native-video-gate.json') -Encoding utf8
+    $uiVideoGateJson = ConvertTo-Json -InputObject $requiredUiVideoEvidence -Depth 12
+    [IO.File]::WriteAllText(
+        (Join-Path $testResultPath 'ui-native-video-gate.json'),
+        $uiVideoGateJson,
+        [Text.UTF8Encoding]::new($false)
+    )
     if (@($requiredUiVideoEvidence | Where-Object Status -NE 'PASS').Count -gt 0) {
         $gameplayVideoState = 'BLOCKED'
         if ($qaFinalVerdict -ne 'FAIL') {
             $qaFinalVerdict = 'BLOCKED'
-            $qaFinalVerdictReason = '필수 UI 시나리오 내장 영상 검증이 실패했습니다.'
+            $qaFinalVerdictReason = 'Required UI scenario video validation failed.'
         }
     }
 }
@@ -1787,9 +1807,9 @@ Record each exact case identity and result from `core/results.json` and
 `ui/results.json`, both suite exit codes, and the result-gate JSON/logs. The gate
 distinguishes missing, skipped, interrupted, failed, and passed cases. Required
 cases that were skipped or interrupted cannot be counted as successful. Full
-subsets remain `PARTIAL`; they never satisfy the nine-case Full profile.
+subsets remain `PARTIAL`; they never satisfy the complete configured Full profile.
 
-Use the single profile table in Evidence policy by profile for the required inventory.
+Use the executable case contract and profile JSON for the required inventory.
 Replay remains inside its parent core case; registered Smoke chat-scroll is outside
 the Smoke required inventory. Cases intentionally outside the selected profile are
 `NOT RUN`, not required-case failures.
@@ -1801,7 +1821,7 @@ isolation has been demonstrated.
 Verify:
 
 - MariaDB preflight passed before any application process was started
-- Full: combined Playwright discovery listed five count-driven cases, both six-player resilience cases, chat-scroll, and the 8-player room-layout case
+- Full: combined Playwright discovery listed every configured count-driven case, each enabled resilience case, chat-scroll, and the configured room-layout case
 - Smoke/Regression: no redundant discovery pass was run; report the profile-derived inventory and actual executed cases
 - The desktop modal footer keeps the checkbox and both action buttons inline; at 390px, `상세보기` and `닫기` appear below the checkbox at the bottom-right with no overflow
 - Closing without checking allows the modal to appear on the next visit
@@ -1896,12 +1916,12 @@ Verify:
 - The parity case where alive Mafia equals the alive citizen faction ends in Mafia victory before the next night cycle
 - The chat composer footer is compact in every profile: 51px with 36px controls at desktop, and 55px with 40px controls at 390px; input and send text match at 12px desktop and 16px mobile
 - `마피아 채널` is fully visible without clipping in the selector
-- Full chat-scroll: 210 submissions retain only the latest 200 rendered messages; Regression uses 30 submissions to verify the browser scroll path without the 210-message stress cost
+- Chat-scroll submits the selected profile's configured `chatMessageCount` from `test/e2e/qa-profiles.json`; the message list retains only the latest 200 rendered messages and scrolls internally
 - The waiting room has no standalone `GAME` placeholder or visible game-action panel; after start, the private role modal is visible for confirmation
 - The private role modal uses a focused `당신의 직업` reveal and confirmation control, shows Mafia teammate names or the solo-Mafia notice only to Mafia, and contains no warning alert card; the public game state still hides roles
 
-The selected profile maps to the executable scope in the single Evidence policy by
-profile table above. Nickname and composition service/database/browser checks are
+The selected profile maps to the executable scope through the profile JSON and case
+contract. Nickname and composition service/database/browser checks are
 common gates; Mafia teammate checks follow the configured player counts.
 
 Full QA must map to the following executable cases:
@@ -1920,7 +1940,7 @@ Full QA's UI regression inventory must also map to these executable cases:
 
 | Case | Playwright test | Required result |
 |---|---|---|
-| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case verifies the 51px desktop footer, 36px controls, and matching 12px input/send fonts; the shared room-layout case checks 55px/40px/16px at 390px; 210 submissions render only the latest 200 messages; the message list scrolls internally; document height stays stable; screenshot and video are saved under the current `E2E_RUN_ID` |
+| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case uses the selected profile's configured `chatMessageCount`; it verifies the 51px desktop footer, 36px controls, and matching 12px input/send fonts; the shared room-layout case checks 55px/40px/16px at 390px; the message list retains only the latest 200 messages, scrolls internally, and keeps document height stable; screenshot and video are saved under the current `E2E_RUN_ID` |
 | 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; the role modal uses the focused `당신의 직업` reveal and has no warning alert card; the desktop composer footer is 51px with 36px controls and matching 12px input/send text, while the 390px footer is 55px with 40px controls and matching 16px text; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges while the divider remains resizable; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
 
 The normal cases are generated from `PLAYER_COUNTS`. The two extended cases are
@@ -1939,9 +1959,9 @@ await waitForRoomParticipantCount(page, expectedCount);
 The lobby regression case must verify that a refresh scheduled for a newly discovered room is cancelled
 when `beforeunload` starts. This protects the room-entry navigation from a competing `window.location.reload()`.
 
-For a complete Full QA result, run all five configured core counts and both conditional
-six-player cases in one execution (`4,5,6,7,8`), then run the UI regression suite with
-`E2E_CAPACITY=8` using the same `E2E_RUN_ID`. Smoke and Regression are complete only
+For a complete Full QA result, run every configured core count and all enabled
+extensions in one execution, then run the UI regression suite at the configured Full
+capacity using the same `E2E_RUN_ID`. Smoke and Regression are complete only
 against their selected profile scope; Full-only cases must remain `NOT RUN` in those
 reports rather than being treated as failures.
 
@@ -2287,7 +2307,7 @@ This game MVP scope applies to Smoke, Regression, and Full. Validate the items
 included in the selected profile and report cases outside that profile as `NOT RUN`.
 There is no separate DuckDNS profile in the current game QA scope.
 
-Exclude the additional feature in section `5.3 낮 건너뛰기 투표`.
+Exclude the additional feature in section `5.3 Skip-Day Vote`.
 
 Classify every item as exactly one of:
 
@@ -2491,7 +2511,7 @@ When source inspection is used to explain a result, inspect these contracts dire
 - `GameFaction.investigationLabel` and `RoomGameService.buildInvestigationDeliveries`: investigation payloads use `마피아팀`/`시민팀` for faction labels and keep exact Spy/Medium role labels separate.
 - `src/main/resources/static/css/app.css`: `.channel-system` and `.chat-message.system` provide the distinct system-guidance visual treatment.
 - `GameResultStatsService.recordCompletedGame`/`MapperIntegrationTest`: a unique game-completion id and account updates share one transaction; wins add 500 XP, losses add 100 XP, and repeated completion ids do not double-count. The profile E2E checks totals and XP after the first completion and replay.
-- `test/e2e/mafia-mvp.spec.js`: five count-driven cases verify the updated role compositions, the first `ROLE_ASSIGNMENT → NIGHT → DAY_DISCUSSION` sequence, final defense, result stats and XP in the profile, and replay; the two conditional six-player resilience cases are discovered before execution.
+- `test/e2e/mafia-mvp.spec.js`: profile-driven count cases verify the updated role compositions, the first `ROLE_ASSIGNMENT → NIGHT → DAY_DISCUSSION` sequence, final defense, result stats and XP in the profile, and replay; enabled six-player resilience cases are discovered before execution.
 
 Do not infer a runtime result from these contracts. Use them only to identify implementation evidence, expected behavior, or the root cause of a failed or unexecuted test.
 
@@ -2735,7 +2755,7 @@ For every result, include:
 - Playwright UI discovery output and the two required UI scenario names
 - Requested worker count and effective worker count (`1` for the current suite)
 - Application stdout and stderr log paths
-- PowerShell version; generated script paths, UTF-8 BOM byte check (`EF BB BF`), parser status, and Korean output validation
+- PowerShell version; common module and checked-in account-cleanup helper BOM/parser status
 - Worker probe run ID, module path, working directory, launcher/worker PIDs and parent relation, expected readiness message, child exit code, timeout/spawn status, and verified cleanup result
 - Worker probe event, stdout, stderr, and JSON result paths; include any native `taskkill.exe` exit code and the verified `Stop-Process` fallback result
 

@@ -36,10 +36,11 @@ function Invoke-ReadOnlySnapshot([string]$SelectSql) {
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    foreach ($arg in @('--no-defaults', '--protocol=tcp', '--skip-ssl', '--skip-reconnect', '--connect-timeout=5', '--batch', '--raw', '--skip-column-names', '--default-character-set=utf8mb4', "--host=$dbHost", "--port=$dbPort", "--user=$username", "--database=$schema")) {
-        $info.ArgumentList.Add($arg)
-    }
-    $info.Environment['MYSQL_PWD'] = $password
+    $arguments = @('--no-defaults', '--protocol=tcp', '--skip-ssl', '--skip-reconnect', '--connect-timeout=5', '--batch', '--raw', '--skip-column-names', '--default-character-set=utf8mb4', "--host=$dbHost", "--port=$dbPort", "--user=$username", "--database=$schema")
+    $info.Arguments = (($arguments | ForEach-Object {
+        ConvertTo-QAWindowsArgument -Value ([string]$_)
+    }) -join ' ')
+    $info.EnvironmentVariables['MYSQL_PWD'] = $password
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $info
     $started = $false
@@ -50,7 +51,7 @@ function Invoke-ReadOnlySnapshot([string]$SelectSql) {
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $process.StandardInput.WriteLine("START TRANSACTION READ ONLY;`n$SelectSql`nCOMMIT;")
         $process.StandardInput.Close()
-        if (-not $process.WaitForExit(30000)) { $process.Kill($true); $process.WaitForExit(); throw 'Read-only diagnostic timed out.' }
+        if (-not $process.WaitForExit(30000)) { $process.Kill(); $process.WaitForExit(); throw 'Read-only diagnostic timed out.' }
         $stdout = $stdoutTask.GetAwaiter().GetResult()
         $null = $stderrTask.GetAwaiter().GetResult() # Never echo database errors or query data.
         if ($process.ExitCode -ne 0) { throw "Read-only diagnostic failed (client exit $($process.ExitCode)); sensitive database output withheld." }
@@ -58,8 +59,8 @@ function Invoke-ReadOnlySnapshot([string]$SelectSql) {
             if ($line.Trim()) { $line | ConvertFrom-Json }
         }
     } finally {
-        if ($started -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
-        $info.Environment.Remove('MYSQL_PWD') | Out-Null
+        if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $info.EnvironmentVariables.Remove('MYSQL_PWD')
         $process.Dispose()
     }
 }

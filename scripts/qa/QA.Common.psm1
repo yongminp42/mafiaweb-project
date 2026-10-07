@@ -43,7 +43,7 @@ function Get-QANativeVideoEvidence {
     $maximumCoverageShortfallMs = 500
     try {
         $resolved = [IO.Path]::GetFullPath($VideoPath)
-        $manifest = Get-Content -LiteralPath ($resolved + '.validation.json') -Raw | ConvertFrom-Json -AsHashtable
+        $manifest = Get-Content -LiteralPath ($resolved + '.validation.json') -Raw | ConvertFrom-Json -ErrorAction Stop
         $stream = [IO.File]::OpenRead($resolved)
         $header = [byte[]]::new(4)
         $read = $stream.Read($header, 0, 4)
@@ -51,14 +51,14 @@ function Get-QANativeVideoEvidence {
         $ebml = [BitConverter]::ToString($header)
         if ($read -ne 4 -or $bytes -le 1024 -or $ebml -ne '1A-45-DF-A3') { throw 'Invalid WebM file or EBML.' }
         foreach ($field in @('status','captureSource','videoPath','ebml','bytes','durationSeconds','width','height','decodedFrame','presentedFrames','captureElapsedMs','durationDifferenceMs','durationSurplusMs','coverageShortfallMs','coverageToleranceMs','startedAt','endedAt')) {
-            if (-not $manifest.ContainsKey($field)) { throw "Missing native video field: $field" }
+            if ($null -eq $manifest.PSObject.Properties[$field]) { throw "Missing native video field: $field" }
         }
         if ($manifest.status -ne 'PASS' -or $manifest.captureSource -ne 'playwright-recordVideo' -or
             $manifest.videoPath -ne $resolved -or $manifest.ebml -ne $ebml -or $manifest.bytes -ne $bytes -or
             $manifest.decodedFrame -isnot [bool] -or -not $manifest.decodedFrame) { throw 'Native video identity, status or decode mismatch.' }
         foreach ($field in @('durationSeconds','width','height','presentedFrames','captureElapsedMs')) {
             $number = 0.0
-            if (-not [double]::TryParse([string]$manifest[$field], [Globalization.NumberStyles]::Float,
+            if (-not [double]::TryParse([string]$manifest.PSObject.Properties[$field].Value, [Globalization.NumberStyles]::Float,
                 [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or $number -le 0 -or
                 [double]::IsInfinity($number) -or [double]::IsNaN($number)) { throw "Invalid native video value: $field" }
         }
@@ -71,7 +71,7 @@ function Get-QANativeVideoEvidence {
         $shortfall = [Math]::Max(0.0, -$delta)
         foreach ($field in @('durationDifferenceMs','durationSurplusMs','coverageShortfallMs','coverageToleranceMs')) {
             $number = 0.0
-            if (-not [double]::TryParse([string]$manifest[$field], [Globalization.NumberStyles]::Float,
+            if (-not [double]::TryParse([string]$manifest.PSObject.Properties[$field].Value, [Globalization.NumberStyles]::Float,
                 [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or $number -lt 0 -or
                 [double]::IsInfinity($number) -or [double]::IsNaN($number)) { throw "Invalid native video coverage value: $field" }
         }
@@ -86,9 +86,12 @@ function Get-QANativeVideoEvidence {
         }
         if ([datetime]$manifest.endedAt -lt [datetime]$manifest.startedAt) { throw 'Invalid capture timestamps.' }
         if ($CoreValidationPath) {
-            $core = Get-Content -LiteralPath $CoreValidationPath -Raw | ConvertFrom-Json -AsHashtable
-            foreach ($field in $manifest.Keys) {
-                if (-not $core.ContainsKey($field) -or $core[$field] -ne $manifest[$field]) { throw "Core/companion manifest mismatch: $field" }
+            $core = Get-Content -LiteralPath $CoreValidationPath -Raw | ConvertFrom-Json -ErrorAction Stop
+            foreach ($manifestProperty in $manifest.PSObject.Properties) {
+                $coreProperty = $core.PSObject.Properties[$manifestProperty.Name]
+                if ($null -eq $coreProperty -or $coreProperty.Value -ne $manifestProperty.Value) {
+                    throw "Core/companion manifest mismatch: $($manifestProperty.Name)"
+                }
             }
         }
         [pscustomobject]@{ Status = 'PASS'; VideoPath = $resolved; Bytes = $bytes; EBML = $ebml; Manifest = $manifest; Reason = '' }
@@ -339,70 +342,17 @@ function Get-QAFinalVerdict {
     }
 }
 
-function Write-QAUtf8BomScript {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][string]$Content
-    )
-
-    if ([System.IO.Path]::GetExtension($Path) -ne '.ps1') {
-        throw "Generated PowerShell source must use the .ps1 extension: $Path"
-    }
-    if (Test-Path -LiteralPath $Path) {
-        throw "Refusing to reuse an existing PowerShell script: $Path"
-    }
-
-    $directory = Split-Path -Path $Path -Parent
-    if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
-        throw "PowerShell script directory does not exist: $directory"
-    }
-
-    $encoding = [System.Text.UTF8Encoding]::new($true)
-    $stream = $null
-    $writer = $null
-    try {
-        $stream = [System.IO.File]::Open(
-            $Path,
-            [System.IO.FileMode]::CreateNew,
-            [System.IO.FileAccess]::Write,
-            [System.IO.FileShare]::None
-        )
-        $writer = [System.IO.StreamWriter]::new($stream, $encoding)
-        $writer.Write($Content)
-        $writer.Flush()
-        $stream.Flush()
-    }
-    finally {
-        if ($null -ne $writer) { $writer.Dispose() }
-        elseif ($null -ne $stream) { $stream.Dispose() }
-    }
-
-    $bytes = [System.IO.File]::ReadAllBytes($Path)
-    if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
-        throw "UTF-8 BOM bytes EF BB BF were not written to $Path"
-    }
-
-    [pscustomobject]@{
-        Path = $Path
-        Bom = 'EF BB BF'
-        ByteLength = $bytes.Length
-        PowerShellVersion = $PSVersionTable.PSVersion.ToString()
-        Status = 'PASS'
-    }
-}
-
 function Test-QAUtf8BomScript {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Path)
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Generated PowerShell script is missing; a previous file will not be reused: $Path"
+        throw "PowerShell script is missing: $Path"
     }
     $bytes = [System.IO.File]::ReadAllBytes($Path)
     $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
     if (-not $hasBom) {
-        throw "Generated PowerShell script is missing the UTF-8 BOM (EF BB BF): $Path"
+        throw "PowerShell script is missing the UTF-8 BOM (EF BB BF): $Path"
     }
 
     $tokens = $null
@@ -427,27 +377,6 @@ function Test-QAUtf8BomScript {
         Status = 'PASS'
         Errors = @()
     }
-}
-
-function New-QAWorkerProbeScript {
-    [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][string]$Path)
-
-    $content = @'
-param(
-    [Parameter(Mandatory = $true)][string]$ProjectPath,
-    [Parameter(Mandatory = $true)][string]$RunId,
-    [Parameter(Mandatory = $true)][string]$ArtifactDirectory
-)
-
-$ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $ProjectPath 'scripts\qa\QA.Common.psm1') -Force
-Write-Output "PowerShell 한국어 경로 확인: $ArtifactDirectory"
-$probe = Invoke-QAWorkerProbe -ProjectPath $ProjectPath -RunId $RunId -ArtifactDirectory $ArtifactDirectory
-$probe | ConvertTo-Json -Depth 8 -Compress
-'@
-
-    Write-QAUtf8BomScript -Path $Path -Content $content
 }
 
 function ConvertTo-QAWindowsArgument {
@@ -895,7 +824,7 @@ function Save-QAWorkerProbeFailureReport {
 - 차단 원인: $Reason
 - MVP 41: BLOCKED (worker 사전 점검이 테스트 시작 전에 중단됨)
 - PowerShell: $($PSVersionTable.PSVersion)
-- 임시 스크립트 UTF-8 BOM: $BomStatus
+- QA.Common UTF-8 BOM: $BomStatus
 - PowerShell parser: $ParserStatus
 - Worker probe: $($ProbeResult.Status)
 - Child 준비 응답 수신: $($ProbeResult.ReadyReceived)
@@ -927,4 +856,4 @@ function Save-QAWorkerProbeFailureReport {
     $Path
 }
 
-Export-ModuleMember -Function Resolve-QADatabaseClient, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Write-QAUtf8BomScript, Test-QAUtf8BomScript, New-QAWorkerProbeScript, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport
+Export-ModuleMember -Function Resolve-QADatabaseClient, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport

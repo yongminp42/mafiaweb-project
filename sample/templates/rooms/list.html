@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f9">
+  <title>MAFIAGAME | 게임 로비</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono&amp;family=Noto+Sans+KR:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+  
+  
+  <style>
+    [hidden] { display: none !important; }
+    [data-filter][aria-pressed="true"] {
+      border-color: #f45d4d;
+      background: #f45d4d;
+      color: #252b3c;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+<link rel="stylesheet" href="/css/tailwind.css"></head>
+<body class="min-h-screen bg-[#f6f7f9] font-sans text-mafia-ink antialiased">
+  <div class="min-h-screen">
+    <header class="border-b border-mafia-line bg-white/80">
+      <nav class="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-5 md:h-20 md:px-10 lg:px-20" aria-label="주 메뉴">
+        <a class="inline-flex items-center gap-2.5" href="/rooms" aria-label="MAFIAGAME 로비 홈">
+          <svg class="h-7 w-[22px] shrink-0" viewBox="0 0 22 28" fill="none" aria-hidden="true">
+            <path d="M15.8125 4.375C14.4979 3.89767 13.0767 3.79423 11.7069 4.07618C10.337 4.35812 9.07216 5.01441 8.05293 5.97209C7.03369 6.92978 6.29999 8.15134 5.93338 9.501C5.56676 10.8507 5.58159 12.2756 5.97622 13.6173C6.37085 14.959 7.12982 16.1651 8.16876 17.1013C9.20771 18.0376 10.4859 18.6674 11.8614 18.9208C13.2368 19.1741 14.6555 19.0411 15.9599 18.5365C17.2643 18.032 18.4032 17.1755 19.25 16.0625C18.0189 15.8179 16.8782 15.241 15.9517 14.3943C15.0251 13.5476 14.3481 12.4633 13.9939 11.2592C13.6397 10.055 13.622 8.77684 13.9426 7.5633C14.2631 6.34976 14.9098 5.24714 15.8125 4.375Z" fill="#F45D4D"></path>
+            <path d="M1.375 25V16.75H6.1875V11.9375H11.6875V15.375H15.8125V9.1875H20.625V25H1.375Z" fill="#252B3C"></path>
+            <path d="M3.4375 18.8125H4.8125V20.875H3.4375V18.8125ZM8.25 14.6875H9.625V16.75H8.25V14.6875ZM8.25 19.5H9.625V21.5625H8.25V19.5ZM17.875 11.9375H19.25V14H17.875V11.9375ZM17.875 16.75H19.25V18.8125H17.875V16.75ZM17.875 21.5625H19.25V23.625H17.875V21.5625Z" fill="white"></path>
+          </svg>
+          <span class="font-mono text-lg font-bold tracking-[-1px] lg:text-xl">MAFIA<span class="text-mafia-coral">GAME</span></span>
+        </a>
+        
+      <div class="flex items-center gap-6"><span class="hidden text-xs text-mafia-muted sm:block"><span class="text-mafia-mint">●</span> <strong id="onlinePlayerCount" th:text="${onlinePlayerCount}">0</strong>명 온라인</span><th:block th:replace="~{fragments/user-menu :: userMenu}"></th:block></div></nav>
+    </header>
+
+    <main id="lobby" class="mx-auto flex max-w-[1440px] flex-col gap-7 px-5 pt-8 pb-12 sm:gap-8 sm:px-10 sm:py-12 lg:px-20">
+      <section class="flex items-center gap-8 pb-1 sm:border-b sm:border-mafia-line sm:pb-8" aria-labelledby="page-title">
+        <div class="min-w-0 flex-1">
+          <p class="mb-3 font-mono text-xs text-mafia-coral">/rooms</p>
+          <h1 id="page-title" class="text-4xl font-bold leading-[48px] tracking-tight sm:text-5xl sm:leading-tight lg:text-6xl">누구를 믿을 것인가.</h1>
+          <p class="mt-4 text-sm leading-6 text-mafia-muted sm:text-base sm:leading-7">
+            평범한 대화 속에 숨은 거짓말.<br class="hidden sm:block">
+            당신의 한 표로 마을의 운명이 바뀝니다.
+          </p>
+          <div class="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <a class="inline-flex h-12 items-center gap-2 rounded-md bg-mafia-coral px-5 text-sm font-bold text-mafia-navy transition hover:brightness-95" id="createRoom" href="/rooms/new">
+              <svg class="h-[18px] w-[18px]" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M3.75 9h10.5M9 3.75v10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path>
+              </svg>
+              방 만들기
+            </a>
+            
+            <span class="hidden text-xs text-mafia-muted md:inline">4–8명이 함께하는 마피아 게임</span>
+          </div>
+        </div>
+        <div class="relative hidden h-60 w-64 shrink-0 items-center justify-center overflow-hidden sm:flex" aria-label="진실은 아직 밝혀지지 않았다">
+          <span class="absolute left-6 top-2 h-56 w-56 rounded-full border border-mafia-line"></span>
+          <span class="absolute left-[52px] top-[38px] h-40 w-40 rounded-full border border-mafia-line"></span>
+          <span class="absolute left-[131px] top-0 h-60 w-0.5 origin-top rotate-[24deg] bg-mafia-coral"></span>
+          <span class="font-mono text-7xl font-medium leading-none text-zinc-200" aria-hidden="true">?</span>
+          <span class="absolute bottom-5 text-xs text-mafia-muted">진실은 아직 밝혀지지 않았다</span>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-5" aria-labelledby="room-list-title">
+        <div class="flex flex-col items-stretch gap-4 sm:flex-row sm:flex-wrap sm:items-center">
+          <label class="flex h-12 w-full items-center gap-3 rounded-md border border-mafia-line bg-white px-3.5 sm:w-auto sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
+            <svg class="h-[18px] w-[18px] shrink-0 text-mafia-muted" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="m15.75 15.75-3.255-3.255M14.25 8.25a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path>
+            </svg>
+            <input id="roomSearch" class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-mafia-muted" type="search" placeholder="방 제목 또는 방장 검색" aria-label="방 제목 또는 방장 검색">
+          </label>
+          <div class="flex w-full items-center gap-1.5 sm:w-auto" role="group" aria-label="방 상태 필터">
+            <button class="whitespace-nowrap rounded-md border border-transparent px-2.5 py-2 text-xs font-bold transition sm:px-3.5" type="button" data-filter="all" aria-pressed="true">전체</button>
+            <button class="whitespace-nowrap rounded-md border border-mafia-line bg-white px-2.5 py-2 text-xs font-bold text-slate-600 transition hover:border-slate-400 sm:px-3.5" type="button" data-filter="WAITING" aria-pressed="false">WAITING · 대기</button>
+            <button class="whitespace-nowrap rounded-md border border-mafia-line bg-white px-2.5 py-2 text-xs font-bold text-slate-600 transition hover:border-slate-400 sm:px-3.5" type="button" data-filter="PLAYING" aria-pressed="false">PLAYING · 진행</button>
+          </div><select id="roomFilter" class="sr-only" aria-label="방 상태 필터"><option value="all">전체</option><option value="WAITING">대기 중</option><option value="PLAYING">게임 중</option></select>
+        </div>
+
+        <div class="flex items-center justify-between gap-4">
+          <h2 id="room-list-title" class="text-sm font-bold">
+            전체 방 <span id="roomCount" th:text="${#lists.size(rooms)}">6</span>개 · 대기 중 <span id="waitingCount">4</span>개
+          </h2>
+          <span class="text-xs text-mafia-muted">최근 생성순 ↓</span>
+        </div>
+
+        <div class="flex flex-col gap-3 md:gap-0 md:overflow-hidden md:rounded-[10px] md:border md:border-mafia-line md:bg-white">
+          <div class="hidden grid-cols-[minmax(0,1fr)_110px_76px_150px_96px] items-center gap-6 border-b border-mafia-line bg-white px-5 py-3 text-xs text-mafia-muted lg:grid" aria-hidden="true">
+            <span>방 제목</span><span>방장</span><span>참여 / 정원</span><span>상태</span><span>입장</span>
+          </div>
+
+          
+
+          
+
+          
+
+          
+
+          
+
+          
+
+          <div id="emptyState" class="min-h-[400px] flex-col items-center justify-center px-5 py-10 text-center" th:hidden="${!#lists.isEmpty(rooms)}">
+            <svg class="mb-5 h-10 w-10 text-[#aab2bd]" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="17.5" cy="17.5" r="10.5" stroke="currentColor" stroke-width="1.7"></circle><path d="m25.5 25.5 7 7M13.5 17.5h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+            <h3 class="text-base font-bold text-mafia-ink">아직 일치하는 방이 없어요</h3>
+            <p class="mt-2 max-w-sm text-sm leading-6 text-mafia-muted">검색어나 필터 조건을 바꾸면 다른 게임방을 찾을 수 있어요.</p>
+            <button id="resetSearch" class="mt-5 h-10 rounded-md border border-mafia-line bg-white px-4 text-xs font-bold text-mafia-ink transition hover:bg-slate-50" type="button">검색 조건 초기화</button>
+          </div>
+        <div id="roomList"><th:block th:each="room, roomStat : ${rooms}"><th:block th:replace="~{rooms/room-card :: roomCard(${room}, ${roomStat.index})}"></th:block></th:block></div></div>
+        <p class="text-xs leading-5 text-mafia-muted">자물쇠가 있는 방은 비밀번호가 필요합니다. 진행 중인 방에는 입장할 수 없어요.</p>
+      </section>
+    </main>
+
+    <footer class="border-t border-mafia-line bg-white/50">
+      <div class="mx-auto flex max-w-[1440px] items-center justify-between px-5 py-6 sm:px-10 lg:px-20">
+        <span class="font-mono text-xs text-mafia-muted">MAFIAGAME · 2026</span>
+        <button class="text-xs text-mafia-muted underline-offset-4 hover:underline" type="button" data-open-notes="" data-bs-toggle="modal" data-bs-target="#patchNotesModal">패치 노트 ↗</button>
+      </div>
+    </footer>
+  </div>
+
+  
+
+  
+
+
+<div class="modal fade patch-notes-modal" id="patchNotesModal" tabindex="-1" aria-labelledby="patchNotesTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header patch-notes-header border-0">
+        <div>
+          <p class="eyebrow text-white-50 mb-1">PATCH NOTES</p>
+          <h2 class="modal-title h4 mb-0" id="patchNotesTitle">v0.1.3-beta</h2>
+        </div>
+      </div>
+      <div class="modal-body p-4 patch-notes-content">
+        <ul class="patch-notes-summary-list mb-0"><li>로비·로그인·회원가입·방 생성·입장·프로필 화면을 새롭게 정돈했습니다.</li><li>게임방에서 참가자 상태와 채팅을 보기 쉽게 배치하고 작은 화면에서도 이용할 수 있습니다.</li></ul>
+      </div>
+      <div class="modal-footer patch-notes-footer border-0">
+        <div class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" id="patchNotesHideToday">
+          <label class="form-check-label small" for="patchNotesHideToday">오늘 하루 그만보기</label>
+        </div>
+        <div class="patch-notes-footer-actions">
+          <button class="btn btn-outline-dark px-4" type="button" id="patchNotesDetailButton">상세보기</button>
+          <button class="btn btn-dark px-4" type="button" data-bs-dismiss="modal">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div><div class="modal fade patch-notes-modal patch-notes-detail-modal" id="patchNotesDetailModal" tabindex="-1" aria-labelledby="patchNotesDetailTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header patch-notes-header border-0">
+        <div>
+          <p class="eyebrow text-white-50 mb-1">PATCH NOTES</p>
+          <h2 class="modal-title h4 mb-0" id="patchNotesDetailTitle">v0.1.3-beta</h2>
+        </div>
+      </div>
+      <div class="modal-body p-4 patch-notes-detail-content">
+        <section class="mb-4">
+          <h3 class="h5 fw-bold">0.1.3-beta</h3>
+          <ul class="mb-0 ps-3"><li>로비·인증·방 생성·입장·프로필과 게임방 화면을 정돈하고, 방장 검색과 상태 필터를 제공합니다.</li>
+            <li>게임 종료와 방장 변경이 겹쳐도 방 초기화가 이어져 참가자들이 다음 게임을 시작할 수 있습니다.</li>
+            <li>로그아웃 상태에서도 로비의 방 목록과 접속 인원 실시간 정보를 확인할 수 있습니다.</li>
+          </ul>
+        </section>
+        <section class="mb-4">
+          <h3 class="h5 fw-bold">0.1.2-beta</h3>
+          <ul class="mb-0 ps-3">
+            <li>대기방에서 준비 완료 카드의 표시를 복구하고, 게임 중에는 방장 카드에 대기방 배경이 남지 않도록 정돈했습니다.</li>
+            <li>낮과 밤 모두 마피아·사망자 채널의 색상 계열과 강조 형태를 유지해 전체 채널과 구분하기 쉬워졌습니다.</li>
+            <li>로비 접속 인원과 게임방 참가 인원을 구분하고, 참가 인원 변화가 없어도 방 상태·정원·잠금 변경을 목록에 반영합니다.</li>
+            <li>경찰·스파이·영매의 밤 조사 결과가 페이즈 전환과 겹쳐도 해당 밤의 결과를 다음 낮에 확인할 수 있습니다.</li>
+          </ul>
+        </section>
+        <section class="mb-4">
+          <h3 class="h5 fw-bold">0.1.1-beta</h3>
+          <ul class="mb-0 ps-3">
+            <li>역할 공개 화면에 당신의 직업 안내를 강조하고 역할 정보를 한눈에 볼 수 있도록 정돈했습니다.</li>
+            <li>마피아 동료 정보와 역할 확인 버튼을 명확하게 배치했습니다.</li>
+            <li>게임방 채팅 입력 줄의 높이와 입력·전송 글자 크기를 데스크톱 및 모바일 화면에 맞췄습니다.</li>
+            <li>밤에는 참가자와 채팅 영역도 어두운 테마로 부드럽게 전환됩니다.</li>
+            <li>야간 사망 상태가 준비 완료 색상으로 표시되는 문제를 수정하고, 움직임 줄이기 설정에 맞춰 전환 효과를 줄였습니다.</li>
+          </ul>
+        </section>
+        <section>
+          <h3 class="h5 fw-bold">0.1.0-beta</h3>
+          <ul class="mb-0 ps-3">
+            <li>게임방 화면을 참가자·게임 영역과 채팅 영역 중심으로 재구성하고, 준비 상태·생존 상태·진행 안내를 모아 보여줍니다.</li>
+            <li>방장 전용 방 설정과 도움말을 정돈하고, 데스크톱에서는 구역 너비를 조절할 수 있습니다. 모바일에서는 채팅을 참가자 영역 위에 배치합니다.</li>
+            <li>게임 중 참가자 카드를 눌러 가능한 투표 또는 밤 행동 대상을 선택할 수 있습니다.</li>
+            <li>참가자별 직업 추정 메모를 이 브라우저에 저장하고, 내 카드에서는 배정된 역할 정보를 다시 확인할 수 있습니다.</li>
+            <li>역할 공개 화면에서 배정된 역할을 확인하며, 마피아는 함께하는 마피아 정보를 볼 수 있습니다.</li>
+            <li>채팅의 현재 채널, 연결 상태, 발언 가능 여부를 표시하고 게임 단계와 역할에 따른 채널 사용을 안내합니다.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-footer patch-notes-footer border-0 justify-content-end">
+        <button class="btn btn-dark px-4" type="button" data-bs-dismiss="modal">닫기</button>
+      </div>
+    </div>
+  </div>
+</div><div class="toast position-fixed bottom-0 start-50 translate-middle-x mb-4 text-bg-dark border-0" id="toast" role="status" aria-live="polite" aria-atomic="true"></div><script src="/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js"></script><script src="/js/user-level.js"></script><script src="/js/stomp-client.js"></script><script src="/js/room-list.js"></script>
+
+
+</body></html>

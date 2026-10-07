@@ -5,6 +5,10 @@
 )
 
 $ErrorActionPreference = 'Stop'
+$requiredPowerShellVersion = [version]'5.1'
+if ($PSVersionTable.PSVersion -lt $requiredPowerShellVersion) {
+    throw "Windows PowerShell $requiredPowerShellVersion or newer is required; current version is $($PSVersionTable.PSVersion)."
+}
 $ProjectPath = [System.IO.Path]::GetFullPath($ProjectPath)
 $ArtifactDirectory = [System.IO.Path]::GetFullPath($ArtifactDirectory)
 if (-not (Test-Path -LiteralPath $ArtifactDirectory -PathType Container)) {
@@ -22,6 +26,26 @@ $parseErrors = $null
 if ($parseErrors.Count -gt 0) {
     $message = @($parseErrors | ForEach-Object { '{0}:{1}: {2}' -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message }) -join ' | '
     throw "PowerShell parser rejected $modulePath : $message"
+}
+$qaScriptFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectPath 'scripts\qa') -File |
+    Where-Object {
+        $_.Extension -in @('.ps1', '.psm1') -and
+        $_.Name -notin @('QA.Common.psm1', 'Remove-QATestAccounts.ps1')
+    })
+foreach ($qaScriptFile in $qaScriptFiles) {
+    $fileTokens = $null
+    $fileErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile(
+        $qaScriptFile.FullName,
+        [ref]$fileTokens,
+        [ref]$fileErrors
+    ) | Out-Null
+    if ($fileErrors.Count -gt 0) {
+        $fileMessage = @($fileErrors | ForEach-Object {
+            '{0}:{1}: {2}' -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message
+        }) -join ' | '
+        throw "PowerShell 5.1 parser rejected $($qaScriptFile.Name): $fileMessage"
+    }
 }
 $runbookPath = Join-Path $ProjectPath 'docs\QA_scripts\MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md'
 $runbookText = [System.IO.File]::ReadAllText($runbookPath)
@@ -159,19 +183,6 @@ $invalidClientRejected = $false
 try { Resolve-QADatabaseClient -ProjectPath $ProjectPath -ClientPath (Join-Path $unicodeDirectory 'missing/mysql.exe') | Out-Null }
 catch { $invalidClientRejected = $_.Exception.Message -match 'refusing silent fallback' }
 if (-not $invalidClientRejected) { throw 'Invalid explicit MariaDB client path must stop without fallback.' }
-$generatedScriptPath = Join-Path $unicodeDirectory 'UTF-8 BOM 확인 script.ps1'
-$generatedScript = @'
-param([Parameter(Mandatory = $true)][string]$OutputPath)
-Write-Output "PowerShell 한국어·공백 경로 확인: $OutputPath"
-Write-Output '인용부호 확인: "정상 처리"'
-'@
-$scriptWrite = Write-QAUtf8BomScript -Path $generatedScriptPath -Content $generatedScript
-$scriptParse = Test-QAUtf8BomScript -Path $generatedScriptPath
-$scriptOutput = @(& $generatedScriptPath -OutputPath $unicodeDirectory)
-if (($scriptOutput -join "`n") -notmatch '한국어·공백 경로 확인' -or ($scriptOutput -join "`n") -notmatch '인용부호 확인: "정상 처리"') {
-    throw "Generated Korean PowerShell script output was not decoded correctly: $($scriptOutput -join ' | ')"
-}
-
 $probe = Invoke-QAWorkerProbe `
     -ProjectPath $ProjectPath `
     -RunId $RunId `
@@ -335,10 +346,6 @@ $validation = [pscustomobject]@{
         JsonlRoundTrip = 'PASS'
         ConsoleAppendRejected = $consoleAppendRejected
     }
-    GeneratedScriptPath = $generatedScriptPath
-    GeneratedScriptBom = $scriptWrite.Bom
-    GeneratedScriptParser = $scriptParse.Parser
-    KoreanOutput = ($scriptOutput -join "`n")
     WorkerProbe = $probe
     NativeVideoGate = [pscustomobject]@{
         CanonicalCompanionContract = 'PASS'

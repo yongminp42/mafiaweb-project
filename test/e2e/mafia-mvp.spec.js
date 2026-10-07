@@ -25,13 +25,11 @@ import { startPageVideoRecorder, closeVideoContexts, pageVideoContextOptions } f
  *
  * 실행 예:
  *   npx playwright install chromium
- *   $env:E2E_PROFILE = 'full'
- *   $env:PLAYER_COUNTS = '4,5,6,7,8'
  *   npx playwright test test/e2e/mafia-mvp.spec.js
  *
  * ONLINE_BASELINE을 지정하지 않으면 첫 테스트 세션이 로비에 연결된 뒤
  * 확인한 온라인 인원에서 테스트 세션 1명을 제외해 기준 인원을 자동 계산한다.
- * 외부 접속자 수가 고정된 환경에서는 $env:ONLINE_BASELINE = '1'처럼 직접 지정할 수 있다.
+ * For a fixed external-user count, set the verified number in ONLINE_BASELINE.
  *
  * 이 스크립트는 다중 브라우저의 방 입장·게임 시작·낮/투표/밤 페이즈·재접속·재플레이를 검증한다.
  * 실제 브라우저 세션에서 역할별 밤 행동과 채팅 채널 권한도 함께 확인한다.
@@ -712,9 +710,10 @@ async function startReplayGame(pages, traces) {
 
   await Promise.all(
     pages.map(async page => {
-      await expect(page.locator('#gamePanel')).toBeVisible({
+      await expect(page.locator('#roomAliveSummary')).toBeVisible({
         timeout: 15_000
       });
+      await expect(page.locator('#roomAliveSummary')).toHaveText(/생존 \d+명/);
       await expect(page.locator('#ready')).toBeDisabled({ timeout: 15_000 });
       await expect(page.locator('#startGame')).toBeHidden({ timeout: 15_000 });
       await expect(page.locator('#gameResultPanel')).toBeHidden({
@@ -1453,9 +1452,12 @@ for (const playerCount of PLAYER_COUNTS) {
           '실시간',
           { timeout: 15_000 }
         );
-        await expect(reconnectPage.locator('#gamePanel')).toBeVisible({
+        await expect(reconnectPage.locator('#roomAliveSummary')).toBeVisible({
           timeout: 15_000
         });
+        await expect(reconnectPage.locator('#roomAliveSummary')).toHaveText(
+          /생존 \d+명/
+        );
         if (phaseBeforeReload) {
           await expect(reconnectPage.locator('#gamePhaseTitle')).toHaveText(
             phaseBeforeReload,

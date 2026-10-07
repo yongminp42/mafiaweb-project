@@ -42,7 +42,12 @@ test('every QA profile uses the complete common suites and gates current release
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
   const section = runbook.split('## 2. JavaScript Tests')[1].split('## 3. Playwright E2E Tests')[0];
   const paths = packageJson.scripts['test:js'].split(/\s+/).filter(token => /\.(?:js|mjs)$/.test(token));
-  for (const file of paths) assert.ok(section.includes(file), `QA common JS runner omits ${file}`);
+  assert.equal(new Set(paths).size, paths.length, 'The package script must not list a JavaScript suite more than once.');
+  assert.equal(section.match(/npm\.cmd --silent run test:js/g)?.length ?? 0, 1,
+    'The runbook must invoke the shared JavaScript test script once.');
+  for (const file of paths) {
+    assert.ok(!section.includes(file), `The runbook must not duplicate the package test list: ${file}`);
+  }
   assert.match(runbook, /verify-release-coverage\.mjs/);
   assert.match(runbook, /ReleaseCoverage = \$releaseCoverageExitCode/);
   assert.match(runbook, /--since \$releaseCoverageStartedAt/);

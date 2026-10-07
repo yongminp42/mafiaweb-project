@@ -1,0 +1,11 @@
+{
+  "name": "mafiagame-tailwind-migration-sample",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node prepare-templates.mjs && tailwindcss -c tailwind.config.cjs -i static/css/tailwind-source.css -o static/css/tailwind.css --minify"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.19"
+  }
+}
