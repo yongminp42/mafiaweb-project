@@ -16,7 +16,7 @@
 
 ## QA 실행 요청 처리
 
-- QA 스크립트·프로필·테스트 코드 검사와 실행 전에 `node scripts/qa/inspect-environment.mjs`로 현재 개발환경을 확인한다. 읽기 전용 도구 탐색은 프로필 선택 전에도 가능하나 DB·빌드·테스트·서버 실행을 대신하지 않는다. Windows는 PowerShell 5.1 이상·`npm.cmd`·`gradlew.bat`·CIM, Linux는 PowerShell 7 이상·`npm`·`bash gradlew`·`/proc`를 사용하며 공통 helper로 명령과 프로세스 추적 방식을 동적으로 선택한다. JDK는 `QA_JAVA_HOME`·`JDK17_HOME`·`JAVA_HOME`과 Gradle 자동 탐색을 사용하고 머신별 절대 경로를 고정하지 않는다. 부족한 도구는 해당 단계만 BLOCKED/NOT RUN으로 기록한다.
+- QA 스크립트·프로필·테스트 코드 검사와 실행 전에 `node scripts/qa/inspect-environment.mjs`로 현재 개발환경을 확인한다. 읽기 전용 도구 탐색은 프로필 선택 전에도 가능하나 DB·빌드·테스트·서버 실행을 대신하지 않는다. Windows는 PowerShell 5.1 이상·`npm.cmd`·`gradlew.bat`·CIM, Linux는 PowerShell 7 이상·`npm`·`bash gradlew`·`/proc`를 사용하며 공통 helper로 명령과 프로세스 추적 방식을 동적으로 선택한다. `QA_JAVA_HOME`·`JDK17_HOME`·`JAVA_HOME`은 Gradle 실행 JVM을 선택하는 데 사용한다. preflight는 지원되는 실행 JVM(JDK 17 이상)을 확인하되 정확히 17이어야 한다고 요구하지 않는다. 프로젝트의 Java 17 toolchain은 `build.gradle`과 Gradle 자동 탐색 설정을 따라 Gradle이 resolve한다. 도구가 없거나 실행 JVM을 사용할 수 없으면 해당 단계만 BLOCKED/NOT RUN으로 기록한다.
 
 - 프로필을 지정하지 않은 새 `QA 실행` 요청은 Smoke, Regression, Full 및 각 범위에 자동 소스 수정을 결합한 Self Healing의 범위와 예상 시간을 안내하고 `1/2/3/4/5/6` 중 명시 선택을 기다린다. 이전 실행의 프로필·결과를 재사용하지 않는다. 선택 또는 요청에 프로필이 명시되면 범위와 예상 시간을 출력한 뒤 진행하며 추가 `Y` 확인을 요구하지 않는다. 선택 전 DB 검사, 빌드, 테스트, 서버 시작을 하지 않는다.
 - 기본 안내는 Smoke 약 5~10분, Regression 약 15~25분, Full 60분 이상이며 환경에 따라 더 걸릴 수 있음을 알린다. 4/5/6번은 각각 1/2/3번의 동일 범위를 사용하고 원인 분석·수정 시간과 재실행 시간이 더해진다. 자동 수정은 최대 3회이며 각 수정 뒤 전체 선택 프로필을 새 실행 ID로 재실행한다. 전체 범위와 공통 실행 절차는 `docs/QA_scripts/MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md`, 자동 수정 절차는 `docs/QA_scripts/MAFIAGAME_QA_SELF_HEALING.md`를 따른다.
@@ -46,6 +46,7 @@
 
 - 사용자가 명시적으로 요청하지 않는 한 `commit`, `amend`, `reset`, `revert`, `push` 등 Git 이력이나 원격 저장소를 변경하는 작업을 수행하지 않는다.
 - 커밋과 push는 각각 사용자의 명시적인 요청이 있을 때만 수행하며, 작업 중 임의로 커밋하지 않는다.
+- **PR에는 base 브랜치에 아직 포함되지 않은 head 브랜치의 모든 커밋과 변경사항을 커밋 수 제한 없이 포함한다.** PR을 만들기 전에 base/head를 명시하고 `base..head` 비교로 전체 커밋과 diff를 확인한다. 최신 커밋만 골라 올리거나 일부 커밋을 임의로 제외하지 않으며, PR 본문도 포함된 전체 변경 범위를 요약한다.
 - `git push`가 성공하면 직후 현재 브랜치의 upstream을 대상으로 `git pull --ff-only`를 반드시 1회 실행한다. pull이 실패하거나 fast-forward할 수 없으면 자동으로 merge·rebase·reset하지 말고 현재 상태와 원인을 사용자에게 보고한다.
 - 이미 생성한 커밋에 변경분을 합쳐 달라는 명시적 요청은 해당 커밋을 amend하는 것으로 처리한다. amend 대상이 이미 push된 경우 원격 브랜치가 예상한 이전 커밋을 가리키는지 확인한 뒤 `--force-with-lease`로만 갱신하고, 원격이 달라졌으면 덮어쓰지 말고 사용자에게 알린다.
 - 로컬 커밋 취소를 요청받으면 작업 파일의 내용을 수정·삭제·복원하지 않고, 요청된 로컬 커밋의 Git 이력만 되돌린다.
