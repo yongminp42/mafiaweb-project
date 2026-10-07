@@ -189,8 +189,8 @@ try {
     $launch = Get-QAGradleLaunch -ProjectPath $ProjectPath -GradleArguments @('test', '--no-daemon', '--rerun-tasks', '-x', 'jsTest', '--max-workers=1', '--console=plain', '-I', $initPath)
     $previousGradleUserHome = $env:GRADLE_USER_HOME
     $previousJavaHome = $env:JAVA_HOME
+    $selectedJavaHome = if ($env:QA_JAVA_HOME) { $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JDK17_HOME } else { $env:JAVA_HOME }
     try {
-        $selectedJavaHome = if ($env:QA_JAVA_HOME) { $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JDK17_HOME } else { $env:JAVA_HOME }
         if ($selectedJavaHome) { $env:JAVA_HOME = $selectedJavaHome }
         $env:GRADLE_USER_HOME = $selectedGradleHome
         $startOptions = $launch.StartOptions
@@ -240,9 +240,15 @@ try {
         $stage.Status = 'BLOCKED'
         $issues.Add('Java stage timeout; test hang cause unconfirmed. No assertion failure inferred.')
         if ($CollectThreadDump) {
-            $jcmd = Join-Path $env:JAVA_HOME $(if ((Get-QAPlatform).IsWindows) { 'bin/jcmd.exe' } else { 'bin/jcmd' })
+            $jcmdName = if ((Get-QAPlatform).IsWindows) { 'jcmd.exe' } else { 'jcmd' }
+            if (-not [string]::IsNullOrWhiteSpace($selectedJavaHome)) {
+                $jcmd = Join-Path $selectedJavaHome (Join-Path 'bin' $jcmdName)
+            } else {
+                $jcmdCommand = Get-Command $jcmdName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+                $jcmd = if ($null -ne $jcmdCommand) { $jcmdCommand.Source } else { $null }
+            }
             $stage.ThreadDump = 'BLOCKED'
-            if (Test-Path -LiteralPath $jcmd) {
+            if ($jcmd -and (Test-Path -LiteralPath $jcmd)) {
                 foreach ($worker in @($known.Values | Where-Object Role -eq 'test-worker')) {
                     $live = Get-QAProcessInventory -ProcessId $worker.Id
                     if ($null -eq $live -or $live.CreationDate.ToUniversalTime().ToString('o') -ne $worker.CreatedAt) { continue }

@@ -16,7 +16,7 @@
 
 ## QA 실행 요청 처리
 
-- QA 스크립트·프로필·테스트 코드 검사와 실행 전에 `node scripts/qa/inspect-environment.mjs`로 현재 개발환경을 확인한다. 읽기 전용 도구 탐색은 프로필 선택 전에도 가능하나 DB·빌드·테스트·서버 실행을 대신하지 않는다. Windows는 PowerShell 5.1 이상·`npm.cmd`·`gradlew.bat`·CIM, Linux는 PowerShell 7 이상·`npm`·`bash gradlew`·`/proc`를 사용하며 공통 helper로 명령과 프로세스 추적 방식을 동적으로 선택한다. JDK는 `QA_JAVA_HOME`·`JDK17_HOME`·`JAVA_HOME`과 Gradle 자동 탐색을 사용하고 머신별 절대 경로를 고정하지 않는다. 부족한 도구는 해당 단계만 BLOCKED/NOT RUN으로 기록한다.
+- QA 스크립트·프로필·테스트 코드 검사와 실행 전에 `node scripts/qa/inspect-environment.mjs`로 현재 개발환경을 확인한다. 읽기 전용 도구 탐색은 프로필 선택 전에도 가능하나 DB·빌드·테스트·서버 실행을 대신하지 않는다. Windows는 PowerShell 5.1 이상·`npm.cmd`·`gradlew.bat`·CIM, Linux는 PowerShell 7 이상·`npm`·`bash gradlew`·`/proc`를 사용하며 공통 helper로 명령과 프로세스 추적 방식을 동적으로 선택한다. `QA_JAVA_HOME`·`JDK17_HOME`·`JAVA_HOME`은 Gradle 실행 JVM을 선택하는 데 사용한다. preflight는 지원되는 실행 JVM(JDK 17 이상)을 확인하되 정확히 17이어야 한다고 요구하지 않는다. 프로젝트의 Java 17 toolchain은 `build.gradle`과 Gradle 자동 탐색 설정을 따라 Gradle이 resolve한다. 도구가 없거나 실행 JVM을 사용할 수 없으면 해당 단계만 BLOCKED/NOT RUN으로 기록한다.
 
 - 프로필을 지정하지 않은 새 `QA 실행` 요청은 Smoke, Regression, Full 및 각 범위에 자동 소스 수정을 결합한 Self Healing의 범위와 예상 시간을 안내하고 `1/2/3/4/5/6` 중 명시 선택을 기다린다. 이전 실행의 프로필·결과를 재사용하지 않는다. 선택 또는 요청에 프로필이 명시되면 범위와 예상 시간을 출력한 뒤 진행하며 추가 `Y` 확인을 요구하지 않는다. 선택 전 DB 검사, 빌드, 테스트, 서버 시작을 하지 않는다.
 - 기본 안내는 Smoke 약 5~10분, Regression 약 15~25분, Full 60분 이상이며 환경에 따라 더 걸릴 수 있음을 알린다. 4/5/6번은 각각 1/2/3번의 동일 범위를 사용하고 원인 분석·수정 시간과 재실행 시간이 더해진다. 자동 수정은 최대 3회이며 각 수정 뒤 전체 선택 프로필을 새 실행 ID로 재실행한다. 전체 범위와 공통 실행 절차는 `docs/QA_scripts/MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md`, 자동 수정 절차는 `docs/QA_scripts/MAFIAGAME_QA_SELF_HEALING.md`를 따른다.

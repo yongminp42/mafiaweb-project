@@ -89,6 +89,9 @@ export async function inspectEnvironment({
   const nodeMajor = Number(versions.node?.match(/^v?(\d+)/)?.[1]);
   const nodeHelp = tools.node ? await version(tools.node, ['--help'], commands.windows) : null;
   const javaMajor = Number(versions.java?.match(/version\s+"(\d+)/)?.[1]);
+  // This is the JVM that launches Gradle. The project's Java 17 compile/test
+  // toolchain is resolved by Gradle from build.gradle and gradle.properties.
+  const gradleLauncherJavaReady = Boolean(java) && Number.isInteger(javaMajor) && javaMajor >= 17;
   const psVersion = versions.powershell?.match(/^(\d+)\.(\d+)/);
   const powerShellReady = psVersion && (commands.windows
     ? Number(psVersion[1]) > 5 || Number(psVersion[1]) === 5 && Number(psVersion[2]) >= 1
@@ -105,14 +108,18 @@ export async function inspectEnvironment({
   if (dependencies.some(item => !item.available)) unitBlocked.push('Project-local locked Node dependencies are missing; provision them before QA.');
   const qaBlocked = [...unitBlocked];
   if (!powerShellReady) qaBlocked.push(`PowerShell ${commands.minimumPowerShell}+ is required on ${commands.platform}.`);
-  if (!java || javaMajor !== 17) qaBlocked.push('Select JDK 17 through QA_JAVA_HOME, JDK17_HOME, JAVA_HOME, or PATH.');
+  if (!gradleLauncherJavaReady) {
+    qaBlocked.push('A supported JDK 17+ runtime is required to launch Gradle; Gradle resolves the project Java 17 toolchain separately.');
+  }
   if (!wrapperReady || !tools.gradleLauncher) qaBlocked.push('The platform Gradle wrapper or launcher is unavailable.');
   if (!tools.database) qaBlocked.push('A compatible MariaDB/MySQL client is unavailable.');
   const nativeVideo = await browserCheck();
   if (nativeVideo.status !== 'AVAILABLE') qaBlocked.push(nativeVideo.reason || 'Installed Chromium and native recording bundles are unavailable.');
   return {
     observedAt: new Date().toISOString(), platform: commands.platform, commands, tools, versions,
-    javaHome: javaHome || null, wrapperPath, wrapperReady, dependencies, nativeVideo,
+    javaHome: javaHome || null,
+    javaToolchain: { languageVersion: 17, status: 'DEFERRED_TO_GRADLE' },
+    wrapperPath, wrapperReady, dependencies, nativeVideo,
     unitTests: { status: unitBlocked.length ? 'BLOCKED' : 'PASS', reasons: unitBlocked },
     fullQa: { status: qaBlocked.length ? 'BLOCKED' : 'PASS', reasons: qaBlocked },
     databaseConnection: 'NOT RUN (inspection only)',
