@@ -408,13 +408,23 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await host.locator('.user-menu-toggle').click();
     await host.locator('.user-menu-dropdown a[href^="/users/"]').click();
     await expect(host).toHaveURL(/\/users\/\d+$/);
-    const profileStats = host.locator('.app-profile-hero + section article');
+    const profileStats = host.locator('main > section[aria-labelledby="stats-title"] article');
     await expect(profileStats).toHaveCount(4);
-    await expect(profileStats.nth(0).locator('strong')).toHaveText('0');
-    await expect(profileStats.nth(1).locator('strong')).toHaveText('0');
-    await expect(profileStats.nth(2).locator('strong')).toHaveText('0');
-    await expect(profileStats.nth(3).locator('h2')).toContainText('Lv. 1');
-    await expect(profileStats.nth(3).locator('.d-flex > strong')).toHaveText('1000 XP');
+    await expect(profileStats.nth(0).locator('p.font-mono')).toHaveText('0');
+    await expect(profileStats.nth(1).locator('p.font-mono')).toHaveText('0');
+    await expect(profileStats.nth(2).locator('p.font-mono')).toHaveText('0');
+    await expect(profileStats.nth(3).locator('p.font-mono')).toHaveText('0%');
+    const experiencePanel = host.locator('main > section[aria-labelledby="experience-title"]');
+    await expect(experiencePanel.locator('h2')).toHaveText('레벨 1');
+    await expect(experiencePanel.locator('p.font-mono')).toHaveText('0 / 1000 XP');
+    await expect(experiencePanel.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    await expect(experiencePanel.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '1000');
+    const levelMatch = (await experiencePanel.locator('h2').textContent()).match(/^레벨\s*(\d+)$/);
+    const progressMatch = (await experiencePanel.locator('p.font-mono').textContent())
+      .match(/^([\d,]+)\s*\/\s*([\d,]+)\s*XP$/);
+    expect(levelMatch).not.toBeNull();
+    expect(progressMatch).not.toBeNull();
+    expect(Number(levelMatch[1]) * Number(progressMatch[2]) + Number(progressMatch[1])).toBe(1000);
 
     await host.goto('/rooms/new');
     await host.locator('#title').fill(`Playwright MVP UI room-layout ${runId}`);

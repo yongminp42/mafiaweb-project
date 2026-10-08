@@ -49,8 +49,9 @@
         const status = article.querySelector('small');
         if (status) {
           status.dataset.lifeStatus = player ? (isDead ? 'dead' : 'alive') : 'waiting';
+          const hostLabel = article.classList.contains('host') ? '방장 · ' : '';
           status.textContent = player
-            ? (isDead ? '사망' : '생존')
+            ? `${hostLabel}${isDead ? '사망' : '생존'}`
             : status.dataset.baseStatus;
         }
       });

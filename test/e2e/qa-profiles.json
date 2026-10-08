@@ -1,4 +1,5 @@
 {
+  "repairsPerCoverageGroupForPoolSizing": 2,
   "selectionOrder": [
     "smoke",
     "regression",
@@ -117,10 +118,10 @@
       "verifyNightTheme": true,
       "verifyNightDeadBadge": true,
       "coreTimeoutMs": 300000,
-      "estimatedTime": "about 5-10 minutes per complete attempt, plus diagnosis and repair; at most 4 attempts",
+      "estimatedTime": "about 5-10 minutes per complete attempt, plus diagnosis and repair; at most 11 attempts",
       "baseProfile": "smoke",
       "selfHealing": true,
-      "maxRepairAttempts": 3
+      "maxRepairAttempts": 10
     },
     "regression-self-healing": {
       "displayName": "Regression + Self Healing",
@@ -146,10 +147,10 @@
       "verifyNightTheme": true,
       "verifyNightDeadBadge": true,
       "coreTimeoutMs": 720000,
-      "estimatedTime": "about 15-25 minutes per complete attempt, plus diagnosis and repair; at most 4 attempts",
+      "estimatedTime": "about 15-25 minutes per complete attempt, plus diagnosis and repair; at most 15 attempts",
       "baseProfile": "regression",
       "selfHealing": true,
-      "maxRepairAttempts": 3
+      "maxRepairAttempts": 14
     },
     "full-self-healing": {
       "displayName": "Full + Self Healing",
@@ -181,10 +182,10 @@
       "verifyNightTheme": true,
       "verifyNightDeadBadge": true,
       "coreTimeoutMs": 1200000,
-      "estimatedTime": "60 minutes or more per complete attempt, plus diagnosis and repair; at most 4 attempts",
+      "estimatedTime": "60 minutes or more per complete attempt, plus diagnosis and repair; at most 23 attempts",
       "baseProfile": "full",
       "selfHealing": true,
-      "maxRepairAttempts": 3
+      "maxRepairAttempts": 22
     }
   }
 }

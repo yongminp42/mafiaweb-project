@@ -287,8 +287,10 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
     'Room-layout E2E must account for the XP card in the profile.'
   );
   assert.ok(
-    roomLayoutSpec.includes("await expect(profileStats.nth(3).locator('.d-flex > strong')).toHaveText('1000 XP');"),
-    'Room-layout E2E must check the initial profile experience.'
+    roomLayoutSpec.includes("await expect(experiencePanel.locator('h2')).toHaveText('레벨 1');") &&
+      roomLayoutSpec.includes("await expect(experiencePanel.locator('p.font-mono')).toHaveText('0 / 1000 XP');") &&
+      roomLayoutSpec.includes('Number(levelMatch[1]) * Number(progressMatch[2]) + Number(progressMatch[1])).toBe(1000);'),
+    'Room-layout E2E must check the initial level, visible XP progress, and 1000 XP total.'
   );
   assert.ok(
     roomLayoutSpec.includes("await expect(host.locator('#invite')).toHaveCount(0);"),

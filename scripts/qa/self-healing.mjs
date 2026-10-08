@@ -40,6 +40,7 @@ export function evaluateRepairDecision(input = {}) {
     cause: input.cause, files: input.files ?? [], reason: ''
   };
   const stop = (reason, action = 'STOP') => ({ ...result, action, reason });
+  const investigate = reason => stop(reason, 'INVESTIGATE');
   if (!definition.selfHealing) return stop('The selected standard QA profile does not permit self-healing.');
   if (input.verdict === 'PASS') {
     return input.completeScope === true && input.cleanupComplete === true
@@ -50,30 +51,35 @@ export function evaluateRepairDecision(input = {}) {
     return stop('Only an actual test failure can trigger a repair; environment or evidence blocks cannot.', 'BLOCKED');
   }
   if (input.cleanupComplete !== true) return stop('Finalize owned-resource cleanup and the attempt report before repairing.', 'BLOCKED');
-  if (input.completeScope !== true) return stop('Self-healing requires the unchanged complete base-profile scope.');
-  if (input.repairCount >= definition.maxRepairAttempts) return stop('The repair budget is exhausted.');
-  if (!['application', 'test', 'qa-script'].includes(input.cause) || input.confirmed !== true) {
-    return stop('A confirmed application, test, or QA-script defect is required.');
+  if (input.cause === 'environment') {
+    return stop('Resolve or document the environment prerequisite; do not consume an application repair for an environment block.', 'BLOCKED');
   }
-  if (input.preservesTestContract !== true) return stop('A repair must preserve assertions, required cases, timing, scope, and evidence gates.');
+  if (input.repairCount >= definition.maxRepairAttempts) return stop('The repair budget is exhausted.');
+  if (input.completeScope !== true) return investigate('Restore and verify the unchanged complete base-profile scope, then continue diagnosis.');
+  if (!['application', 'test', 'qa-script'].includes(input.cause) || input.confirmed !== true) {
+    return investigate('Continue root-cause analysis and submit a confirmed application, test, or QA-script defect before editing.');
+  }
+  if (input.preservesTestContract !== true) {
+    return investigate('Find a repair that preserves assertions, required cases, timing, scope, and evidence gates.');
+  }
   if (typeof input.failureSignature !== 'string' || !input.failureSignature.trim() ||
       !Array.isArray(input.previousFailureSignatures ?? []) ||
       (input.previousFailureSignatures ?? []).some(signature => typeof signature !== 'string') ||
       !Array.isArray(input.evidencePaths) || !input.evidencePaths.length ||
       input.evidencePaths.some(file => typeof file !== 'string' || !file.trim())) {
-    return stop('A failure signature and actual evidence paths are required.');
+    return investigate('Continue diagnosis and attach the failure signature and actual evidence paths.');
   }
   if ((input.previousFailureSignatures ?? []).includes(input.failureSignature) && input.newEvidence !== true) {
-    return stop('The same failure recurred without new causal evidence; stop rather than repeat the repair.');
+    return investigate('The failure signature repeated; compare the new run and focused-verification evidence with prior repairs before deciding again.');
   }
   if (!Array.isArray(input.files) || !input.files.length ||
       input.files.some(file => !allowedRepairPath(file, input.cause))) {
-    return stop('Repair files fall outside the confirmed defect scope; database/runtime configuration changes are excluded.');
+    return investigate('Identify repair files inside the confirmed defect scope; database/runtime configuration changes are excluded.');
   }
   return {
     ...result, action: 'REPAIR', nextRepairAttempt: input.repairCount + 1,
     applicationSourceModificationAllowed: input.cause === 'application',
-    reason: 'Apply the confirmed minimal repair, verify it, then rerun the entire same profile under a fresh run ID.'
+    reason: 'Apply the confirmed minimal repair and preserve focused verification. If it fails, reassess with the new evidence and use another repair from the same profile-wide pool when eligible; after it passes, rerun the complete profile under a fresh run ID.'
   };
 }
 
@@ -85,18 +91,29 @@ export function summarizeSelfHealing(session = {}) {
   if (!Array.isArray(attempts) || !Array.isArray(repairs) ||
       !attempts.length || repairs.length > definition.maxRepairAttempts ||
       attempts.length > definition.maxRepairAttempts + 1 ||
+      attempts.length > repairs.length + 1 ||
       new Set(attempts.map(attempt => attempt.runId)).size !== attempts.length ||
       attempts.some(attempt => !validRunId(attempt.runId, definition) || !attempt.reportPath ||
-        !['PASS', 'FAIL', 'BLOCKED', 'PARTIAL', 'NOT RUN'].includes(attempt.verdict)) ||
-      ![attempts.length - 1, attempts.length].includes(repairs.length)) {
-    throw new Error('Preserve every finalized attempt, every intervening repair, and at most one terminal repair.');
+        !['PASS', 'FAIL', 'BLOCKED', 'PARTIAL', 'NOT RUN'].includes(attempt.verdict))) {
+    throw new Error('Preserve every finalized attempt and repair within the shared profile-wide budget.');
   }
+  const repairGroups = [];
+  let lastAttemptIndex = -1;
   for (let index = 0; index < repairs.length; index++) {
     const repair = repairs[index];
     const decision = repair.decision;
-    if (attempts[index].verdict !== 'FAIL' || attempts[index].completeScope !== true ||
-        attempts[index].cleanupComplete !== true || decision?.action !== 'REPAIR' ||
-        decision.profile !== session.profile || decision.runId !== attempts[index].runId ||
+    const attemptIndex = attempts.findIndex(attempt => attempt.runId === decision?.runId);
+    if (attemptIndex < 0 || (attemptIndex !== lastAttemptIndex && attemptIndex !== lastAttemptIndex + 1)) {
+      throw new Error('Repairs must stay in attempt order and cannot skip a complete attempt.');
+    }
+    if (attemptIndex !== lastAttemptIndex) {
+      repairGroups.push({ attemptIndex, repairs: [] });
+      lastAttemptIndex = attemptIndex;
+    }
+    const attempt = attempts[attemptIndex];
+    if (attempt.verdict !== 'FAIL' || attempt.completeScope !== true ||
+        attempt.cleanupComplete !== true || decision?.action !== 'REPAIR' ||
+        decision.profile !== session.profile || decision.runId !== attempt.runId ||
         decision.baseProfile !== definition.baseProfile || decision.maxRepairAttempts !== definition.maxRepairAttempts ||
         !Array.isArray(decision.files) || !decision.files.length ||
         decision.files.some(file => !allowedRepairPath(file, decision.cause)) ||
@@ -105,16 +122,29 @@ export function summarizeSelfHealing(session = {}) {
         !repair.diffPath || !repair.verificationPath) {
       throw new Error('Every rerun must follow an allowed repair with a preserved diff and focused verification.');
     }
-    const next = attempts[index + 1];
-    if (next ? repair.toRunId !== next.runId || repair.verificationStatus !== 'PASS'
-      : repair.toRunId || !['PASS', 'FAIL', 'BLOCKED', 'NOT RUN'].includes(repair.verificationStatus)) {
-      throw new Error('A full rerun requires passing focused verification; a terminal repair cannot claim a rerun.');
+    repairGroups.at(-1).repairs.push(repair);
+  }
+  for (const group of repairGroups) {
+    const nextAttempt = attempts[group.attemptIndex + 1];
+    for (let index = 0; index < group.repairs.length; index++) {
+      const repair = group.repairs[index];
+      const anotherRepairForSameAttempt = index < group.repairs.length - 1;
+      if (anotherRepairForSameAttempt) {
+        if (repair.toRunId || repair.verificationStatus !== 'FAIL') {
+          throw new Error('A failed focused verification may lead to another repair for the same attempt only.');
+        }
+      } else if (nextAttempt) {
+        if (repair.toRunId !== nextAttempt.runId || repair.verificationStatus !== 'PASS') {
+          throw new Error('A full rerun requires passing focused verification and the next run ID.');
+        }
+      } else if (repair.toRunId || !['PASS', 'FAIL', 'BLOCKED', 'NOT RUN'].includes(repair.verificationStatus)) {
+        throw new Error('A terminal repair cannot claim a rerun and must preserve its verification status.');
+      }
     }
   }
   const latest = attempts.at(-1);
-  const terminalRepair = repairs.length === attempts.length;
   const status = latest.verdict === 'PASS' &&
-    (latest.completeScope !== true || latest.cleanupComplete !== true || terminalRepair) ? 'BLOCKED' : latest.verdict;
+    (latest.completeScope !== true || latest.cleanupComplete !== true) ? 'BLOCKED' : latest.verdict;
   return {
     profile: session.profile, baseProfile: definition.baseProfile, status,
     healed: status === 'PASS' && repairs.length > 0,
@@ -130,7 +160,7 @@ export function renderSelfHealingReport(summary) {
     `| ${index + 1} | ${attempt.runId} | ${attempt.verdict} | ${attempt.reportPath} |`).join('\n');
   const fixes = summary.repairs.map((repair, index) =>
     `${index + 1}. 원인: ${causes[repair.decision.cause]}; 수정 파일: ${repair.decision.files.join(', ')}; 변경 내역: ${repair.diffPath}; 검증 결과: ${repair.verificationStatus}; 검증 기록: ${repair.verificationPath}`).join('\n');
-  return `# QA 자동 수정 결과\n\n- 선택 프로필: ${summary.profile}\n- 기준 프로필: ${summary.baseProfile}\n- 최종 결과: ${summary.status}\n- 자동 수정 후 통과: ${summary.healed ? '예' : '아니오'}\n- 최초 결과: ${summary.initialVerdict}\n- 수정 횟수: ${summary.repairCount}/${summary.maxRepairAttempts}\n\n각 실행의 결과는 아래 보고서에 별도로 보존됩니다. 최종 실행의 통과는 이전 실패를 덮어쓰지 않습니다.\n\n| 시도 | 실행 ID | 결과 | 보고서 |\n|---|---|---|---|\n${rows}\n\n## 수정 이력\n\n${fixes || '자동 소스 수정이 수행되지 않았습니다.'}\n`;
+  return `# QA 자동 수정 결과\n\n- 선택 프로필: ${summary.profile}\n- 기준 프로필: ${summary.baseProfile}\n- 최종 결과: ${summary.status}\n- 자동 수정 후 통과: ${summary.healed ? '예' : '아니오'}\n- 최초 결과: ${summary.initialVerdict}\n- 수정 횟수: ${summary.repairCount}/${summary.maxRepairAttempts} (프로필 통합 한도)\n\n각 실행의 결과는 아래 보고서에 별도로 보존됩니다. 최종 실행의 통과는 이전 실패를 덮어쓰지 않습니다.\n\n| 시도 | 실행 ID | 결과 | 보고서 |\n|---|---|---|---|\n${rows}\n\n## 수정 이력\n\n${fixes || '자동 소스 수정이 수행되지 않았습니다.'}\n`;
 }
 
 async function artifactPath(file) {
@@ -178,7 +208,7 @@ async function main(args) {
   if (reportPath) await writeFile(await artifactPath(reportPath), renderSelfHealingReport(result), { flag: 'wx' });
   process.stdout.write(`${result.action ?? result.status}: ${result.reason ?? 'Self-healing session summary saved.'}\n`);
   process.exitCode = command === 'decision'
-    ? ({ REPAIR: 0, COMPLETE: 0, STOP: 1, BLOCKED: 2 }[result.action] ?? 2)
+    ? ({ REPAIR: 0, COMPLETE: 0, STOP: 1, BLOCKED: 2, INVESTIGATE: 4 }[result.action] ?? 2)
     : ({ PASS: 0, FAIL: 1, BLOCKED: 2, PARTIAL: 3, 'NOT RUN': 2 }[result.status] ?? 2);
 }
 

@@ -57,9 +57,9 @@ function delay(milliseconds) {
 }
 
 async function readTimerSeconds(page) {
-  const value = (await page.locator('#gameTimer').textContent()) || '';
-  const match = value.match(/\d+/);
-  return match ? Number(match[0]) : -1;
+  const value = ((await page.locator('#gameTimer').textContent()) || '').trim();
+  const match = value.match(/^(\d+):(\d{2})$/);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : -1;
 }
 
 function readOnlinePlayerCountFromTrace(trace) {
@@ -259,7 +259,8 @@ async function signUpAndLogin(page, playerIndex, scenarioId) {
   await page.locator('#signupEmail').fill(email);
   await page.locator('#signupPassword').fill(E2E_PASSWORD);
   await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
-  await page.locator('#agreement').check();
+  await page.locator('#termsAgreement').check();
+  await page.locator('#privacyAgreement').check();
   await page.locator('#signupForm button[type="submit"]').click();
   await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
@@ -275,8 +276,8 @@ async function createRoom(page, playerCount, scenarioId) {
   await page.goto('/rooms/new');
   await page.locator('#title').fill('Playwright MVP ' + scenarioId + '-' + Date.now());
   const roomCapacity = playerCount;
-  const capacityRadio = page.locator('#capacity-' + roomCapacity);
-  await page.locator(`label[for="capacity-${roomCapacity}"]`).click();
+  const capacityRadio = page.getByRole('radio', { name: `${roomCapacity}명` });
+  await page.getByText(`${roomCapacity}명`, { exact: true }).click();
   await expect(capacityRadio).toBeChecked();
   await page
     .locator('form')
@@ -309,18 +310,32 @@ async function readOwnProfileStats(roomPage) {
     await profilePage.locator('.user-menu-toggle').click();
     await profilePage.locator('.user-menu-dropdown a[href^="/users/"]').click();
     await expect(profilePage).toHaveURL(/\/users\/\d+$/);
-    const stats = profilePage.locator('.app-profile-hero + section article');
+    const stats = profilePage.locator('main > section[aria-labelledby="stats-title"] article');
     await expect(stats).toHaveCount(4);
     const [totalGames, wins, losses] = await Promise.all([0, 1, 2].map(async index =>
-      Number((await stats.nth(index).locator('strong').textContent()).trim())
+      Number((await stats.nth(index).locator('p.font-mono').textContent()).trim())
     ));
-    const experienceText = (await stats.nth(3).locator('.d-flex > strong').textContent()).trim();
-    const experience = Number(experienceText.replace(/\s*XP$/, ''));
-    const levelText = (await stats.nth(3).locator('h2').textContent()).trim();
-    const levelMatch = levelText.match(/^Lv\.\s*(\d+)$/);
-    expect(Number.isFinite(experience)).toBeTruthy();
+    const experiencePanel = profilePage.locator('main > section[aria-labelledby="experience-title"]');
+    const progressText = (await experiencePanel.locator('p.font-mono').textContent()).trim();
+    const progressMatch = progressText.match(/^([\d,]+)\s*\/\s*([\d,]+)\s*XP$/);
+    const levelText = (await experiencePanel.locator('h2').textContent()).trim();
+    const levelMatch = levelText.match(/^레벨\s*(\d+)$/);
+    expect(progressMatch).not.toBeNull();
     expect(levelMatch).not.toBeNull();
-    return { totalGames, wins, losses, experience, level: Number(levelMatch[1]) };
+    const levelProgress = Number(progressMatch[1].replace(/,/g, ''));
+    const experiencePerLevel = Number(progressMatch[2].replace(/,/g, ''));
+    const level = Number(levelMatch[1]);
+    await expect(experiencePanel.getByRole('progressbar'))
+      .toHaveAttribute('aria-valuenow', String(levelProgress));
+    await expect(experiencePanel.getByRole('progressbar'))
+      .toHaveAttribute('aria-valuemax', String(experiencePerLevel));
+    return {
+      totalGames,
+      wins,
+      losses,
+      experience: level * experiencePerLevel + levelProgress,
+      level
+    };
   } finally {
     await profilePage.close();
   }

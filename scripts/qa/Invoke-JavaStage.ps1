@@ -21,7 +21,7 @@ if (-not $ArtifactDirectory.StartsWith($allowedRoot, $pathComparison)) {
 }
 if ($ProjectPath.Contains('"') -or $ArtifactDirectory.Contains('"')) { throw 'Invalid quoted path.' }
 New-Item -ItemType Directory -Force -Path $ArtifactDirectory | Out-Null
-$names = @('java-tests.log', 'java-tests.stderr.log', 'java-stage.json', 'java-progress.jsonl', 'java-progress.init.gradle')
+$names = @('java-tests.log', 'java-tests.stderr.log', 'java-stage.json', 'java-progress.jsonl', 'java-progress.init.gradle', 'gradle-exit-code.txt')
 foreach ($name in $names) {
     if (Test-Path -LiteralPath (Join-Path $ArtifactDirectory $name)) { throw "Refusing to overwrite $name" }
 }
@@ -37,7 +37,7 @@ $launcher = $null
 $launcherStart = $null
 $startedAt = [DateTimeOffset]::UtcNow
 $stage = [ordered]@{ RunId = $RunId; Stage = 'Java'; Status = 'RUNNING'; StartedAt = $startedAt.ToString('o');
-    TimeoutSeconds = $TimeoutSeconds; GradleExitCode = $null; TimedOut = $false; Cleanup = 'NOT RUN';
+    TimeoutSeconds = $TimeoutSeconds; GradleExitCode = $null; GradleExitCodeSource = 'NOT RUN'; TimedOut = $false; Cleanup = 'NOT RUN';
     ProcessPreflightStatus = 'NOT RUN'; ProcessPreflightId = $null
     GradleUserHomeMode = 'NOT RUN'
     ThreadDump = 'NOT RUN'; ThreadDumpAttempts = @(); Processes = @(); Issues = @(); Stdout = 'java-tests.log'; Stderr = 'java-tests.stderr.log' }
@@ -186,13 +186,17 @@ try {
     }
     $stage.GradleUserHomeMode = $gradleUserHomeMode
     Write-Host "[QA_PROGRESS] Gradle user home mode=$gradleUserHomeMode." -ForegroundColor DarkCyan
-    $launch = Get-QAGradleLaunch -ProjectPath $ProjectPath -GradleArguments @('test', '--no-daemon', '--rerun-tasks', '-x', 'jsTest', '--max-workers=1', '--console=plain', '-I', $initPath)
+    $gradleExitCodePath = Join-Path $ArtifactDirectory 'gradle-exit-code.txt'
+    $captureExitCode = (Get-QAPlatform).IsWindows
+    $launch = Get-QAGradleLaunch -ProjectPath $ProjectPath -GradleArguments @('test', '--no-daemon', '--rerun-tasks', '-x', 'jsTest', '--max-workers=1', '--console=plain', '-I', $initPath) -CaptureExitCode:$captureExitCode
     $previousGradleUserHome = $env:GRADLE_USER_HOME
     $previousJavaHome = $env:JAVA_HOME
+    $previousGradleExitCodePath = $env:QA_GRADLE_EXIT_CODE_PATH
     $selectedJavaHome = if ($env:QA_JAVA_HOME) { $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JDK17_HOME } else { $env:JAVA_HOME }
     try {
         if ($selectedJavaHome) { $env:JAVA_HOME = $selectedJavaHome }
         $env:GRADLE_USER_HOME = $selectedGradleHome
+        if ($captureExitCode) { $env:QA_GRADLE_EXIT_CODE_PATH = $gradleExitCodePath }
         $startOptions = $launch.StartOptions
         $launcher = Start-Process @startOptions -RedirectStandardOutput (Join-Path $ArtifactDirectory 'java-tests.log') `
             -RedirectStandardError (Join-Path $ArtifactDirectory 'java-tests.stderr.log')
@@ -202,6 +206,11 @@ try {
             Remove-Item Env:GRADLE_USER_HOME -ErrorAction SilentlyContinue
         } else {
             $env:GRADLE_USER_HOME = $previousGradleUserHome
+        }
+        if ($null -eq $previousGradleExitCodePath) {
+            Remove-Item Env:QA_GRADLE_EXIT_CODE_PATH -ErrorAction SilentlyContinue
+        } else {
+            $env:QA_GRADLE_EXIT_CODE_PATH = $previousGradleExitCodePath
         }
     }
     Write-Host '[QA_PROGRESS] Gradle launched; stdout/stderr are captured in java-tests.log and java-tests.stderr.log.' -ForegroundColor Cyan
@@ -288,9 +297,32 @@ try {
         }
     } else {
         $launcher.WaitForExit()
-        $stage.GradleExitCode = $launcher.ExitCode
-        $stage.Status = if ($null -eq $stage.GradleExitCode) { 'BLOCKED' }
-            elseif ($stage.GradleExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        $launcher.Refresh()
+        $processExitCode = $launcher.ExitCode
+        $sidecarExitCode = $null
+        if ($captureExitCode -and [IO.File]::Exists($gradleExitCodePath)) {
+            $sidecarText = [IO.File]::ReadAllText($gradleExitCodePath).Trim()
+            $parsedSidecarExitCode = 0
+            if ([int]::TryParse($sidecarText, [ref]$parsedSidecarExitCode)) {
+                $sidecarExitCode = $parsedSidecarExitCode
+            }
+        }
+        if ($null -ne $sidecarExitCode -and $null -ne $processExitCode -and $sidecarExitCode -ne $processExitCode) {
+            $stage.Status = 'BLOCKED'
+            $issues.Add('Gradle process and exit-code sidecar disagree; Java result is unverified.')
+        } elseif ($null -ne $sidecarExitCode) {
+            $stage.GradleExitCode = $sidecarExitCode
+            $stage.GradleExitCodeSource = 'Sidecar'
+            $stage.Status = if ($sidecarExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        } elseif ($null -ne $processExitCode) {
+            $stage.GradleExitCode = $processExitCode
+            $stage.GradleExitCodeSource = 'Process'
+            if ($captureExitCode) { $issues.Add('Gradle exit-code sidecar was missing or invalid; the process exit code was verified directly.') }
+            $stage.Status = if ($processExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        } else {
+            $stage.Status = 'BLOCKED'
+            $issues.Add('Gradle exit code could not be verified from the process or sidecar.')
+        }
         while ($true) {
             $previousOutputOffset = $gradleOutputOffset
             $progressRead = Read-NewGradleProgress $gradleStdoutPath $gradleOutputOffset $gradleOutputCarry

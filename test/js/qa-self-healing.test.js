@@ -21,6 +21,7 @@ test('choices 4-6 inherit every executable scope and evidence setting from choic
   assert.deepEqual(PROFILE_SELECTION_ORDER, [
     'smoke', 'regression', 'full', 'smoke-self-healing', 'regression-self-healing', 'full-self-healing'
   ]);
+  const expectedRepairBudgets = { smoke: 10, regression: 14, full: 22 };
   for (const base of ['smoke', 'regression', 'full']) {
     const healing = `${base}-self-healing`;
     const omitMetadata = definition => Object.fromEntries(Object.entries(definition)
@@ -29,7 +30,7 @@ test('choices 4-6 inherit every executable scope and evidence setting from choic
     assert.equal(PROFILE_DEFINITIONS[base].selfHealing, false);
     assert.equal(PROFILE_DEFINITIONS[base].maxRepairAttempts, 0);
     assert.equal(PROFILE_DEFINITIONS[healing].selfHealing, true);
-    assert.equal(PROFILE_DEFINITIONS[healing].maxRepairAttempts, 3);
+    assert.equal(PROFILE_DEFINITIONS[healing].maxRepairAttempts, expectedRepairBudgets[base]);
     for (const stage of ['core', 'ui']) {
       assert.deepEqual(expectedPlaywrightCases({ profile: healing, stage }),
         expectedPlaywrightCases({ profile: base, stage }));
@@ -42,6 +43,9 @@ test('only a finalized confirmed failure in a self-healing profile permits a sou
   assert.equal(decision.action, 'REPAIR');
   assert.equal(decision.applicationSourceModificationAllowed, true);
   assert.equal(decision.nextRepairAttempt, 1);
+  assert.equal(evaluateRepairDecision(triage({ repairCount: 3 })).action, 'REPAIR');
+  assert.equal(evaluateRepairDecision(triage({ repairCount: 9 })).action, 'REPAIR');
+  assert.equal(evaluateRepairDecision(triage({ repairCount: 10 })).action, 'STOP');
   for (const standard of ['smoke', 'regression', 'full']) {
     const result = evaluateRepairDecision(triage({ profile: standard }));
     assert.equal(result.action, 'STOP');
@@ -51,7 +55,8 @@ test('only a finalized confirmed failure in a self-healing profile permits a sou
     { verdict: 'BLOCKED' }, { testFailure: false }, { cleanupComplete: false },
     { completeScope: false }, { cause: 'environment' }, { cause: 'unknown' },
     { confirmed: false }, { preservesTestContract: false }, { evidencePaths: [] },
-    { repairCount: 3 }, { previousFailureSignatures: ['case-A: source assertion'] }
+    { repairCount: 10 },
+    { previousFailureSignatures: ['case-A: source assertion'] }
   ]) assert.notEqual(evaluateRepairDecision(triage(override)).action, 'REPAIR');
   assert.equal(evaluateRepairDecision(triage({
     previousFailureSignatures: ['case-A: source assertion'], newEvidence: true
@@ -67,11 +72,11 @@ test('repairs cannot cross defect scopes, change runtime DB configuration, or es
     'src/main/resources/db/migration/V1__schema.sql',
     'src/main/resources/application-local.yml', 'src/main/resources/application.properties',
     'test/e2e/mafia-mvp.spec.js'
-  ]) assert.equal(evaluateRepairDecision(triage({ files: [file] })).action, 'STOP', file);
+  ]) assert.equal(evaluateRepairDecision(triage({ files: [file] })).action, 'INVESTIGATE', file);
   const testFix = evaluateRepairDecision(triage({ cause: 'test', files: ['test/js/chat.test.js'] }));
   assert.equal(testFix.action, 'REPAIR');
   assert.equal(testFix.applicationSourceModificationAllowed, false);
-  assert.equal(evaluateRepairDecision(triage({ cause: 'test' })).action, 'STOP');
+  assert.equal(evaluateRepairDecision(triage({ cause: 'test' })).action, 'INVESTIGATE');
   assert.equal(evaluateRepairDecision(triage({ cause: 'qa-script', files: ['scripts/qa/QA.Common.psm1'] })).action, 'REPAIR');
 });
 
@@ -146,7 +151,7 @@ test('CLI records actual evidence, refuses absent artifacts and preserves existi
   const absent = invoke(path.join(directory, 'absent-decision.json'));
   assert.equal(absent.status, 2); assert.match(absent.stderr, /ENOENT/);
   await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [evidence] })));
-  const escape = invoke('/tmp/qa-decision-outside.json');
+  const escape = invoke(path.resolve('qa-decision-outside.json'));
   assert.equal(escape.status, 2);
   assert.match(escape.stderr, /Artifacts must stay under/);
 });

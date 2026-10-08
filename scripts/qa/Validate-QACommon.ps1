@@ -112,7 +112,7 @@ if ($missingRootTree.Status -ne 'NOT PRESENT') { throw 'A process absent from th
 
 $qaEventLogPath = Join-Path $ArtifactDirectory ('qa-common-events-' + [guid]::NewGuid().ToString('N') + '.jsonl')
 Write-QAJsonLine -Path $qaEventLogPath -Data ([ordered]@{ Event = 'validation'; RunId = $RunId; Status = 'PASS' })
-$qaEvent = Get-Content -LiteralPath $qaEventLogPath -Raw | ConvertFrom-Json
+$qaEvent = Get-Content -LiteralPath $qaEventLogPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($qaEvent.Event -ne 'validation' -or $qaEvent.RunId -ne $RunId) {
     throw 'Structured QA event JSONL did not round-trip.'
 }

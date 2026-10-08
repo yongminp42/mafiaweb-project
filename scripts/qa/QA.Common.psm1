@@ -81,7 +81,11 @@ function Get-QAListeningProcessIds {
 
 function Get-QAGradleLaunch {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$ProjectPath, [Parameter(Mandatory)][string[]]$GradleArguments)
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string[]]$GradleArguments,
+        [switch]$CaptureExitCode
+    )
     $windows = (Get-QAPlatform).IsWindows
     $wrapper = Join-Path $ProjectPath $(if ($windows) { 'gradlew.bat' } else { 'gradlew' })
     if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) { throw 'The platform Gradle wrapper is missing.' }
@@ -92,7 +96,11 @@ function Get-QAGradleLaunch {
             throw 'Gradle launch paths and arguments must not contain cmd control characters.'
         }
         $command = (@($wrapper) + $GradleArguments | ForEach-Object { ConvertTo-QAWindowsArgument -Value $_ }) -join ' '
-        $arguments = '/d /s /c "' + $command + '"'
+        if ($CaptureExitCode) {
+            $arguments = '/d /v:on /s /c "' + $command + ' & set "qaGradleExitCode=!ERRORLEVEL!" & >"%QA_GRADLE_EXIT_CODE_PATH%" echo !qaGradleExitCode! & exit /b !qaGradleExitCode!"'
+        } else {
+            $arguments = '/d /s /c "' + $command + '"'
+        }
     } else {
         $launcher = (Get-Command bash -ErrorAction Stop).Source
         # Keep a stable bash parent: the wrapper may exec Java in its own process.
@@ -149,7 +157,7 @@ function Get-QANativeVideoEvidence {
     $maximumCoverageShortfallMs = 500
     try {
         $resolved = [IO.Path]::GetFullPath($VideoPath)
-        $manifest = Get-Content -LiteralPath ($resolved + '.validation.json') -Raw | ConvertFrom-Json -ErrorAction Stop
+        $manifest = Get-Content -LiteralPath ($resolved + '.validation.json') -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
         $stream = [IO.File]::OpenRead($resolved)
         $header = [byte[]]::new(4)
         $read = $stream.Read($header, 0, 4)
@@ -192,7 +200,7 @@ function Get-QANativeVideoEvidence {
         }
         if ([datetime]$manifest.endedAt -lt [datetime]$manifest.startedAt) { throw 'Invalid capture timestamps.' }
         if ($CoreValidationPath) {
-            $core = Get-Content -LiteralPath $CoreValidationPath -Raw | ConvertFrom-Json -ErrorAction Stop
+            $core = Get-Content -LiteralPath $CoreValidationPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
             foreach ($manifestProperty in $manifest.PSObject.Properties) {
                 $coreProperty = $core.PSObject.Properties[$manifestProperty.Name]
                 if ($null -eq $coreProperty -or $coreProperty.Value -ne $manifestProperty.Value) {

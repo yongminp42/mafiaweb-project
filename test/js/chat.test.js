@@ -503,7 +503,7 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
     assert.equal(dom.window.document.querySelector('#roomReadySummary').hidden, true);
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 2명');
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, false);
-    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '생존');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 생존');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'alive');
     assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '읽기 전용');
     assert.equal(dom.window.document.querySelector('#chatPermissionNotice').textContent,
@@ -519,7 +519,7 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
       { userId: 11, nickname: 'bob', alive: true }
     ]);
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 1명');
-    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '사망');
+    assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 사망');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'dead');
     assert.equal(dom.window.document.querySelector('#chatChannel').value, 'DEAD');
     assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '사망자 채널');

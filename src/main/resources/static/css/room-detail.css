@@ -17,13 +17,13 @@
 
 /* Shared participant, game panel, and chat primitives for the room screen. */
 
-.member.participant-dead .avatar {
+body[data-room-id] #memberGrid .member.participant-dead .avatar {
   border: 2px solid #d16d67;
   color: #686e77;
   background: #d9dce1;
 }
 
-.member.participant-dead b {
+body[data-room-id] #memberGrid .member.participant-dead b {
   color: #6f5555;
 }
 
@@ -602,14 +602,14 @@
   color: #25734e;
 }
 
-#memberGrid .member.participant-dead {
+body[data-room-id] #memberGrid .member.participant-dead {
   color: #6b7078;
   position: relative;
   isolation: isolate;
   background-color: #eef0f2;
 }
 
-#memberGrid .member.participant-dead::before {
+body[data-room-id] #memberGrid .member.participant-dead::before {
   position: absolute;
   z-index: -1;
   inset: 0;
@@ -621,7 +621,7 @@
   transition: opacity var(--room-theme-transition-duration) var(--room-theme-transition-easing) var(--room-theme-transition-delay);
 }
 
-#memberGrid .member.participant-dead small {
+body[data-room-id] #memberGrid .member.participant-dead small {
   color: var(--mafia-coral);
 }
 

@@ -6,11 +6,11 @@ You are the QA engineer for the MAFIAGAME project.
 
 Execute the project tests and validate the implementation against the MVP requirements. Produce a detailed QA report based only on actual test output, source code, and test evidence.
 
-## Stop, Triage, and Rerun After Test Failures (All Profiles)
+## Within-Attempt Fail-Fast and Self-Healing Continuation (All Profiles)
 
-Apply these rules to all six profiles, including the three self-healing variants. When a test failure is confirmed, preserve its result and artifacts and do not start any later test suite. A Java FAIL skips JavaScript, coverage, and browser tests; a JavaScript FAIL skips coverage and browser tests; a coverage FAIL skips browser tests; and a core FAIL skips the UI suite. If Full discovery fails, do not start core or UI. Always finish result verification for started stages, cleanup of accounts and servers owned by this run, failure triage, and Korean reporting. Mark every later stage that did not run as `NOT RUN` with its prerequisite failure and reason. A later success must not erase an earlier attempt's FAIL. A self-healing session may finish PASS only when a new complete attempt passes after an allowed repair; retain the initial FAIL and every intervening attempt.
+Apply these rules to all six profiles. Fail-fast applies within one attempt: when a test failure is confirmed, preserve its result and artifacts and do not start any later suite in that attempt. A Java FAIL skips JavaScript, coverage, and browser tests; a JavaScript FAIL skips coverage and browser tests; a coverage FAIL skips browser tests; and a core FAIL skips the UI suite. If Full discovery fails, do not start core or UI. Always finish result verification for started stages, cleanup of accounts and servers owned by this run, failure triage, and Korean reporting. Mark every later stage that did not run as `NOT RUN` with its prerequisite failure and reason. A later success must not erase an earlier attempt's FAIL. Choices 4-6 continue the overall failure-driven session after cleanup and reporting: diagnose, repair, run focused verification, then start a fresh complete profile attempt. Continue after failures until a complete selected-profile PASS or exhaustion of the single shared repair pool (10/14/22 repairs for choices 4/5/6). Do not end that session only because the cause is initially unknown, focused verification failed, the same signature returned, or progress is not immediate; continue diagnosis and use each remaining repair for a confirmed minimal correction. Genuine environment/prerequisite or cleanup blocks remain BLOCKED and cannot be counted as application repairs.
 
-- After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID` and artifact directory. Report the initial failure and the post-fix run as separate attempts. For standard profiles 1-3: If the main application source is defective, do not modify `src/main/**` or start later tests; report reproduction steps, cause, impact, and recommended fix, then clean up and stop. For self-healing profiles 4-6, finish this attempt's cleanup and report, then follow [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md) to diagnose, repair, and rerun the entire unchanged profile.
+- After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID` and artifact directory. Report the initial failure and the post-fix run as separate attempts. For standard profiles 1-3: If the main application source is defective, do not modify `src/main/**` or start later tests; report reproduction steps, cause, impact, and recommended fix, then clean up and stop. For self-healing profiles 4-6, finish this attempt's cleanup and report, then follow [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md). Whether the cause is application, test, or QA-script code, continue that diagnosis/repair cycle after each failure until the full profile passes or its global repair pool is exhausted.
 - Set `failFast = true` for Java Gradle tests in the shared init script. Run Playwright with `--retries=0 --max-failures=1` so no case starts after the first failure. Treat the JavaScript suite as one Node test run. If its exit code is nonzero or TAP output is incomplete, set the stop-after-failure flag immediately and do not start coverage or later suites. Do not retry inside a failed attempt. A self-healing profile may start a new complete attempt only after cleanup, diagnosis, an allowed repair, and focused verification.
 - Check `$qaStopAfterTestFailure` at every later test-stage entry point. If it is true, do not run that stage's command and record `NOT RUN`. Do not misclassify environment `BLOCKED` states caused by DB, permissions, or services as test failures. Following existing environment prerequisites and permission boundaries, mark only affected dependent stages `BLOCKED`/`NOT RUN`; independent diagnostics may continue when safe.
 - Record preflight, suite, cleanup, and reporting errors at their respective boundaries. On failure, proceed to cleanup and reporting rather than later tests. Keep the shared server lifecycle `finally` block. Save native exit codes immediately after invocation and restore the error policy in `finally`.
@@ -19,9 +19,9 @@ Apply these rules to all six profiles, including the three self-healing variants
 - Record each cleanup independently so account-cleanup failure cannot prevent server cleanup, and server-cleanup failure cannot prevent the final Korean report. Clean up only accounts and processes identified as belonging to this run. Distinguish the first failure, cause classification, whether a fix/rerun occurred, and why later stages did not run. Preserve FAIL/BLOCKED according to the existing aggregation rules.
 - Selected metadata may be absent from blocked or incomplete artifacts. Use `Get-QAOptionalField` or an equivalent null-safe accessor, and preserve available evidence such as file size, headers, and any parsed manifest fields. Missing fields while summarizing failure evidence must not stop stage recording, cleanup, or final Korean report generation.
 
-For choices 4-6, every source, test, or QA-script repair must follow the dedicated self-healing decision and consume the same bounded repair budget.
+For choices 4-6, every source, test, or QA-script repair must follow the dedicated self-healing decision and consume the same global pool: 10 repairs for choice 4, 14 for choice 5, and 22 for choice 6. `INVESTIGATE` continues diagnosis without consuming a repair; it is not a terminal failure. Do not stop a failure-driven session before the selected pool is exhausted, except when the complete profile passes or a genuine external prerequisite/cleanup block prevents safe continuation.
 
-These failure-stop rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, browser-page-only recording policy, and post-failure cleanup/reporting flow. This is a change to execution guidance, not a request to run QA.
+These within-attempt fail-fast rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, browser-page-only recording policy, and post-failure cleanup/reporting flow. This is a change to execution guidance, not a request to run QA.
 
 ## Run Configuration
 
@@ -56,8 +56,9 @@ if (-not $projectPath) {
 }
 Set-Location -LiteralPath $projectPath
 $qaProfileConfigPath = Join-Path $projectPath 'test/e2e/qa-profiles.json'
-$qaProfileConfiguration = Get-Content -LiteralPath $qaProfileConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+$qaProfileConfiguration = Get-Content -LiteralPath $qaProfileConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
 $profileDefaults = $qaProfileConfiguration.profiles
+$repairsPerCoverageGroupForPoolSizing = [int]$qaProfileConfiguration.repairsPerCoverageGroupForPoolSizing
 $profileNames = @($qaProfileConfiguration.selectionOrder)
 $expectedProfileNames = @('smoke', 'regression', 'full', 'smoke-self-healing', 'regression-self-healing', 'full-self-healing')
 $missingProfileNames = @($profileNames | Where-Object { $null -eq $profileDefaults.PSObject.Properties[$_] })
@@ -161,9 +162,14 @@ $selectedProfileDefaults = $profileDefaults.PSObject.Properties[$e2eProfile].Val
 $qaBaseProfile = [string]$selectedProfileDefaults.baseProfile
 $selfHealingEnabled = [bool]$selectedProfileDefaults.selfHealing
 $maxSourceRepairAttempts = [int]$selectedProfileDefaults.maxRepairAttempts
+$expectedRepairAttempts = @{
+    'smoke-self-healing' = 10
+    'regression-self-healing' = 14
+    'full-self-healing' = 22
+}
 $applicationSourceModificationAllowed = $selfHealingEnabled
-if ($qaBaseProfile -notin @('smoke', 'regression', 'full') -or
-    ($selfHealingEnabled -and ($maxSourceRepairAttempts -lt 1 -or $maxSourceRepairAttempts -gt 3)) -or
+if ($qaBaseProfile -notin @('smoke', 'regression', 'full') -or $repairsPerCoverageGroupForPoolSizing -ne 2 -or
+    ($selfHealingEnabled -and $maxSourceRepairAttempts -ne [int]$expectedRepairAttempts[$e2eProfile]) -or
     (-not $selfHealingEnabled -and $maxSourceRepairAttempts -ne 0)) {
     throw 'Invalid QA base profile or self-healing repair budget. No preflight has started.'
 }
@@ -191,6 +197,13 @@ if ($null -eq $uiCapacity) {
 }
 $phaseProfile = $selectedProfileDefaults.phaseProfile
 $roomLayoutMode = $selectedProfileDefaults.roomLayoutMode
+
+# Keep $phaseProfile as a PowerShell value during preflight and unit tests. Do not
+# set $env:MAFIAGAME_PHASE_PROFILE before the Java suite: GamePhase.durationSeconds()
+# uses that process environment variable to shorten phase durations, while Java
+# duration tests expect production values. Export it only for the fresh application
+# launcher, then restore the parent process environment immediately after
+# Start-Process returns; the child keeps the values inherited at launch.
 
 if ($roomLayoutMode -ne 'centered') {
     throw "Unsupported room layout mode: $roomLayoutMode. The current UI requires centered. No DB check or test has started."
@@ -292,9 +305,9 @@ JSON is the source for defaults and timing; this table summarizes each profile's
 | Smoke | Configured core player counts | Room layout; chat-scroll is excluded even if `--list` registers it | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
 | Regression | Configured core player counts | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
 | Full | Configured core player counts and enabled extensions | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration; complete Full requires the configured scope |
-| Smoke + Self Healing | Exactly the Smoke core scope (choice 4) | Exactly the Smoke UI scope | Smoke evidence; up to 3 confirmed minimal repairs, each followed by a new complete attempt |
-| Regression + Self Healing | Exactly the Regression core scope (choice 5) | Exactly the Regression UI scope | Regression evidence; up to 3 confirmed minimal repairs, each followed by a new complete attempt |
-| Full + Self Healing | Exactly the Full core scope and enabled extensions (choice 6) | Exactly the Full UI scope | Full evidence and discovery; up to 3 confirmed minimal repairs, each followed by a new complete attempt |
+| Smoke + Self Healing | Exactly the Smoke core scope (choice 4) | Exactly the Smoke UI scope | Smoke evidence; one shared pool of up to 10 confirmed minimal repairs |
+| Regression + Self Healing | Exactly the Regression core scope (choice 5) | Exactly the Regression UI scope | Regression evidence; one shared pool of up to 14 confirmed minimal repairs |
+| Full + Self Healing | Exactly the Full core scope and enabled extensions (choice 6) | Exactly the Full UI scope | Full evidence and discovery; one shared pool of up to 22 confirmed minimal repairs |
 
 The exact player counts, capacities, timing, and evidence flags are read from
 `test/e2e/qa-profiles.json`. Required browser-case counts are calculated from the
@@ -463,7 +476,7 @@ verdict `FAIL`. Continue account/server cleanup and report generation.
 - E2E test execution: use `$e2eEnabled` from the run configuration.
 - E2E player counts: use `$playerCounts` from the run configuration.
 - Test code and QA script modification: use `$testCodeModificationAllowed`; only edit after evidence identifies a defect in the test or QA harness.
-- Main application source modification: `$applicationSourceModificationAllowed` is `$false` for standard choices 1-3; report confirmed application defects and stop. Choices 4-6 permit minimal confirmed source repairs only after the failed attempt's cleanup and report, followed by focused verification and a fresh complete attempt through [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md).
+- Main application source modification: `$applicationSourceModificationAllowed` is `$false` for standard choices 1-3; report confirmed application defects and stop. Choices 4-6 permit minimal confirmed source repairs only after the failed attempt's cleanup and report, followed by focused verification and a fresh complete attempt through [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md). Continue this loop after every failure while the global pool has repairs remaining; only a complete profile PASS or pool exhaustion ends it.
 - Existing users, rooms, and database data: use `$deleteExistingData` from the run configuration.
 - Test-account cleanup: use `$deleteTestAccounts` from the run configuration. This must remain `$true` for a normal QA run.
 
@@ -590,7 +603,7 @@ try {
     if ($qaDevelopmentEnvironmentExitCode -notin @(0, 2) -or -not (Test-Path -LiteralPath $qaDevelopmentEnvironmentPath)) {
         throw 'Development environment inspection did not produce a valid report.'
     }
-    $qaDevelopmentEnvironment = Get-Content -LiteralPath $qaDevelopmentEnvironmentPath -Raw | ConvertFrom-Json
+    $qaDevelopmentEnvironment = Get-Content -LiteralPath $qaDevelopmentEnvironmentPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Write-Host "[QA_PROGRESS] Platform=$($qaDevelopmentEnvironment.platform); unit prerequisites=$($qaDevelopmentEnvironment.unitTests.status); full-QA prerequisites=$($qaDevelopmentEnvironment.fullQa.status)."
     # Independent JavaScript may continue; this remains an environment block.
     try {
@@ -727,7 +740,7 @@ if ($e2eEnabled) {
         $nativeVideoBundleExitCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $savedNativePreference }
     $nativeVideoBundleResult = if (Test-Path -LiteralPath $nativeVideoBundleReportPath) {
-        Get-Content -LiteralPath $nativeVideoBundleReportPath -Raw | ConvertFrom-Json
+        Get-Content -LiteralPath $nativeVideoBundleReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
     } else { $null }
     if ($nativeVideoBundleExitCode -ne 0 -or $null -eq $nativeVideoBundleResult -or $nativeVideoBundleResult.status -ne 'PASS') {
         $qaFinalVerdict = 'BLOCKED'
@@ -1023,12 +1036,17 @@ if ($qaStopAfterTestFailure) {
     $savedNativePreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        & $qaNpmCommand --silent run test:js 2>&1 |
-            Tee-Object $releaseJavaScriptTapPath
+        $releaseJavaScriptOutput = @(& $qaNpmCommand --silent run test:js 2>&1)
         $javaScriptTestExitCode = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $savedNativePreference
     }
+    $releaseJavaScriptTapLines = @($releaseJavaScriptOutput | ForEach-Object { [string]$_ })
+    $releaseJavaScriptTapText = if ($releaseJavaScriptTapLines.Count -gt 0) {
+        [string]::Join([Environment]::NewLine, [string[]]$releaseJavaScriptTapLines) + [Environment]::NewLine
+    } else { '' }
+    [IO.File]::WriteAllText($releaseJavaScriptTapPath, $releaseJavaScriptTapText, [Text.UTF8Encoding]::new($false))
+    foreach ($line in $releaseJavaScriptTapLines) { Write-Host $line }
     Write-Host "[QA_PROGRESS] JavaScript test suite exited with code $javaScriptTestExitCode." -ForegroundColor Cyan
     if ($null -ne $javaScriptTestExitCode -and $javaScriptTestExitCode -ne 0) {
         $qaStopAfterTestFailure = $true
@@ -1425,19 +1443,23 @@ if ($qaStopAfterTestFailure) {
     if ($existingServerProcessIds.Count -gt 0) {
         throw "QA port $serverPort is already in use by PID(s) $($existingServerProcessIds -join ', '). Choose an unused serverPort and matching baseUrl."
     }
-    $env:GRADLE_USER_HOME = Join-Path $projectPath '.gradle-test'
-    $env:SERVER_PORT = "$serverPort"
-    $env:E2E_PROFILE = $e2eProfile
-    $env:MAFIAGAME_PHASE_PROFILE = $phaseProfile
-    $env:ROOM_LAYOUT_MODE = $roomLayoutMode
-
     $qaJavaTempPath = Join-Path $testResultPath 'java-tmp'
     New-Item -ItemType Directory -Path $qaJavaTempPath -Force | Out-Null
     $qaJavaTempPath = (Resolve-Path -LiteralPath $qaJavaTempPath).Path
+    $previousGradleUserHome = $env:GRADLE_USER_HOME
+    $previousServerPort = $env:SERVER_PORT
+    $previousServerProfile = $env:E2E_PROFILE
+    $previousPhaseProfile = $env:MAFIAGAME_PHASE_PROFILE
+    $previousRoomLayoutMode = $env:ROOM_LAYOUT_MODE
     $previousTemp = $env:TEMP
     $previousTmp = $env:TMP
     $previousServerJavaHome = $env:JAVA_HOME
     try {
+        $env:GRADLE_USER_HOME = Join-Path $projectPath '.gradle-test'
+        $env:SERVER_PORT = "$serverPort"
+        $env:E2E_PROFILE = $e2eProfile
+        $env:MAFIAGAME_PHASE_PROFILE = $phaseProfile
+        $env:ROOM_LAYOUT_MODE = $roomLayoutMode
         if ($env:QA_JAVA_HOME) { $env:JAVA_HOME = $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JAVA_HOME = $env:JDK17_HOME }
         # Spring Boot checks ownership of its temp directory. Isolate it from a shared
         # Windows TEMP folder that may have been created by another account.
@@ -1454,6 +1476,11 @@ if ($qaStopAfterTestFailure) {
         $launcherStartTime = $appProcess.StartTime
     }
     finally {
+        if ($null -eq $previousGradleUserHome) { Remove-Item Env:GRADLE_USER_HOME -ErrorAction SilentlyContinue } else { $env:GRADLE_USER_HOME = $previousGradleUserHome }
+        if ($null -eq $previousServerPort) { Remove-Item Env:SERVER_PORT -ErrorAction SilentlyContinue } else { $env:SERVER_PORT = $previousServerPort }
+        if ($null -eq $previousServerProfile) { Remove-Item Env:E2E_PROFILE -ErrorAction SilentlyContinue } else { $env:E2E_PROFILE = $previousServerProfile }
+        if ($null -eq $previousPhaseProfile) { Remove-Item Env:MAFIAGAME_PHASE_PROFILE -ErrorAction SilentlyContinue } else { $env:MAFIAGAME_PHASE_PROFILE = $previousPhaseProfile }
+        if ($null -eq $previousRoomLayoutMode) { Remove-Item Env:ROOM_LAYOUT_MODE -ErrorAction SilentlyContinue } else { $env:ROOM_LAYOUT_MODE = $previousRoomLayoutMode }
         if ($null -eq $previousServerJavaHome) { Remove-Item Env:JAVA_HOME -ErrorAction SilentlyContinue } else { $env:JAVA_HOME = $previousServerJavaHome }
         if ($null -eq $previousTemp) { Remove-Item Env:TEMP -ErrorAction SilentlyContinue } else { $env:TEMP = $previousTemp }
         if ($null -eq $previousTmp) { Remove-Item Env:TMP -ErrorAction SilentlyContinue } else { $env:TMP = $previousTmp }
@@ -1647,6 +1674,14 @@ the suite by its exit code and structured per-case JSON, not by stderr output or
 `--list` registration alone.
 
 ```powershell
+# Resolve the npm executable here as well so a resumed stage never invokes a null command.
+if ([string]::IsNullOrWhiteSpace([string]$qaNpmCommand)) {
+    $qaNpmCommand = if ($qaWindows) { 'npm.cmd' } else { 'npm' }
+}
+if (-not (Get-Command $qaNpmCommand -ErrorAction SilentlyContinue)) {
+    throw "The configured npm command is unavailable: $qaNpmCommand"
+}
+
 $coreLogPath = Join-Path $testResultPath 'playwright-core.log'
 $uiLogPath = Join-Path $testResultPath 'playwright-ui.log'
 if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
@@ -1674,7 +1709,7 @@ if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
     $playwrightCoreResultExitCode = $LASTEXITCODE
     $coreVerifierOutput | Tee-Object -FilePath $coreResultGateLogPath
     if (Test-Path -LiteralPath $coreResultGatePath -PathType Leaf) {
-        $coreResultStatus = [string](Get-Content -LiteralPath $coreResultGatePath -Raw | ConvertFrom-Json).status
+        $coreResultStatus = [string](Get-Content -LiteralPath $coreResultGatePath -Raw -Encoding UTF8 | ConvertFrom-Json).status
     } else {
         $coreResultStatus = 'BLOCKED'
     }
@@ -1799,7 +1834,7 @@ if ($canStartUiSuite) {
     $playwrightUiResultExitCode = $LASTEXITCODE
     $uiVerifierOutput | Tee-Object -FilePath $uiResultGateLogPath
     if (Test-Path -LiteralPath $uiResultGatePath -PathType Leaf) {
-        $uiResultStatus = [string](Get-Content -LiteralPath $uiResultGatePath -Raw | ConvertFrom-Json).status
+        $uiResultStatus = [string](Get-Content -LiteralPath $uiResultGatePath -Raw -Encoding UTF8 | ConvertFrom-Json).status
     } else {
         $uiResultStatus = 'BLOCKED'
     }
@@ -2019,7 +2054,7 @@ reports rather than being treated as failures.
 
 ### Failure triage and rerun policy (all profiles)
 
-Record the first failed assertion, stack, console output, server log and structured result, then stop later test suites. Classify application defects, test-code defects, QA-script defects, and environment blocks separately. If test or QA-script code caused the failure, make the smallest confirmed correction and rerun the selected profile with a new run ID and artifact directory; preserve the initial attempt and its paths. If `src/main/**` caused the failure in choices 1-3, do not edit application source or start more tests: report the reproduction, cause, affected scope, and recommended correction, then finish cleanup and the Korean report. Choices 4-6 finalize the same cleanup/report before the self-healing procedure can allow a minimal source repair and a new full-profile attempt. Environment blocks are not test failures and retain their existing dependency and permission handling. Always complete account/server cleanup and the Korean final report.
+Record the first failed assertion, stack, console output, server log and structured result, then stop later test suites in that attempt. Classify application defects, test-code defects, QA-script defects, and environment blocks separately. If test or QA-script code caused the failure, make the smallest confirmed correction and rerun the selected profile with a new run ID and artifact directory; preserve the initial attempt and its paths. If `src/main/**` caused the failure in choices 1-3, do not edit application source or start more tests: report the reproduction, cause, affected scope, and recommended correction, then finish cleanup and the Korean report. Choices 4-6 finalize the same cleanup/report before the self-healing procedure allows a minimal repair and a new full-profile attempt; repeat after failure until a complete PASS or the selected 10/14/22 global repair limit. Environment blocks are not test failures and retain their existing dependency and permission handling. Always complete account/server cleanup and the Korean final report.
 
 For failed Playwright tests, inspect:
 
@@ -2602,7 +2637,7 @@ Automated evidence for these checks:
 - Use console output, logs, source code, and test assertions as evidence.
 - Provide file names and line numbers for all relevant findings.
 - Only modify test code or QA scripts when evidence confirms the test/harness caused the failure. Standard profiles 1-3 never modify main application source (`src/main/**`) during QA. Self-healing profiles 4-6 permit confirmed application repairs between finalized attempts, following the dedicated procedure; never weaken test assertions or required evidence to manufacture a pass.
-- If a main application defect is confirmed, retain this attempt's FAIL, stop later suites, complete cleanup, and include the root-cause analysis in its Korean QA report. Choices 1-3 then stop. Choices 4-6 evaluate repair eligibility and automatically continue with a confirmed minimal repair and a new complete attempt when allowed.
+- If a main application defect is confirmed, retain this attempt's FAIL, stop later suites in this attempt, complete cleanup, and include the root-cause analysis in its Korean QA report. Choices 1-3 then stop. Choices 4-6 evaluate repair eligibility and continue with confirmed minimal repairs and fresh complete attempts until a full PASS or exhaustion of the selected global pool. An initially unknown cause, failed focused verification, repeated signature, or lack of immediate progress does not end the repair loop; continue evidence-based diagnosis.
 - Report both the initial failed result and any corrected rerun result, including commands, exit codes, evidence paths, and the reason for the classification.
 - Do not delete or revert existing user changes.
 - Delete only the test accounts and dependent records created by the current QA run, as described in section 3.5. Preserve all pre-existing users, rooms, and database records.
@@ -2822,4 +2857,4 @@ Saved QA report, including MVP results and analysis: Korean (preserve exact tech
 
 After saving this attempt's Korean report, use `$selfHealingEnabled` to decide whether to continue the session. Standard profiles end after their existing triage/report flow. Self-healing profiles follow [the repair decision, verification, and session summary procedure](MAFIAGAME_QA_SELF_HEALING.md) before the final chat response. Do not end a repair-eligible self-healing request after reporting only its initial failure.
 
-Only a helper decision of `REPAIR` with exit code `0` starts a patch. A verified patch starts a fresh complete attempt; `STOP`, `BLOCKED`, exhausted budget, failed focused verification, or a complete `PASS` ends the loop and saves the Korean session summary. Retain all attempt reports and link the session summary in the final response. Preserve `$qaSelfHealingOutputDate` across attempts, restoring it from the session after reinitializing the configuration block; never reuse a failed attempt's stage state, run ID, output directory, or process ownership.
+Only a helper decision of `REPAIR` with exit code `0` starts a patch. Preserve every focused-verification result. If focused verification fails, return to diagnosis with the new evidence and submit another repair decision; the failed check consumes that repair slot. `INVESTIGATE`/exit `4` means continue collecting evidence and diagnosing without a patch or budget consumption, then submit another decision. A repeated signature or missing immediate progress never ends a failure-driven session while repairs remain; do not repeat an identical patch without new evidence. Start a fresh complete attempt after focused verification passes. End the failure-driven loop after a complete profile PASS or exhaustion of the selected global pool. A genuine environment/prerequisite or cleanup block remains BLOCKED until resolved; then resume the same session with its existing repair count. Retain all attempt reports and link the session summary in the final response. Preserve `$qaSelfHealingOutputDate` across attempts, restoring it from the session after reinitializing the configuration block; never reuse a failed attempt's execution-stage state, run ID, output directory, or process ownership.

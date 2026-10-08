@@ -16,9 +16,24 @@ const expectedOrder = [
   'smoke', 'regression', 'full',
   'smoke-self-healing', 'regression-self-healing', 'full-self-healing'
 ];
+const repairsPerCoverageGroupForPoolSizing = configuration.repairsPerCoverageGroupForPoolSizing;
+const fixedRepairBudgetGroups = 3; // Preflight, shared checks, and evidence verification.
+const groupedUiRepairBudgetGroups = 1; // Group all selected UI cases together.
+function expectedMaxRepairAttempts(profile) {
+  if (!profile.selfHealing) return 0;
+  const fullExtensionCases = profile.runExtendedScenarios && profile.playerCounts.includes(6)
+    ? 2
+    : 0;
+  const coverageGroups = fixedRepairBudgetGroups + profile.playerCounts.length +
+    fullExtensionCases + groupedUiRepairBudgetGroups;
+  return coverageGroups * repairsPerCoverageGroupForPoolSizing;
+}
 if (JSON.stringify(configuration.selectionOrder) !== JSON.stringify(expectedOrder) ||
     JSON.stringify(Object.keys(configuration.profiles).sort()) !== JSON.stringify([...expectedOrder].sort())) {
   throw new Error('QA profile configuration must define choices 1-6 in the required order.');
+}
+if (!Number.isInteger(repairsPerCoverageGroupForPoolSizing) || repairsPerCoverageGroupForPoolSizing !== 2) {
+  throw new Error('QA self-healing profiles must use 2 repairs per coverage group when calculating the shared pool.');
 }
 export const PROFILE_SELECTION_ORDER = deepFreeze(configuration.selectionOrder);
 
@@ -33,7 +48,7 @@ for (const name of PROFILE_SELECTION_ORDER) {
   const base = configuration.profiles[profile.baseProfile];
   if (!base || base.selfHealing) throw new Error(`Invalid base QA profile: ${name}`);
   if (!Number.isInteger(profile.maxRepairAttempts) ||
-      (profile.selfHealing ? profile.maxRepairAttempts < 1 || profile.maxRepairAttempts > 3 : profile.maxRepairAttempts !== 0)) {
+      profile.maxRepairAttempts !== expectedMaxRepairAttempts(profile)) {
     throw new Error(`Invalid repair budget for QA profile: ${name}`);
   }
   if (profile.selfHealing) {
