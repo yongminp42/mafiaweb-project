@@ -309,7 +309,6 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
   assert.match(runbook, /\.room-leave` link with `\/rooms` as its destination and `나가기`/);
   assert.match(roomLayoutSpec, /#roomReadySummary/);
   assert.match(roomLayoutSpec, /#chatChannelContextStatus/);
-  assert.match(roomLayoutSpec, /#roomSplitter'\)\)\.toBeHidden\(\)/);
   assert.match(roomLayoutSpec, /data-life-status="alive"/);
   assert.match(roomLayoutSpec, /mobilePositions\.chatY\)\.toBeLessThan\(mobilePositions\.leftY\)/);
   assert.match(roomLayoutSpec, /nameGridColumn\)\.toBe\('2 \/ -1'\)/);
@@ -317,24 +316,25 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
   assert.match(roomLayoutSpec, /statusMemoTopDifference\)\.toBeGreaterThan\(2\)/);
   assert.match(roomLayoutSpec, /mobile-role-assignment-status/);
   assert.match(roomLayoutSpec, /async function expectChatComposerLayout\(/);
-  assert.match(roomLayoutSpec, /footerHeight: 51,[\s\S]*?controlHeight: 36,[\s\S]*?fontSize: '12px'/);
-  assert.match(roomLayoutSpec, /footerHeight: 55,[\s\S]*?controlHeight: 40,[\s\S]*?fontSize: '16px'/);
+  assert.match(roomLayoutSpec, /footerHeight: 145\.5,[\s\S]*?controlHeight: 44,[\s\S]*?fontSize: '12px'/);
+  assert.match(roomLayoutSpec, /footerHeight: 91\.5,[\s\S]*?controlHeight: 40,[\s\S]*?fontSize: '16px'/);
   assert.match(roomLayoutSpec, /#gameRolePanel \.game-role-caption/);
   assert.match(roomLayoutSpec, /#gameRolePanel \.alert-warning/);
   assert.doesNotMatch(roomLayoutSpec, /test\.skip\(/);
-  assert.match(roomLayoutSpec, /async function dragRoomSplitter\(/);
-  assert.match(roomLayoutSpec, /splitter\.scrollIntoViewIfNeeded\(\)/);
-  assert.match(roomLayoutSpec, /splitter\.hover\(\)/);
   assert.match(roomLayoutSpec, /page\.mouse\.move\(/);
-  assert.match(roomLayoutSpec, /resizedSplitWidth\)\.toBe\(68\)/);
-  assert.match(roomLayoutSpec, /minSplitWidth\)\.toBe\(38\)/);
   assert.match(coreSpec, /const roleModal = page\.locator\('#gameRoleModal'\)/);
   assert.match(coreSpec, /await expect\(roleModal\)\.toBeHidden\(\)/);
   assert.match(coreSpec, /const ownRoleCard = page\.locator\('#memberGrid \.member\.is-role-details'\)/);
   assert.match(coreSpec, /await ownRoleCard\.click\(\)/);
   assert.match(coreSpec, /const postExecutionNightOccurrence = traces\[0\]\.gameStates\s*\.filter\(state => state\.phase === 'NIGHT'\)\s*\.length/);
   assert.match(coreSpec, /const nextDayDiscussionOccurrence = traces\[0\]\.gameStates\s*\.filter\(state => state\.phase === 'DAY_DISCUSSION'\)\s*\.length/);
-  assert.match(coreSpec, /roleModalsReady = Promise\.all\(pages\.map\(async page =>/);
+  assert.match(coreSpec, /const rolePagesReady = pages\.map\(async page => \{\s*await expect\(page\.locator\('#gameRoleModal'\)\)\.toBeVisible\(\{ timeout: 15_000 \}\);\s*await expect\(page\.locator\('#gameRolePanel'\)\)\.toBeVisible\(\{ timeout: 5_000 \}\);\s*await expect\(page\.locator\('#gameRoleLabel'\)\)\.toHaveText\(\/\\S\+\/, \{ timeout: 5_000 \}\);/);
+  assert.match(coreSpec, /const roleLabelsReady = Promise\.all\(rolePagesReady\);/);
+  assert.match(coreSpec, /const earlyRoleConfirmations = pages\.slice\(0, -1\)\.map\(\(page, index\) =>\s*rolePagesReady\[index\]\.then\(\(\) => confirmRoleForPage\(page\)\)\s*\);/);
+  assert.match(coreSpec, /const duplicateRoleCheck = \(async \(\) => \{\s*await earlyRoleConfirmations\[0\];[\s\S]*?action: 'ROLE_CONFIRM'[\s\S]*?'이미 역할을 확인했습니다\.'/);
+  assert.match(coreSpec, /const lastRoleControlsReady = rolePagesReady\[pages\.length - 1\]\.then\(\(\) =>\s*getRoleConfirmationControls\(pages\[pages\.length - 1\]\)\s*\);/);
+  assert.match(coreSpec, /await Promise\.all\(\[\s*rolePhaseReady,[\s\S]*?roleLabelsReady,[\s\S]*?earlyRoleConfirmationsDone,[\s\S]*?duplicateRoleCheck,[\s\S]*?lastRoleControlsReady[\s\S]*?\]\);/);
+  assert.match(coreSpec, /const \{ confirmButton: lastRoleConfirmButton, roleModal: lastRoleModal \} =\s*await lastRoleControlsReady;\s*await lastRoleConfirmButton\.click\(\);[\s\S]*?await expect\(lastRoleModal\)\.toBeHidden\(\);/);
   assert.match(coreSpec, /const secondRoleModalsReady = Promise\.all\(pages\.map\(async page =>[\s\S]*?await confirmRoleForPage\(page\)/);
   assert.match(coreSpec, /roleSystemMessageReady = waitForSystemMessage\(traces/);
   assert.match(coreSpec, /deadCardStyle\.decorativeBadgeContent\)\.toBe\('none'\)/);
@@ -349,7 +349,6 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
   assert.match(runbook, /private role memos during role assignment, day discussion, final defense, and night/);
   assert.match(chatClientTests, /chatChannelContextName'\)\.textContent, '마피아 채널'/);
   assert.match(chatClientTests, /room summaries and chat context reflect waiting, play, and eliminated states/);
-  assert.match(chatClientTests, /room detail splitter ignores keyboard resizing in stacked mobile layout/);
   for (const requiredTest of [
     'rejectsInvalidInputsDuplicateEmailAndDuplicateNickname',
     'classifiesNicknameUniquenessRaceAsDuplicateNickname',
@@ -369,10 +368,9 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
   assert.match(runbook, /59\. Each Mafia receives the other Mafia nicknames only through their private role assignment/);
   assert.match(runbook, /60\. Before game start, the room shows the correct ready count/);
   assert.match(runbook, /61\. After game start, the ready summary is hidden/);
-  assert.match(runbook, /62\. The chat header remains `채팅`/);
+  assert.match(runbook, /62\. The chat header remains `방 채팅`/);
   assert.match(runbook, /63\. Participant cards update the existing target selector/);
   assert.match(runbook, /64\. At 390px, chat precedes the participant\/game column/);
-  assert.match(runbook, /65\. The game-room splitter supports bounded pointer and keyboard resizing/);
   assert.match(runbook, /66\. During `ROLE_ASSIGNMENT`, the private role modal appears/);
   assert.match(runbook, /67\. The role modal presents the assigned role under `당신의 직업`/);
   assert.match(runbook, /68\. Every QA profile checks the compact chat composer/);
@@ -380,8 +378,8 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
   assert.doesNotMatch(runbook, /does not execute game MVP items 1[–-]54/);
   assert.match(chatScrollSpec, /test\.skip\(!PROFILE_CONFIG\.runChatScroll/);
   assert.match(chatScrollSpec, /index <= PROFILE_CONFIG\.chatMessageCount/);
-  assert.match(chatScrollSpec, /composerLayout\.footerHeight\)\.toBe\(51\)/);
-  assert.match(chatScrollSpec, /composerLayout\.controlHeights\)\.toEqual\(\[36, 36, 36\]\)/);
+  assert.match(chatScrollSpec, /composerLayout\.footerHeight\)\.toBe\(145\.5\)/);
+  assert.match(chatScrollSpec, /composerLayout\.controlHeights\)\.toEqual\(\[44, 44, 44\]\)/);
   assert.match(chatScrollSpec, /composerLayout\.sendFontSize\)\.toBe\(composerLayout\.inputFontSize\)/);
   assert.match(roomLayoutSpec, /parseConfiguredUiCapacity\(\)/);
   assert.match(coreSpec, /assertE2ENickname/);

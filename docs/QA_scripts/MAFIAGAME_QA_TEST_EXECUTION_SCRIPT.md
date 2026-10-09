@@ -8,6 +8,12 @@ Execute the project tests and validate the implementation against the MVP requir
 
 ## Within-Attempt Fail-Fast and Self-Healing Continuation (All Profiles)
 
+### UI design reference (choices 1-6)
+
+Use the images and PDF files in the repository-root `design/` directory as the design reference for every UI change and visual QA judgment in all six profiles. Before changing UI, inspect the reference for the corresponding page, state, and viewport. Match its layout, colors, typography, spacing, and component appearance; preserve existing behavior where the reference does not specify it. Record the referenced image paths and PDF paths/page numbers in the Korean report. If a matching reference is unavailable or references conflict, ask the user before choosing a design.
+
+When an existing UI assertion conflicts with these references, compare the reference, actual server-rendered page, and test code to distinguish an application defect from an outdated visual expectation. Do not change UI merely to satisfy an outdated expectation. Correct a visual expectation only with confirmed reference evidence and preserve functional assertions, required cases, timing, scope, and video gates. Choices 1-3 retain their existing application-source repair restrictions; choices 4-6 must apply this reference policy to every authorized UI repair. Profile metadata `uiDesignReferenceDirectory` and `uiDesignReferenceFormats` records the same reference for every profile.
+
 Apply these rules to all six profiles. Fail-fast applies within one attempt: when a test failure is confirmed, preserve its result and artifacts and do not start any later suite in that attempt. A Java FAIL skips JavaScript, coverage, and browser tests; a JavaScript FAIL skips coverage and browser tests; a coverage FAIL skips browser tests; and a core FAIL skips the UI suite. If Full discovery fails, do not start core or UI. Always finish result verification for started stages, cleanup of accounts and servers owned by this run, failure triage, and Korean reporting. Mark every later stage that did not run as `NOT RUN` with its prerequisite failure and reason. A later success must not erase an earlier attempt's FAIL. Choices 4-6 continue the overall failure-driven session after cleanup and reporting: diagnose, repair, run focused verification, then start a fresh complete profile attempt. Continue after failures until a complete selected-profile PASS or exhaustion of the single shared repair pool (10/14/22 repairs for choices 4/5/6). Do not end that session only because the cause is initially unknown, focused verification failed, the same signature returned, or progress is not immediate; continue diagnosis and use each remaining repair for a confirmed minimal correction. Genuine environment/prerequisite or cleanup blocks remain BLOCKED and cannot be counted as application repairs.
 
 - After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID` and artifact directory. Report the initial failure and the post-fix run as separate attempts. For standard profiles 1-3: If the main application source is defective, do not modify `src/main/**` or start later tests; report reproduction steps, cause, impact, and recommended fix, then clean up and stop. For self-healing profiles 4-6, finish this attempt's cleanup and report, then follow [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md). Whether the cause is application, test, or QA-script code, continue that diagnosis/repair cycle after each failure until the full profile passes or its global repair pool is exhausted.
@@ -496,6 +502,26 @@ Inspect the following files and directories before running tests:
 
 Record the relevant project structure, test scripts, test configuration, and the MVP requirements defined in this runbook's Section 4.
 
+### Executable UI reference comparison (choices 1-6)
+
+All six UI suites use `scripts/qa/ui-design-contract.json` and `test/e2e/ui-design-checks.js`. The reviewed mappings currently cover the desktop room shell in `design/page-08.png` (waiting) and `design/page-09.png` (playing). The playing mapping checks only the shared daytime shell during role assignment; it does not claim to compare the role modal or the nomination phase depicted in the reference. Existing gameplay, modal, accessibility, mobile, timing, and video assertions remain independent.
+
+Run reference readiness after the common preflight and before browser startup. This command inventories images and PDFs, verifies reviewed PNG dimensions and SHA-256 hashes, and writes an exclusive artifact. Readiness PASS does not mean live UI PASS. A missing/changed reference is BLOCKED; preserve the report, mark dependent browser comparison NOT RUN, and review the supplied design before updating its mapping. Never generate or approve a reference from the current application screenshot.
+
+The shared preflight block below executes the reference readiness gate after native-video readiness.
+
+
+
+Include `UI design references = $uiDesignReferenceStatus` in required evidence for enabled E2E, and record its reason in the final verdict/report. Execute this gate inside the shared try/finally flow. Do not classify missing references as application defects or change application source to remove a reference block. Java/JavaScript checks with independent prerequisites may still run.
+
+The room UI case captures the real page at waiting/ready and started daytime shell states using the fixed desktop layout. It decodes the referenced PNGs in the browser, samples reviewed flat-color points, measures effective page/participant/chat/ready-card colors and normalized left-column share, and writes `design-*-actual.png`, `design-*-comparison.json`, `ui-design-comparison.json`, and Korean `UI_DESIGN_REPORT.md` under `room-layout-test-<capacity>-<run-id>/`. The room uses a fixed reference ratio; dynamic resizing and persistence are removed. The existing functional scenario finishes before its final design assertion, preserving required behavior checks while making confirmed design drift fail the UI case.
+
+Keep the channel selector visible in every room state, including when only the public channel is available. This explicit user requirement takes precedence over the selector's absence in the reference images. Preserve the existing role, life-state, and phase permissions for available channel options. All six profiles verify three visible composer controls.
+
+RGB channel tolerance is 2 for PDF raster rounding (observed ready-card difference: 1). Column-share tolerance is 0.035, accommodating PDF/browser scale without accepting the current roughly half-width layout as the reference's approximately 69% left column. These are reviewed fixed tolerances; do not inflate them to pass a failing current page. Dynamic titles, nicknames, role assignments, chat content, timers and participant counts are excluded from these static landmark checks. This is a scoped design comparison, not full-page pixel equality, typography validation, or coverage of every design page. Night, mobile, other pages, and unmapped PDFs are NOT RUN for reference comparison; retain their existing functional assertions.
+
+When a PDF is added, render the relevant page to a PNG, inspect its matching page/state/viewport against the real server, and explicitly register the PNG hash, page number, sample points and measured bounds in the contract. Inventorying a PDF alone is not a comparison PASS. Preserve reference and live screenshot paths, expected/actual values, tolerances, hashes, viewport, and difference classification in the Korean report. Distinguish source UI drift from obsolete functional/visual test expectations; this test-maintenance request alone does not authorize application redesign.
+
 ## 0. Environment Preflight
 
 ### Development environment inspection (Windows and Linux)
@@ -753,6 +779,22 @@ if ($e2eEnabled) {
     }
     $env:PLAYWRIGHT_BROWSERS_PATH = [string]$nativeVideoBundleResult.browserCachePath
     Write-Host "[QA_PROGRESS] Playwright cache selected dynamically: $env:PLAYWRIGHT_BROWSERS_PATH; Chromium=$($nativeVideoBundleResult.browserExecutablePath)" -ForegroundColor Cyan
+}
+
+$uiDesignReferenceStatus = 'NOT RUN'
+if ($e2eEnabled) {
+    $uiDesignPreflightPath = Join-Path $testResultPath 'ui-design-preflight.json'
+    $savedDesignNativePreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & node (Join-Path $projectPath 'scripts/qa/ui-design-reference.mjs') $uiDesignPreflightPath
+        $uiDesignPreflightExitCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $savedDesignNativePreference }
+    $uiDesignReferenceStatus = if ($uiDesignPreflightExitCode -eq 0) { 'PASS' } else { 'BLOCKED' }
+    if ($uiDesignReferenceStatus -ne 'PASS') {
+        $playwrightWorkerAvailable = $false
+        $playwrightBlockReason = "UI design reference prerequisite BLOCKED; inspect $uiDesignPreflightPath."
+    }
 }
 
 $effectiveDataSourceUrl = $env:SPRING_DATASOURCE_URL
@@ -1921,7 +1963,7 @@ Verify:
 - Unique account creation
 - Unique room creation
 - The host-only room settings button follows help; the removed friend-invite control is absent, and non-host browsers do not render room settings
-- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the waiting ready summary and per-player badges, that the host has no alive label before game start, and that game start shows the alive summary and `방장 · 생존`. Before start and during role assignment, the separate game-action panel remains hidden; the private role modal carries the focused `당신의 직업` reveal, confirmation control, and Mafia-only teammate details without a warning alert card. Verify the chat composer footer/control heights and equal input/send font sizes at desktop and 390px, plus the chat header/context and read-only role-assignment notice, desktop columns' matching top and bottom edges, and the resizable divider. At 390px, verify chat appears above the participant column, the nickname has the expanded first-row width, the life-status badge shares a row with the role memo only on mobile, and the page has no horizontal overflow. Regression and Full save waiting and in-game mobile screenshots.
+- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the waiting ready summary and per-player badges, that the host has no alive label before game start, and that game start shows the alive summary and `방장 · 생존`. Before start and during role assignment, the separate game-action panel remains hidden; the private role modal carries the focused `당신의 직업` reveal, confirmation control, and Mafia-only teammate details without a warning alert card. Verify the chat composer footer/control heights and equal input/send font sizes at desktop and 390px, plus the chat header/context and read-only role-assignment notice, desktop columns' matching top and bottom edges, and the fixed design column proportions. At 390px, verify chat appears above the participant column, the nickname has the expanded first-row width, the life-status badge shares a row with the role memo only on mobile, and the page has no horizontal overflow. Regression and Full save waiting and in-game mobile screenshots.
 - Verify a newly registered account starts with `1000 XP` and `Lv. 1` in the user menu and profile; the profile shows `total_games`, `wins`, `losses`, and XP. Java tests cover experience boundaries at 1,000/1,999 (level 1), 2,000/2,999 (level 2), and 3,000 (level 3), plus the default experience when a stats row is absent. The completed-game Java test verifies a win adds 500 XP, a loss adds 100 XP, and duplicate completion does not award XP twice; core E2E verifies the updated profile after a completed game and replay. These checks run in every profile through the shared Java suite and selected core/UI E2E cases.
 - Room settings modal exposes capacities 4–8 and password enable/change/remove controls; successful create/change/remove saves reopen the modal with the exact success message in its footer
 - A capacity lower than the live participant count is disabled, shows a warning, and disables save; a forged/stale server request is rejected
@@ -2001,7 +2043,7 @@ Verify:
 - Every non-host browser reaches the exact created room URL before participant-state assertions
 - A pending lobby refresh is cancelled when a browser starts navigating from `/rooms` to a room
 - The parity case where alive Mafia equals the alive citizen faction ends in Mafia victory before the next night cycle
-- The chat composer footer is compact in every profile: 51px with 36px controls at desktop, and 55px with 40px controls at 390px; input and send text match at 12px desktop and 16px mobile
+- The chat composer footer is compact in every profile: 145.5px with 44px controls at desktop, and 91.5px with 40px controls at 390px; input and send text match at 12px desktop and 16px mobile
 - `마피아 채널` is fully visible without clipping in the selector
 - Chat-scroll submits the selected profile's configured `chatMessageCount` from `test/e2e/qa-profiles.json`; the message list retains only the latest 200 rendered messages and scrolls internally
 - The waiting room has no standalone `GAME` placeholder or visible game-action panel; after start, the private role modal is visible for confirmation
@@ -2027,8 +2069,8 @@ Full QA's UI regression inventory must also map to these executable cases:
 
 | Case | Playwright test | Required result |
 |---|---|---|
-| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case uses the selected profile's configured `chatMessageCount`; it verifies the 51px desktop footer, 36px controls, and matching 12px input/send fonts; the shared room-layout case checks 55px/40px/16px at 390px; the message list retains only the latest 200 messages, scrolls internally, and keeps document height stable; screenshot and video are saved under the current `E2E_RUN_ID` |
-| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; the role modal uses the focused `당신의 직업` reveal and has no warning alert card; the desktop composer footer is 51px with 36px controls and matching 12px input/send text, while the 390px footer is 55px with 40px controls and matching 16px text; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges while the divider remains resizable; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
+| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case uses the selected profile's configured `chatMessageCount`; it verifies the 145.5px desktop footer, 44px controls, and matching 12px input/send fonts; the shared room-layout case checks 91.5px/40px/16px at 390px; the message list retains only the latest 200 messages, scrolls internally, and keeps document height stable; screenshot and video are saved under the current `E2E_RUN_ID` |
+| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; the role modal uses the focused `당신의 직업` reveal and has no warning alert card; the desktop composer footer is 145.5px with 44px controls and matching 12px input/send text, while the 390px footer is 91.5px with 40px controls and matching 16px text; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges with fixed design column proportions; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
 
 The normal cases are generated from `PLAYER_COUNTS`. The two extended cases are
 registered only when both the Full profile and player count `6` are active. Their
@@ -2473,13 +2515,13 @@ Validate the following:
 59. Each Mafia receives the other Mafia nicknames only through their private role assignment; solo Mafia sees the no-teammate notice, Spy and citizens do not see the panel, and public game state continues to hide roles
 60. Before game start, the room shows the correct ready count and each participant's ready state; the host is labeled `방장 · 대기 중` and does not show an alive/dead state
 61. After game start, the ready summary is hidden and the server's alive count and participant life labels appear, including the host's combined `방장 · 생존`/`방장 · 사망` label
-62. The chat header remains `채팅`, its context identifies the active channel, and its status/permission notice follows connection, phase, and participant permissions
+62. The chat header remains `방 채팅`, its context identifies the active channel, and its status/permission notice follows connection, phase, and participant permissions
 63. Participant cards update the existing target selector when selected; throughout an active game, alive or eliminated players can create/update private memos for other participants, including dead players. Vote/night action targets retain their target-selection behavior; memo entry closes at `FINISHED` and saved values remain room/user scoped
 64. At 390px, chat precedes the participant/game column, nickname text spans the available first row, and the in-game life-status badge sits beside the memo; desktop keeps its regular card rows and neither layout overflows horizontally
-65. The game-room splitter supports bounded pointer and keyboard resizing, persists its width per room, and is inactive in stacked mobile layout
+65. The room uses the fixed design/page-08.png and page-09.png column ratio; do not test removed drag/keyboard resizing or width persistence.
 66. During `ROLE_ASSIGNMENT`, the private role modal appears when the role arrives and closes after confirmation or phase transition
 67. The role modal presents the assigned role under `당신의 직업`, gives the confirmation control a clear place, shows teammate names or the solo-Mafia notice only to Mafia, and has no warning alert card
-68. Every QA profile checks the compact chat composer: 51px footer/36px controls/12px matching input-send fonts on desktop and 55px footer/40px controls/16px matching fonts at 390px
+68. Every QA profile checks the compact chat composer: 145.5px footer/44px controls/12px matching input-send fonts on desktop and 91.5px footer/40px controls/16px matching fonts at 390px
 
 ### 4.1 Extended Boundary and Resilience Checks
 
@@ -2569,8 +2611,8 @@ Automated evidence for these checks:
 
 #### Game-room client state and responsive layout
 
-- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. It also checks room-scoped keyboard-resize bounds/persistence and mobile keyboard behavior, readiness/alive summaries, host life-status labels, and channel context across waiting, role-assignment, discussion, Mafia, and eliminated-player states. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
-- `test/e2e/room-layout.spec.js` runs in every profile and verifies the 51px desktop and 55px mobile chat footers, matching input/send fonts, the clean role reveal without a warning alert card, participant ready badges, the pre-start host label, channel context and role-assignment read-only state, host alive status, responsive nickname/status/memo placement, chat-first order, hidden mobile splitter, pointer-resize lower/upper bounds and persistence, and horizontal overflow at 390px. Regression and Full save mobile waiting and role-assignment screenshots.
+- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. It also checks readiness/alive summaries, host life-status labels, and channel context across waiting, role-assignment, discussion, Mafia, and eliminated-player states. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
+- `test/e2e/room-layout.spec.js` runs in every profile and verifies the 145.5px desktop and 91.5px mobile chat footers, matching input/send fonts, the clean role reveal without a warning alert card, participant ready badges, the pre-start host label, channel context and role-assignment read-only state, host alive status, responsive nickname/status/memo placement, chat-first order, horizontal overflow at 390px. Regression and Full save mobile waiting and role-assignment screenshots.
 - `test/e2e/mafia-mvp.spec.js` verifies the focused role reveal when role details open at assignment, disappearance after confirmation, reopening from the player's own card to verify private Mafia teammate names, and that death styling/labels match the host or non-host participant and active night palette. Replay confirms each player's role as soon as that player's modal appears to fit the short phase. It snapshots the next `NIGHT` and `DAY_DISCUSSION` occurrence indexes before actions because action and reconnect broadcasts can repeat phase states.
 
 Automated evidence, run in all six profiles through Gradle and the shared JavaScript suite, includes `SignupServiceTest`, `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames`, `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity`, `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers`, `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden`, and `chat renders a role received through the private role queue`. The shared browser UI case checks duplicate signup, capacity-matched help, desktop/mobile composer sizing and matching input/send fonts, and the clean role reveal; core E2E checks the solo and teammate displays for its active counts.
@@ -2714,6 +2756,7 @@ $requiredEvidence = [ordered]@{
     ServerCleanup = $serverCleanupStatus
 }
 # The required core browser video is mandatory.
+if ($e2eEnabled) { $requiredEvidence['UI design references'] = $uiDesignReferenceStatus }
 
 $priorVerdictReason = $qaFinalVerdictReason
 try {
@@ -2821,6 +2864,7 @@ Write the report in the following order:
 18. Confirmation that existing data was preserved
 19. Test-account cleanup result and remaining-account count
 20. Final verdict: `PASS`, `FAIL`, or `BLOCKED`
+21. UI design readiness and scoped live comparison results, reference hashes/page mappings, expected/actual differences, PNG/JSON/report paths, and unmapped scopes as `NOT RUN`
 
 The MVP validation table and the per-scenario results must explicitly report:
 

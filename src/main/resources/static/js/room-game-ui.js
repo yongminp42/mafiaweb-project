@@ -10,6 +10,7 @@
     const actionHeading = document.querySelector('#gameActionHeading');
     const actionDescription = document.querySelector('#gameActionDescription');
     const clearTarget = document.querySelector('#clearGameTarget');
+    const myRoleSummary = document.querySelector('#roomMyRoleLabel');
     clearTarget?.addEventListener('click', () => {
       if (sharedState.gameActionSubmitted) return;
       const target = sharedState.gameActionContext?.actionType === 'NOMINATION' ? nominationTarget : nightTarget;
@@ -118,6 +119,19 @@
       roomAliveSummary.hidden = state.phase === 'FINISHED';
       roomAliveSummary.textContent = `생존 ${state.players?.filter(player => player.alive).length || 0}명`;
     }
+    const participantLabel = document.querySelector('#participantListLabel');
+    if (participantLabel) participantLabel.textContent = state.phase === 'FINISHED'
+      ? '참가자 · 준비 현황' : state.phase === 'NOMINATION_VOTE'
+        ? '참가자 · 투표 대상' : '참가자 · 생존 현황';
+    const progressDetail = document.querySelector('#gameProgressDetail');
+    if (progressDetail) {
+      const players = state.players || [];
+      const aliveCount = players.filter(player => player.alive).length;
+      progressDetail.hidden = state.phase === 'FINISHED';
+      progressDetail.textContent = `생존 ${aliveCount}명 · 사망 ${players.length - aliveCount}명`
+        + (['NOMINATION_VOTE', 'EXECUTION_VOTE'].includes(state.phase)
+          ? ` · 투표 ${Number(state.submittedVotes) || 0} / ${Number(state.eligibleVoters) || 0}` : '');
+    }
     if (phaseNextNotice) phaseNextNotice.hidden = state.phase !== 'DAY_DISCUSSION';
     if (phaseChanged && state.phase !== 'ROLE_ASSIGNMENT') {
       window.bootstrap?.Modal.getInstance?.(gameRoleModal)?.hide();
@@ -144,7 +158,7 @@
     if (gameMessage) {
       gameMessage.textContent = state.phase === 'DAY_DISCUSSION'
         ? '참가자들과 대화하며 단서를 찾아보세요.'
-        : state.message || '';
+        : state.phase === 'NOMINATION_VOTE' ? '의심하는 한 명을 지목하세요.' : state.message || '';
     }
     if (finalDefenseNotice) {
       const isDefense = state.phase === 'FINAL_DEFENSE';
@@ -182,6 +196,7 @@
     if (gameRoleLabel) {
       gameRoleLabel.textContent = '';
     }
+    if (myRoleSummary) { myRoleSummary.textContent = ''; myRoleSummary.hidden = true; }
     if (mafiaTeammatesPanel) {
       mafiaTeammatesPanel.hidden = true;
     }
@@ -261,6 +276,10 @@
       sharedState.mafiaChatUnlocked = false;
     }
     gameRoleLabel.textContent = roleAssignment.roleLabel;
+    if (myRoleSummary) {
+      myRoleSummary.textContent = `내 역할: ${roleAssignment.roleLabel}`;
+      myRoleSummary.hidden = false;
+    }
     sharedState.currentRole = roleAssignment.role;
     sharedState.currentRoleGameId = roleAssignment.gameId || null;
     sharedState.currentRoleGameNumber = Number(roleAssignment.gameNumber) || 0;

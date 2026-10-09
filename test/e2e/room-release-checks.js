@@ -1,10 +1,22 @@
 import { expect } from '@playwright/test';
+import { readReviewedDesignColors } from './ui-design-checks.js';
 
 export async function expectReadyCardColors(page, count) {
   const readyCards = page.locator('#memberGrid .member.participant-ready:not(.participant-dead)');
   await expect(readyCards).toHaveCount(count);
-  await expect.poll(() => readyCards.evaluateAll(cards => cards.map(card => getComputedStyle(card).backgroundColor)))
-    .toEqual(Array(count).fill('rgb(233, 247, 238)'));
+  const { colors, tolerance } = await readReviewedDesignColors(page);
+  await expect.poll(async () => readyCards.evaluateAll((cards, { expected, tolerance }) => cards.map(card => {
+    const actual = getComputedStyle(card).backgroundColor.match(/[\d.]+/g).map(Number);
+    return actual.length === 3 && expected.every((value, index) => Math.abs(value - actual[index]) <= tolerance);
+  }), { expected: colors.readyCard, tolerance })).toEqual(Array(count).fill(true));
+}
+
+export async function expectNotReadyCardColor(page, card) {
+  const { colors, tolerance } = await readReviewedDesignColors(page);
+  await expect.poll(() => card.evaluate((element, { expected, tolerance }) => {
+    const actual = getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
+    return actual.length === 3 && expected.every((value, index) => Math.abs(value - actual[index]) <= tolerance);
+  }, { expected: colors.readyCard, tolerance })).toBe(false);
 }
 
 // Visual fixtures on an actual server page; gameplay delivery is checked separately.
@@ -67,7 +79,7 @@ export async function verifyReleasePalette(page) {
     await settle();
     const restored = await read();
     expectPalette(restored, false);
-    expect(restored.host).toBe('rgb(238, 240, 242)');
+    expect(restored.host).toBe(page.viewportSize().width >= 992 ? 'rgb(255, 255, 255)' : 'rgb(238, 240, 242)');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.evaluate(() => document.body.classList.add('night-phase'));
     const reduced = await read();

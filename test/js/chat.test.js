@@ -47,7 +47,6 @@ const chatSource = [
   connectionSource,
   chatControllerSource
 ].join('\n');
-const roomDetailSource = await readClientScript('room-detail.js');
 
 test('phase rendering immediately replaces the old countdown while its interval is active', () => {
   const dom = createDom('<section id="panel"><h2 id="phase"></h2><strong id="timer"></strong></section>');
@@ -102,10 +101,17 @@ function chatMarkup({ nickname = 'alice', userId = 10, isHost = false } = {}) {
       <span id="chatChannelContextName">전체 채널</span>
       <span id="chatChannelContextStatus">연결 중</span>
       <span id="roomRoleBadge">연결 중</span>
+      <strong id="onlinePlayerCount">0</strong>
       <button id="ready">ready</button>
       <button id="startGame" hidden>start</button>
       <p id="startGameNotice" hidden></p>
       <span id="roomReadySummary">준비 상태 확인 중</span>
+      <strong id="roomReadyCount"></strong>
+      <section id="waitingActionPanel"><h3 id="waitingActionHeading"></h3></section>
+      <p id="waitingPhaseNotice"></p>
+      <span id="participantListLabel"></span>
+      <span id="roomMyRoleLabel" hidden></span>
+      <p id="gameProgressDetail" hidden></p>
       <span id="roomAliveSummary" hidden></span>
       <p id="phaseNextNotice" hidden></p>
       <button id="roomSettingsButton">settings</button>
@@ -406,44 +412,7 @@ test('finished game clears selected targets and room memos before the next game'
   } finally { dom.window.close(); }
 });
 
-test('room detail splitter supports keyboard resizing and persists its width', () => {
-  const dom = createDom('<!doctype html><body data-room-id="7"><div id="roomLayout"></div><div id="roomSplitter" role="separator"></div></body>');
-  dom.window.matchMedia = () => ({ matches: false });
-  try {
-    loadScript(dom, roomDetailSource);
-    const layout = dom.window.document.querySelector('#roomLayout');
-    const splitter = dom.window.document.querySelector('#roomSplitter');
 
-    assert.equal(layout.style.getPropertyValue('--room-left-width'), '48%');
-    assert.equal(splitter.getAttribute('aria-valuenow'), '48');
-    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    assert.equal(layout.style.getPropertyValue('--room-left-width'), '50%');
-    assert.equal(dom.window.localStorage.getItem('mafiagame:room-layout:7'), '50');
-    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    assert.equal(layout.style.getPropertyValue('--room-left-width'), '68%');
-    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    assert.equal(layout.style.getPropertyValue('--room-left-width'), '38%');
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('room detail splitter ignores keyboard resizing in stacked mobile layout', () => {
-  const dom = createDom('<!doctype html><body data-room-id="8"><div id="roomLayout"></div><div id="roomSplitter" role="separator"></div></body>');
-  dom.window.matchMedia = () => ({ matches: true });
-  try {
-    loadScript(dom, roomDetailSource);
-    const layout = dom.window.document.querySelector('#roomLayout');
-    const splitter = dom.window.document.querySelector('#roomSplitter');
-
-    splitter.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    assert.equal(layout.style.getPropertyValue('--room-left-width'), '48%');
-    assert.equal(splitter.getAttribute('aria-valuenow'), '48');
-    assert.equal(dom.window.localStorage.getItem('mafiagame:room-layout:8'), null);
-  } finally {
-    dom.window.close();
-  }
-});
 
 test('room summaries and chat context reflect waiting, play, and eliminated states', () => {
   const dom = createDom(chatMarkup({ isHost: true }));
@@ -485,13 +454,19 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
     ));
 
     assert.equal(dom.window.document.querySelector('#roomReadySummary').textContent, '준비 1/2명');
+    assert.equal(dom.window.document.querySelector('#roomReadyCount').textContent, '1 / 4');
+    assert.equal(dom.window.document.querySelector('#waitingActionPanel').hidden, false);
+    assert.equal(dom.window.document.querySelector('#waitingPhaseNotice').textContent, 'alice이 준비를 완료하면 게임을 시작할 수 있어요.');
+    socket.receive(createFrame('MESSAGE', { subscription: 'room-online-count', destination: '/topic/rooms/presence' }, JSON.stringify({ onlinePlayers: 8, version: 2 })));
+    socket.receive(createFrame('MESSAGE', { subscription: 'room-online-count', destination: '/topic/rooms/presence' }, JSON.stringify({ onlinePlayers: 3, version: 1 })));
+    assert.equal(dom.window.document.querySelector('#onlinePlayerCount').textContent, '8');
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, true);
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host .member-caption').textContent, '방장 · 나');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '대기 중');
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').dataset.lifeStatus, 'waiting');
-    assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '채팅');
-    assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '전체 채널');
-    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
+    assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '방 채팅');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '대기실 채널');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '참가자 2명');
     assert.equal(dom.window.document.querySelector('#chatPermissionNotice').hidden, true);
 
     socket.receive(createFrame(
@@ -501,6 +476,7 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
     ));
     sendGameState('ROLE_ASSIGNMENT');
     assert.equal(dom.window.document.querySelector('#roomReadySummary').hidden, true);
+    assert.equal(dom.window.document.querySelector('#waitingActionPanel').hidden, true);
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 2명');
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').hidden, false);
     assert.equal(dom.window.document.querySelector('#memberGrid .member.host small').textContent, '방장 · 생존');
@@ -511,7 +487,9 @@ test('room summaries and chat context reflect waiting, play, and eliminated stat
 
     sendGameState('DAY_DISCUSSION');
     assert.equal(dom.window.document.querySelector('#phaseNextNotice').hidden, false);
-    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '공개 채널');
+    assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '생존자 2명 대화 가능');
+    assert.equal(dom.window.document.querySelector('#gameProgressDetail').textContent, '생존 2명 · 사망 0명');
     assert.equal(dom.window.document.querySelector('#roomAliveSummary').textContent, '생존 2명');
 
     sendGameState('DAY_DISCUSSION', [
@@ -695,8 +673,9 @@ test('chat subscribes to room topics only after the room join acknowledgement', 
     socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
 
     let sentFrames = socket.sent.map(parseSentFrame);
-    assert.deepEqual(sentFrames.slice(1).map(frame => frame.command), ['SUBSCRIBE', 'SUBSCRIBE', 'SEND']);
-    assert.equal(sentFrames[3].headers.destination, '/app/rooms/7/join');
+    assert.deepEqual(sentFrames.slice(1).map(frame => frame.command), ['SUBSCRIBE', 'SUBSCRIBE', 'SUBSCRIBE', 'SEND']);
+    assert.equal(sentFrames[3].headers.destination, '/topic/rooms/presence');
+    assert.equal(sentFrames[4].headers.destination, '/app/rooms/7/join');
     assert.equal(dom.window.document.querySelector('#chatForm button[type="submit"]').disabled, true);
     assert.equal(sentFrames.some(frame => frame.headers.destination === '/topic/rooms/7/chat'), false);
     assert.equal(sentFrames.some(frame => frame.headers.destination === '/topic/rooms/7/presence'), false);
@@ -1687,7 +1666,7 @@ test('chat renders the role-specific night action and sends its target', () => {
     const nightAction = dom.window.document.querySelector('#nightAction');
     const nightTarget = dom.window.document.querySelector('#nightTarget');
     assert.equal(nightAction.hidden, false);
-    assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '채팅');
+    assert.equal(dom.window.document.querySelector('#chatChannelHeading').textContent, '방 채팅');
     assert.equal(dom.window.document.querySelector('#chatChannelContextName').textContent, '마피아 채널');
     assert.equal(dom.window.document.querySelector('#chatChannelContextStatus').textContent, '대화 중');
     assert.equal(nightTarget.options.length, 5);

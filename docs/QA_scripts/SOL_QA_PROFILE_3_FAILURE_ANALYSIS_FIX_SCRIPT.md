@@ -1,5 +1,9 @@
 # SOL 작업 지시: QA 프로필 3 실패 심층 분석 및 수정
 
+## UI design reference
+
+For any UI repair, use the images and PDF files under the repository-root `design/` directory as the design reference. Inspect the matching page, state, and viewport before editing. Compare conflicting visual assertions with those references and the actual server-rendered page to distinguish application defects from outdated visual expectations. Record image paths and PDF paths/page numbers in the Korean report. Preserve functional behavior, required cases, timing, scope, and video gates; do not change UI merely to satisfy an outdated expectation. If a matching reference is missing or references conflict, ask the user before choosing a design. This policy follows AGENTS.md and the shared choices 1-6 QA policy.
+
 이 문서는 2026-10-05 실패에 대한 별도 수정 작업 지시다. 일반 QA 프로필 3 실행만으로 앱 수정 권한이 생기지 않으며, 현재 실행에는 공통 QA 스크립트와 프로필 정책을 적용한다. 검사 전에 `node scripts/qa/inspect-environment.mjs`로 Windows/Linux 개발환경을 확인한다.
 
 아래 경로는 저장소 루트에 대한 상대 경로다. 이전 실행의 산출물이 없으면 재현 자료 부재를 기록하고 현재 실행 결과로 대체하지 않는다.

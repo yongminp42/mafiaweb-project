@@ -1,0 +1,107 @@
+/* Room composition reviewed against design/page-08.png and page-09.png. */
+body[data-room-id] #roomReadyCount,
+body[data-room-id] .waiting-counter-label { display: none; }
+body[data-room-id].waiting-room #roomReadyCount,
+body[data-room-id].waiting-room .waiting-counter-label { display: block; }
+body[data-room-id].waiting-room #gameTimer { display: none; }
+body[data-room-id].game-in-progress #waitingPhaseNotice,
+body[data-room-id].game-in-progress #waitingActionPanel { display: none; }
+body[data-room-id] .waiting-action-panel {
+  margin-top: 20px; padding: 20px; border: 1px solid var(--room-line);
+  border-radius: 10px; background: var(--room-surface);
+}
+body[data-room-id] .waiting-action-panel h3 { font-size: 17px; font-weight: 700; }
+body[data-room-id] .waiting-action-panel #startGameNotice { margin: 8px 0 16px; padding: 0; text-align: left; line-height: 1.7; }
+body[data-room-id] .waiting-action-panel .room-actions { margin: 0; padding: 0; border: 0; border-radius: 0; }
+body[data-room-id] .waiting-action-hint { margin-top: 16px; }
+body[data-room-id] .chat-respect-note { color: var(--room-muted); font-size: 11px; margin-top: 20px; }
+body[data-room-id] #waitingPhaseNotice,
+body[data-room-id] #gameProgressDetail { grid-column: 1; grid-row: 3; font-size: 12px; }
+body[data-room-id] #gameProgressDetail { margin-top: 3px; }
+body[data-room-id] .phase-details { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body[data-room-id] #roomReadyCount { color: var(--mafia-mint); font-size: 34px; line-height: 1.2; font-weight: 700; }
+body[data-room-id] .waiting-counter-label { color: var(--room-muted); font-size: 11px; margin-top: 6px; }
+body[data-room-id] .ready-note { padding: 0; margin-top: 20px; text-align: left; line-height: 1.7; }
+body[data-room-id].waiting-room .room-leave::before,
+body[data-room-id].waiting-room .chat-panel #chatChannelHeading::before { content: none; }
+body[data-room-id] #messages:has(.chat-message) #chatNotice { display: none; }
+@media (min-width: 992px) {
+  body[data-room-id] > header nav { height: 88px; }
+  body[data-room-id] > header nav > a > span { font-family: inherit; font-size: 22px; letter-spacing: -1px; color: #252b3c; }
+  body[data-room-id] > header nav > a .text-mafia-coral { color: inherit; }
+  body[data-room-id] > header .user-avatar-sm { background: #fff; color: #d8e1eb; border: 1px solid #d8e1eb; }
+  body[data-room-id] .room-workspace { padding-top: 32px; }
+  body[data-room-id] .room-workspace-layout {
+    grid-template-columns: minmax(0, 1800fr) minmax(300px, 814fr);
+    gap: 24px;
+  }
+  body[data-room-id] .room-identity { position: relative; padding-top: 30px; }
+  body[data-room-id] .room-identity::before {
+    content: 'PLAYING · 진행 중'; display: inline-block; margin: 20px 0 12px;
+    padding: 6px 10px; border-radius: 4px; background: #fdeae7; color: #f45d4d; font-size: 12px;
+  }
+  body[data-room-id].waiting-room .room-identity::before { content: 'WAITING · 대기 중'; background: #eaf1e6; color: #252b3c; }
+  body[data-room-id] .room-identity .room-meta { position: absolute; top: 0; }
+  body[data-room-id] .room-identity h1 { font-size: 34px; max-width: calc(100% - 190px); overflow-wrap: anywhere; }
+  body[data-room-id] .room-title-row .room-leave {
+    position: absolute; top: 0; right: 0; border: 0; background: transparent;
+    padding: 0; min-height: 20px; color: var(--room-muted);
+  }
+  body[data-room-id] .room-title-row { margin-top: 0; }
+  body[data-room-id] .room-panel-tools { position: absolute; right: 0; bottom: 4px; }
+  body[data-room-id] .phase-guide { min-height: 104px; padding: 14px 24px; border-radius: 6px; border-top: 0; border-right: 0; border-bottom: 0; }
+  body[data-room-id].game-in-progress:not(.night-phase) .phase-guide { background: #fdeae7; }
+  body[data-room-id] .phase-guide #gameTimer { font-family: inherit; font-style: normal; font-size: 34px; font-weight: 700; line-height: 1.2; color: var(--mafia-coral); }
+  body[data-room-id] .phase-guide #gameMessage { font-size: 22px; }
+  body[data-room-id] .room-panel-head { margin-bottom: 16px; padding: 22px 0 6px; }
+  body[data-room-id] #players-title { font-size: 15px; }
+  body[data-room-id] #memberGrid { gap: 12px; }
+  body[data-room-id] #memberGrid .member { height: 120px; min-height: 120px; padding: 14px; }
+  body[data-room-id].game-in-progress #memberGrid .member { height: 114px; min-height: 114px; }
+  body[data-room-id] #memberGrid .member .avatar { width: 32px; height: 32px; background: #fff; color: #d8e1eb; border: 1px solid #d8e1eb; }
+  body[data-room-id].waiting-room #memberGrid .participant-ready small { color: var(--mafia-mint); }
+  body[data-room-id] #memberGrid .member b { top: 56px; left: 14px; right: 14px; width: auto; font-size: 15px; }
+  body[data-room-id] #memberGrid .member small,
+  body[data-room-id] #memberGrid .member-caption { font-size: 11px; }
+  body[data-room-id].waiting-room #memberGrid .member small { bottom: 16px; left: 14px; }
+  body[data-room-id] #memberGrid .member .memo-badge { right: 14px; bottom: 16px; font-size: 11px; background: transparent; padding: 0; }
+  body[data-room-id] #memberGrid .selection-label { position: absolute; bottom: 16px; left: 14px; font-size: 11px; }
+  body[data-room-id]:not(.night-phase) #memberGrid button.member[aria-pressed="true"]:not(.participant-dead) { background: #fdeae7; border-color: var(--mafia-coral); }
+  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead,
+  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead[aria-pressed="true"] { background: #fff; color: #7b8290; border-color: var(--room-line); }
+  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead::before { opacity: 0; }
+  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead b,
+  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead small { color: #7b8290; }
+  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead .avatar { background: #fff; border: 1px solid var(--room-line); color: #7b8290; }
+  body[data-room-id] .waiting-action-panel { padding: 24px; }
+  body[data-room-id] .room-workspace .game-panel { margin-top: 20px; padding: 24px; grid-template-columns: minmax(0, 3.5fr) minmax(0, 1fr); }
+  body[data-room-id] .action-intro h3 { font-size: 17px; }
+  body[data-room-id] .game-panel #gameActions { grid-column: 1; width: 100%; }
+  body[data-room-id] .game-panel #gameActions > div > .btn { width: 100%; }
+  body[data-room-id] .game-panel #clearGameTarget { grid-column: 2; width: 100%; align-self: end; }
+  body[data-room-id] .game-panel .btn { min-height: 48px; }
+  body[data-room-id] .participant-panel > .game-action-status { margin: 20px 0 0; }
+  body[data-room-id] .game-panel:has(#executionAction:not([hidden])) #gameActions { grid-column: 1 / -1; }
+  body[data-room-id].waiting-room .room-actions #startGame { flex: 3; }
+  body[data-room-id] .room-actions .btn { min-height: 48px; }
+  body[data-room-id].waiting-room #waitingActionPanel #ready { background: var(--room-surface); color: var(--room-ink); }
+  body[data-room-id] #startGame:disabled { opacity: 1; background: #e8edf3; color: #7b8290; border-color: #d8e1eb; }
+  body[data-room-id] .room-workspace .chat-panel { height: 720px; min-height: 720px; }
+  body[data-room-id] .room-workspace .chat-panel .card-header { height: 64px; min-height: 64px; flex-basis: 64px; padding: 16px 20px !important; }
+  body[data-room-id] .chat-panel #chatChannelHeading { font-size: 17px; }
+  body[data-room-id] .chat-panel #chatStatusDot { display: block; width: 8px; height: 8px; background: #badcd2; }
+  body[data-room-id] .chat-panel #chatConnectionStatus { font-size: 11px; color: #badcd2; }
+  body[data-room-id] .chat-channel-context { justify-content: flex-start; padding: 4px 20px 6px; text-align: left; font-size: 12px; }
+  body[data-room-id] .chat-channel-context #chatChannelContextName { color: var(--room-muted); font-weight: 400; }
+  body[data-room-id] .room-workspace .chat-panel .messages { padding: 18px 20px !important; gap: 18px; }
+  body[data-room-id] .room-workspace .chat-message :is(.chat-avatar, .chat-system-icon) { display: none; }
+  body[data-room-id] .room-workspace .chat-message.channel-public { --chat-bubble-background: #f4f6f8; --chat-bubble-own-background: #f4f6f8; --chat-bubble-text: #7b8290; --chat-bubble-own-text: #7b8290; }
+  body[data-room-id].night-phase .room-workspace .chat-message.channel-public { --chat-bubble-background: #263044; --chat-bubble-own-background: #3f292b; --chat-bubble-text: #edf1f9; --chat-bubble-own-text: #edf1f9; }
+  body[data-room-id] .room-workspace .chat-message .chat-message-bubble { padding: 8px 10px; }
+  body[data-room-id] .room-workspace .chat-panel .card-footer { padding: 18px 20px 28px !important; border-top: 0; }
+  body[data-room-id] .chat-composer { border-top: 1px solid var(--room-line); padding-top: 18px; }
+  body[data-room-id] .room-workspace .chat-composer :is(input.form-control, button.btn, #chatChannel) { height: 44px; min-height: 44px; font-size: 12px; }
+}
+body[data-room-id] .room-workspace .chat-panel { resize: none; }
+
+body[data-room-id] .room-actions #ready { background: var(--room-surface); color: var(--room-ink); border: 1px solid var(--room-line); }

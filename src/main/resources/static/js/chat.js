@@ -300,7 +300,7 @@
 
   function setConnectionStatus(label, isOnline) {
     if (connectionStatus) {
-      connectionStatus.textContent = label;
+      connectionStatus.textContent = isOnline ? '연결됨' : label;
     }
     if (statusDot) {
       statusDot.classList.toggle('offline', !isOnline);
@@ -402,12 +402,17 @@
   }
 
   function updateStartGameAvailability(isOnline = state.connected) {
+    const readyCount = state.currentParticipants.filter(player => player.ready).length;
+    const readyCountDisplay = document.querySelector('#roomReadyCount');
+    if (readyCountDisplay) readyCountDisplay.textContent = `${readyCount} / ${state.capacity}`;
+    const waitingPanel = document.querySelector('#waitingActionPanel');
+    if (waitingPanel) waitingPanel.hidden = state.gameStarted;
     if (roomReadySummary) {
       roomReadySummary.hidden = state.gameStarted;
-      roomReadySummary.textContent = `준비 ${state.currentParticipants.filter(player => player.ready).length}/${state.currentParticipants.length}명`;
+      roomReadySummary.textContent = `준비 ${readyCount}/${state.currentParticipants.length}명`;
     }
     if (readyNote) {
-      readyNote.hidden = state.gameStarted || state.currentParticipant?.host === true;
+      readyNote.hidden = state.gameStarted;
     }
     if (!startButton) {
       return;
@@ -427,6 +432,19 @@
 
     startButton.hidden = !isHost || state.gameStarted;
     startButton.disabled = !canStart;
+    const waitingHeading = document.querySelector('#waitingActionHeading');
+    if (waitingHeading) waitingHeading.textContent = !isHost
+      ? '방장의 시작을 기다리고 있어요'
+      : canStart ? '게임을 시작할 수 있어요' : '아직 시작할 수 없어요';
+    if (!state.gameStarted) {
+      const unready = state.currentParticipants.filter(player => !player.ready);
+      const waitingNotice = document.querySelector('#waitingPhaseNotice');
+      if (waitingNotice) waitingNotice.textContent = unready.length === 1
+        ? `${unready[0].nickname}이 준비를 완료하면 게임을 시작할 수 있어요.`
+        : '모두 준비를 완료하면 게임을 시작할 수 있어요.';
+      if (gameMessage) gameMessage.textContent = allPlayersReady && hasMinimumPlayers
+        ? '참가자들의 준비가 완료되었어요.' : '참가자들의 준비를 기다리고 있어요.';
+    }
 
     if (!startGameNotice) {
       return;

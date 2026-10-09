@@ -41,6 +41,11 @@ export const PROFILE_SELECTION_ORDER = deepFreeze(configuration.selectionOrder);
 for (const name of PROFILE_SELECTION_ORDER) {
   const profile = configuration.profiles[name];
   if (!profile) throw new Error(`Missing QA profile: ${name}`);
+  if (profile.uiDesignReferenceDirectory !== 'design/' ||
+      profile.uiDesignContract !== 'scripts/qa/ui-design-contract.json' ||
+      JSON.stringify(profile.uiDesignReferenceFormats) !== JSON.stringify(['image', 'pdf'])) {
+    throw new Error(`QA profile ${name} must compare UI against the shared design/ images and PDFs.`);
+  }
   const expectedHealing = name.endsWith('-self-healing');
   if (profile.selfHealing !== expectedHealing || profile.baseProfile !== name.replace(/-self-healing$/, '')) {
     throw new Error(`Invalid QA profile repair policy: ${name}`);
