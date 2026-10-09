@@ -1,5 +1,117 @@
 ﻿Set-StrictMode -Version Latest
 
+function Get-QAPlatform {
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    if (-not $windows -and -not (Test-Path -LiteralPath '/proc/self/stat')) {
+        throw 'QA supports Windows and Linux; this operating system is unsupported.'
+    }
+    [pscustomobject]@{ IsWindows = $windows; Name = if ($windows) { 'windows' } else { 'linux' } }
+}
+
+function Get-QAProcessInventory {
+    [CmdletBinding()]
+    param([int]$ProcessId = 0)
+    if ((Get-QAPlatform).IsWindows) {
+        if ($ProcessId -gt 0) {
+            return Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -OperationTimeoutSec 3 -ErrorAction Stop
+        }
+        return Get-CimInstance Win32_Process -OperationTimeoutSec 3 -ErrorAction Stop
+    }
+    $ids = if ($ProcessId -gt 0) { @($ProcessId) } else {
+        @(Get-ChildItem -LiteralPath '/proc' -Directory | Where-Object Name -Match '^\d+$' | ForEach-Object { [int]$_.Name })
+    }
+    foreach ($processNumber in $ids) {
+        try {
+            $live = Get-Process -Id $processNumber -ErrorAction Stop
+            $identity = [IO.File]::ReadAllText("/proc/$processNumber/stat")
+            # comm can contain spaces and parentheses; fields follow its final ')'.
+            $fields = $identity.Substring($identity.LastIndexOf(')') + 2).Split(' ')
+            if ($fields[0] -eq 'Z') { continue }
+            $started = $live.StartTime
+            $commandLine = [IO.File]::ReadAllText("/proc/$processNumber/cmdline").Replace([char]0, ' ')
+            [pscustomobject]@{ ProcessId = $processNumber; ParentProcessId = [int]$fields[1]
+                Name = $live.ProcessName; CreationDate = $started; ExecutablePath = $live.Path; CommandLine = $commandLine }
+        } catch {
+            if (Test-Path -LiteralPath "/proc/$processNumber/stat") { throw }
+            # A process that exited during enumeration is no longer present.
+        }
+    }
+}
+
+function Get-QAListeningProcessIds {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][int]$Port)
+    if ((Get-QAPlatform).IsWindows) {
+        try {
+            $connections = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -EQ $Port)
+            return @($connections | Select-Object -ExpandProperty OwningProcess -Unique)
+        } catch {
+            $savedPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $lines = @(& netstat.exe -ano -p tcp 2>&1)
+                $nativeExit = $LASTEXITCODE
+            } finally { $ErrorActionPreference = $savedPreference }
+            if ($nativeExit -ne 0) { throw 'Windows listener ownership could not be inspected.' }
+            $pattern = '^\s*TCP\s+\S+:' + [regex]::Escape([string]$Port) + '\s+\S+\s+LISTENING\s+(\d+)\s*$'
+            return @($lines | ForEach-Object { if ($_ -match $pattern) { [int]$Matches[1] } } | Select-Object -Unique)
+        }
+    }
+    $inodes = @{}
+    foreach ($table in @('/proc/net/tcp', '/proc/net/tcp6')) {
+        if (-not (Test-Path -LiteralPath $table)) { continue }
+        foreach ($line in (Get-Content -LiteralPath $table | Select-Object -Skip 1)) {
+            $fields = $line.Trim() -split '\s+'
+            if ($fields[3] -eq '0A' -and [Convert]::ToInt32(($fields[1] -split ':')[-1], 16) -eq $Port) {
+                $inodes[$fields[9]] = $true
+            }
+        }
+    }
+    if ($inodes.Count -eq 0) { return @() }
+    $owners = @()
+    foreach ($entry in (Get-ChildItem -LiteralPath '/proc' -Directory | Where-Object Name -Match '^\d+$')) {
+        foreach ($fd in @(Get-ChildItem -LiteralPath (Join-Path $entry.FullName 'fd') -ErrorAction SilentlyContinue)) {
+            if ($fd.LinkTarget -match '^socket:\[(\d+)\]$' -and $inodes.ContainsKey($Matches[1])) { $owners += [int]$entry.Name }
+        }
+    }
+    # An occupied port without visible ownership must still block server startup.
+    if ($owners.Count -eq 0) { return @(-1) }
+    return @($owners | Select-Object -Unique)
+}
+
+function Get-QAGradleLaunch {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string[]]$GradleArguments,
+        [switch]$CaptureExitCode
+    )
+    $windows = (Get-QAPlatform).IsWindows
+    $wrapper = Join-Path $ProjectPath $(if ($windows) { 'gradlew.bat' } else { 'gradlew' })
+    if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) { throw 'The platform Gradle wrapper is missing.' }
+    if ($windows) {
+        $launcher = $env:ComSpec
+        if (-not $launcher) { $launcher = (Get-Command cmd.exe -ErrorAction Stop).Source }
+        if (@(@($wrapper) + $GradleArguments | Where-Object { $_ -match '[&|<>^%!\r\n]' }).Count -gt 0) {
+            throw 'Gradle launch paths and arguments must not contain cmd control characters.'
+        }
+        $command = (@($wrapper) + $GradleArguments | ForEach-Object { ConvertTo-QAWindowsArgument -Value $_ }) -join ' '
+        if ($CaptureExitCode) {
+            $arguments = '/d /v:on /s /c "' + $command + ' & set "qaGradleExitCode=!ERRORLEVEL!" & >"%QA_GRADLE_EXIT_CODE_PATH%" echo !qaGradleExitCode! & exit /b !qaGradleExitCode!"'
+        } else {
+            $arguments = '/d /s /c "' + $command + '"'
+        }
+    } else {
+        $launcher = (Get-Command bash -ErrorAction Stop).Source
+        # Keep a stable bash parent: the wrapper may exec Java in its own process.
+        $parts = @('-c', 'bash "$@"; qaStatus=$?; exit "$qaStatus"', 'qa-gradle', $wrapper) + $GradleArguments
+        $arguments = ($parts | ForEach-Object { ConvertTo-QAWindowsArgument -Value $_ }) -join ' '
+    }
+    $options = @{ FilePath = $launcher; ArgumentList = $arguments; WorkingDirectory = $ProjectPath; PassThru = $true }
+    if ($windows) { $options.WindowStyle = 'Hidden' }
+    [pscustomobject]@{ StartOptions = $options; ExpectedRootName = [IO.Path]::GetFileName($launcher) }
+}
+
 function Resolve-QADatabaseClient {
     [CmdletBinding()]
     param(
@@ -7,13 +119,15 @@ function Resolve-QADatabaseClient {
         [string]$ClientPath = $env:QA_MARIADB_CLIENT_PATH
     )
     if (-not [string]::IsNullOrWhiteSpace($ClientPath)) {
+        $clientNames = if ((Get-QAPlatform).IsWindows) { @('mariadb.exe', 'mysql.exe') } else { @('mariadb', 'mysql') }
         if (-not (Test-Path -LiteralPath $ClientPath -PathType Leaf) -or
-            [System.IO.Path]::GetFileName($ClientPath) -notin @('mariadb.exe', 'mysql.exe')) {
-            throw 'QA_MARIADB_CLIENT_PATH must identify an existing mariadb.exe/mysql.exe; refusing silent fallback.'
+            [System.IO.Path]::GetFileName($ClientPath) -notin $clientNames) {
+            throw 'QA_MARIADB_CLIENT_PATH must identify an existing platform MariaDB/MySQL client; refusing silent fallback.'
         }
         return [System.IO.Path]::GetFullPath($ClientPath)
     }
-    foreach ($name in @('mariadb.exe', 'mysql.exe')) {
+    $clientNames = if ((Get-QAPlatform).IsWindows) { @('mariadb.exe', 'mysql.exe') } else { @('mariadb', 'mysql') }
+    foreach ($name in $clientNames) {
         $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue
         if ($null -ne $command) { return $command.Source }
     }
@@ -24,12 +138,12 @@ function Resolve-QADatabaseClient {
             Where-Object Name -Like 'MariaDB*' | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
     }
     foreach ($root in $roots) {
-        foreach ($name in @('mariadb.exe', 'mysql.exe')) {
+        foreach ($name in $clientNames) {
             $candidate = Join-Path $root "bin/$name"
             if (Test-Path -LiteralPath $candidate -PathType Leaf) { return [System.IO.Path]::GetFullPath($candidate) }
         }
     }
-    throw 'MariaDB client unavailable. Set QA_MARIADB_CLIENT_PATH to an existing mariadb.exe/mysql.exe or provision output/qa-tools/mariadb-client/bin. QA remains BLOCKED; no automatic install or database service changes.'
+    throw 'MariaDB client unavailable. Select an existing platform client with QA_MARIADB_CLIENT_PATH or provision output/qa-tools/mariadb-client/bin before QA. QA remains BLOCKED; no automatic install or database service changes.'
 }
 
 function Get-QANativeVideoEvidence {
@@ -43,7 +157,7 @@ function Get-QANativeVideoEvidence {
     $maximumCoverageShortfallMs = 500
     try {
         $resolved = [IO.Path]::GetFullPath($VideoPath)
-        $manifest = Get-Content -LiteralPath ($resolved + '.validation.json') -Raw | ConvertFrom-Json -ErrorAction Stop
+        $manifest = Get-Content -LiteralPath ($resolved + '.validation.json') -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
         $stream = [IO.File]::OpenRead($resolved)
         $header = [byte[]]::new(4)
         $read = $stream.Read($header, 0, 4)
@@ -86,7 +200,7 @@ function Get-QANativeVideoEvidence {
         }
         if ([datetime]$manifest.endedAt -lt [datetime]$manifest.startedAt) { throw 'Invalid capture timestamps.' }
         if ($CoreValidationPath) {
-            $core = Get-Content -LiteralPath $CoreValidationPath -Raw | ConvertFrom-Json -ErrorAction Stop
+            $core = Get-Content -LiteralPath $CoreValidationPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
             foreach ($manifestProperty in $manifest.PSObject.Properties) {
                 $coreProperty = $core.PSObject.Properties[$manifestProperty.Name]
                 if ($null -eq $coreProperty -or $coreProperty.Value -ne $manifestProperty.Value) {
@@ -159,7 +273,7 @@ function Get-QAOwnedProcessTree {
         if ($PSBoundParameters.ContainsKey('ProcessInventory')) {
             $inventory = @($ProcessInventory)
         } else {
-            $inventory = @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 3 -ErrorAction Stop)
+            $inventory = @(Get-QAProcessInventory)
         }
 
         $records = @{}
@@ -450,7 +564,7 @@ function Get-QAProcessMetadata {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][int]$ProcessId)
 
-    $item = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+    $item = Get-QAProcessInventory -ProcessId $ProcessId
     if ($null -eq $item) { return $null }
     $created = $item.CreationDate
     if ($created -isnot [datetime]) {
@@ -481,9 +595,10 @@ function Test-QAWorkerProcessIdentity {
         $pathMatches = [string]::Equals(
             [System.IO.Path]::GetFullPath($metadata.ExecutablePath),
             [System.IO.Path]::GetFullPath($ExpectedExecutablePath),
-            [System.StringComparison]::OrdinalIgnoreCase
+            $(if ((Get-QAPlatform).IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
         )
-        $commandMatches = $metadata.CommandLine.IndexOf($ExpectedModulePath, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+        $comparison = if ((Get-QAPlatform).IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+        $commandMatches = $metadata.CommandLine.IndexOf($ExpectedModulePath, $comparison) -ge 0
         $ownedByRun = ($metadata.ParentProcessId -eq $ParentProcessId) -and
             ($metadata.CreationTime -ge $ParentStartTime.AddSeconds(-2))
         [pscustomobject]@{
@@ -517,7 +632,7 @@ function Stop-QAWorkerProbeProcess {
             $samePath = [string]::Equals(
                 [System.IO.Path]::GetFullPath($live.Path),
                 [System.IO.Path]::GetFullPath($NodeExecutablePath),
-                [System.StringComparison]::OrdinalIgnoreCase
+                $(if ((Get-QAPlatform).IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
             )
             $sameStart = [Math]::Abs(($live.StartTime - $LauncherStartTime).TotalSeconds) -le 2
             if (-not ($samePath -and $sameStart)) {
@@ -527,8 +642,13 @@ function Stop-QAWorkerProbeProcess {
             $savedNativeErrorActionPreference = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Continue'
-                $nativeOutput = & taskkill.exe /PID $LauncherProcess.Id /T /F 2>&1
-                $nativeExitCode = $LASTEXITCODE
+                if ((Get-QAPlatform).IsWindows) {
+                    $nativeOutput = & taskkill.exe /PID $LauncherProcess.Id /T /F 2>&1
+                    $nativeExitCode = $LASTEXITCODE
+                } else {
+                    $nativeOutput = @()
+                    $nativeExitCode = $null
+                }
             }
             catch {
                 $nativeExitCode = 1
@@ -856,4 +976,4 @@ function Save-QAWorkerProbeFailureReport {
     $Path
 }
 
-Export-ModuleMember -Function Resolve-QADatabaseClient, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport
+Export-ModuleMember -Function Get-QAGradleLaunch, Get-QAPlatform, Get-QAProcessInventory, Get-QAListeningProcessIds, Resolve-QADatabaseClient, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport

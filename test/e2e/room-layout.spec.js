@@ -13,7 +13,8 @@ import {
   usesCenteredRoomLayout
 } from './e2e-profile.js';
 import { resolveTestOutputDirectory } from './test-output-path.js';
-import { expectReadyCardColors, verifyReleasePalette } from './room-release-checks.js';
+import { expectReadyCardColors, expectNotReadyCardColor, verifyReleasePalette } from './room-release-checks.js';
+import { captureDesignComparison, assertDesignComparisons } from './ui-design-checks.js';
 import { startPageVideoRecorder, closeVideoContexts, pageVideoContextOptions } from './page-video.js';
 
 const capacity = parseConfiguredUiCapacity();
@@ -184,6 +185,7 @@ async function waitForRoomThemeTransitions(page) {
 }
 
 async function verifyRoomThemeTransition(page, screenshotName) {
+  const desktopDesign = page.viewportSize().width >= 992;
   const fixture = await page.evaluate(() => {
     const card = document.querySelector('#memberGrid .member[data-user-id]');
     const status = card?.querySelector('small');
@@ -211,7 +213,7 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   const dayColors = await readRoomThemeColors(page);
   expect(dayColors.deadCardReadyAndDead).toBe(true);
   expect(dayColors.deadCardLifeStatus).toBe('dead');
-  expect(dayColors.deadCardOverlayOpacity).toBe('1');
+  expect(dayColors.deadCardOverlayOpacity).toBe(desktopDesign ? '0' : '1');
   expect(dayColors.deadBubbleOverlayOpacity).toBe('1');
 
   await page.evaluate(() => document.body.classList.add('night-phase'));
@@ -219,14 +221,19 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   const midColors = await readRoomThemeColors(page);
   expect(midColors.body.backgroundColor).not.toBe(dayColors.body.backgroundColor);
   expect(midColors.body.backgroundColor).not.toBe('rgb(17, 21, 30)');
-  expect(midColors.participants.backgroundColor).not.toBe(dayColors.participants.backgroundColor);
-  expect(midColors.participants.backgroundColor).not.toBe('rgb(27, 34, 48)');
+  expect(dayColors.participants.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+  expect(midColors.participants.backgroundColor).toBe(dayColors.participants.backgroundColor);
+  // The participant area inherits the page theme through its transparent background.
   expect(midColors.chatPanel.backgroundColor).not.toBe(dayColors.chatPanel.backgroundColor);
   expect(midColors.chatPanel.backgroundColor).not.toBe('rgb(27, 34, 48)');
   expect(midColors.deadBubble.backgroundColor).not.toBe(dayColors.deadBubble.backgroundColor);
   expect(midColors.deadBubble.backgroundColor).not.toBe('rgb(64, 48, 58)');
-  expect(midColors.deadCardOverlayOpacity).not.toBe('1');
-  expect(midColors.deadCardOverlayOpacity).not.toBe('0');
+  if (desktopDesign) {
+    expect(midColors.deadCardOverlayOpacity).toBe('0');
+  } else {
+    expect(midColors.deadCardOverlayOpacity).not.toBe('1');
+    expect(midColors.deadCardOverlayOpacity).not.toBe('0');
+  }
   // The current dead-channel gradient remains visible in both themes.
   expect(midColors.deadBubbleOverlayOpacity).toBe('1');
   expect(midColors.deadCardReadyAndDead).toBe(true);
@@ -250,7 +257,7 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   await waitForRoomThemeTransitions(page);
   const nightColors = await readRoomThemeColors(page);
   expect(nightColors.body.backgroundColor).toBe('rgb(17, 21, 30)');
-  expect(nightColors.participants.backgroundColor).toBe('rgb(27, 34, 48)');
+  expect(nightColors.participants.backgroundColor).toBe('rgba(0, 0, 0, 0)');
   expect(nightColors.deadCard.backgroundColor).toBe('rgb(38, 48, 68)');
   expect(nightColors.deadStatus.color).toBe('rgb(255, 136, 121)');
   expect(nightColors.deadStatus.color).not.toBe('rgb(142, 216, 178)');
@@ -315,7 +322,7 @@ async function expectChatComposerLayout(page, expected) {
     const sendButton = form.querySelector('button[type="submit"]');
     return {
       footerHeight: form.getBoundingClientRect().height,
-      controlHeights: [channel, input, sendButton].map(element =>
+      controlHeights: [channel, input, sendButton].filter(element => element.getClientRects().length > 0).map(element =>
         element.getBoundingClientRect().height
       ),
       inputFontSize: getComputedStyle(input).fontSize,
@@ -324,23 +331,9 @@ async function expectChatComposerLayout(page, expected) {
   });
 
   expect(layout.footerHeight).toBe(expected.footerHeight);
-  expect(layout.controlHeights).toEqual(Array(3).fill(expected.controlHeight));
+  expect(layout.controlHeights).toEqual(Array(expected.controlCount).fill(expected.controlHeight));
   expect(layout.inputFontSize).toBe(expected.fontSize);
   expect(layout.sendFontSize).toBe(expected.fontSize);
-}
-
-async function dragRoomSplitter(page, splitter, deltaX) {
-  await splitter.scrollIntoViewIfNeeded();
-  await splitter.hover();
-  const bounds = await splitter.boundingBox();
-  if (!bounds) {
-    throw new Error('The room splitter has no visible bounding box.');
-  }
-  const centerX = bounds.x + bounds.width / 2;
-  const centerY = bounds.y + bounds.height / 2;
-  await page.mouse.down();
-  await page.mouse.move(centerX + deltaX, centerY, { steps: 4 });
-  await page.mouse.up();
 }
 
 test(`waiting and started room layout (${capacity} players)`, async ({ browser }) => {
@@ -351,6 +344,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
   const contexts = [];
   const pages = [];
   let hostVideo;
+  const designComparisons = [];
 
   try {
     for (let index = 0; index < capacity; index += 1) {
@@ -376,7 +370,8 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       await page.locator('#signupEmail').fill(email);
       await page.locator('#signupPassword').fill(E2E_PASSWORD);
       await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
-      await page.locator('#agreement').check();
+      await page.locator('#termsAgreement').check();
+      await page.locator('#privacyAgreement').check();
       await page.locator('#signupForm button[type="submit"]').click();
       await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
@@ -397,7 +392,8 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await duplicateSignupPage.locator('#signupEmail').fill(`playwright.${runId}.room-layout.nickname-check@example.com`);
     await duplicateSignupPage.locator('#signupPassword').fill(E2E_PASSWORD);
     await duplicateSignupPage.locator('#passwordConfirm').fill(E2E_PASSWORD);
-    await duplicateSignupPage.locator('#agreement').check();
+    await duplicateSignupPage.locator('#termsAgreement').check();
+    await duplicateSignupPage.locator('#privacyAgreement').check();
     await duplicateSignupPage.locator('#signupForm button[type="submit"]').click();
     await expect(duplicateSignupPage).toHaveURL(/\/signup$/);
     await expect(duplicateSignupPage.getByRole('alert'))
@@ -408,17 +404,31 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await host.locator('.user-menu-toggle').click();
     await host.locator('.user-menu-dropdown a[href^="/users/"]').click();
     await expect(host).toHaveURL(/\/users\/\d+$/);
-    const profileStats = host.locator('.app-profile-hero + section article');
+    const profileStats = host.locator('main > section[aria-labelledby="stats-title"] article');
     await expect(profileStats).toHaveCount(4);
-    await expect(profileStats.nth(0).locator('strong')).toHaveText('0');
-    await expect(profileStats.nth(1).locator('strong')).toHaveText('0');
-    await expect(profileStats.nth(2).locator('strong')).toHaveText('0');
-    await expect(profileStats.nth(3).locator('h2')).toContainText('Lv. 1');
-    await expect(profileStats.nth(3).locator('.d-flex > strong')).toHaveText('1000 XP');
+    await expect(profileStats.nth(0).locator('p.font-mono')).toHaveText('0');
+    await expect(profileStats.nth(1).locator('p.font-mono')).toHaveText('0');
+    await expect(profileStats.nth(2).locator('p.font-mono')).toHaveText('0');
+    await expect(profileStats.nth(3).locator('p.font-mono')).toHaveText('0%');
+    const experiencePanel = host.locator('main > section[aria-labelledby="experience-title"]');
+    await expect(experiencePanel.locator('h2')).toHaveText('레벨 1');
+    await expect(experiencePanel.locator('p.font-mono')).toHaveText('0 / 1000 XP');
+    await expect(experiencePanel.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    await expect(experiencePanel.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '1000');
+    const levelMatch = (await experiencePanel.locator('h2').textContent()).match(/^레벨\s*(\d+)$/);
+    const progressMatch = (await experiencePanel.locator('p.font-mono').textContent())
+      .match(/^([\d,]+)\s*\/\s*([\d,]+)\s*XP$/);
+    expect(levelMatch).not.toBeNull();
+    expect(progressMatch).not.toBeNull();
+    expect(Number(levelMatch[1]) * Number(progressMatch[2]) + Number(progressMatch[1])).toBe(1000);
 
     await host.goto('/rooms/new');
     await host.locator('#title').fill(`Playwright MVP UI room-layout ${runId}`);
-    await host.locator(`label[for="capacity-${capacity}"]`).click();
+    const capacityOption = host.locator('label').filter({
+      has: host.locator(`input[name="maxPlayers"][value="${capacity}"]`)
+    });
+    await capacityOption.click();
+    await expect(capacityOption.locator('input[name="maxPlayers"]')).toBeChecked();
     await host.locator('form').filter({ has: host.locator('#title') })
       .locator('button[type="submit"]').click();
     await expect(host).toHaveURL(/\/rooms\/\d+$/);
@@ -439,16 +449,17 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await expect(host.locator('#gameRolePanel')).toBeHidden();
     await expect(host.locator('#roomReadySummary')).toHaveText(`준비 0/${capacity}명`);
     await expect(host.locator('#roomAliveSummary')).toBeHidden();
-    await expect(host.locator('#chatChannelHeading')).toHaveText('채팅');
-    await expect(host.locator('#chatChannelContextName')).toHaveText('전체 채널');
-    await expect(host.locator('#chatChannelContextStatus')).toHaveText('대화 중');
+    await expect(host.locator('#chatChannelHeading')).toHaveText('방 채팅');
+    await expect(host.locator('#chatChannelContextName')).toHaveText('대기실 채널');
+    await expect(host.locator('#chatChannelContextStatus')).toHaveText(`참가자 ${capacity}명`);
     await expectChatComposerLayout(host, {
-      footerHeight: 51,
-      controlHeight: 36,
+      footerHeight: 145.5,
+      controlHeight: 44,
+      controlCount: 3,
       fontSize: '12px'
     });
-    await expect(host.locator('#roomSplitter')).toBeVisible();
-    await expect(host.locator('#memberGrid .member.host small')).toHaveText('방장 · 대기 중');
+    await expect(host.locator('#memberGrid .member.host .member-caption')).toHaveText('방장 · 나');
+    await expect(host.locator('#memberGrid .member.host small')).toHaveText('대기 중');
     await expect(host.locator('#memberGrid .member.host small')).not.toContainText('생존');
     await expect(host.locator('#memberGrid .member:not(.empty-seat).participant-ready'))
       .toHaveCount(0);
@@ -572,11 +583,11 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await captureScreenshot(host, 'waiting-room');
 
     await host.setViewportSize({ width: 390, height: 844 });
-    await expect(host.locator('#roomSplitter')).toBeHidden();
     await verifyRoomThemeTransition(host, 'mobile-night-theme-transition');
     await expectChatComposerLayout(host, {
-      footerHeight: 55,
+      footerHeight: 91.5,
       controlHeight: 40,
+      controlCount: 3,
       fontSize: '16px'
     });
     const mobilePositions = await host.evaluate(() => {
@@ -613,13 +624,13 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await host.locator('#ready').click();
     await expect(host.locator('#roomReadySummary')).toHaveText(`준비 ${capacity - 1}/${capacity}명`);
     await expect(host.locator('#memberGrid .member.host')).not.toHaveClass(/participant-ready/);
-    await expect.poll(() => host.locator('#memberGrid .member.host').evaluate(card => getComputedStyle(card).backgroundColor))
-      .not.toBe('rgb(233, 247, 238)');
+    await expectNotReadyCardColor(host, host.locator('#memberGrid .member.host'));
     await host.locator('#ready').click();
     await expectReadyCardColors(host, capacity);
     await host.setViewportSize({ width: 390, height: 844 });
     await expectReadyCardColors(host, capacity);
     await host.setViewportSize({ width: 1440, height: 1000 });
+    designComparisons.push(await captureDesignComparison(host, 'waiting-desktop', artifactDirectory));
     await host.locator('#startGame').click();
     await expect(host.locator('#gamePanel')).toBeHidden();
     await expect(host.locator('#gameRoleModal')).toBeVisible();
@@ -640,6 +651,8 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await expect(host.locator('#chatPermissionNotice'))
       .toHaveText('역할 확인 중에는 채팅을 보낼 수 없습니다.');
     await captureScreenshot(host, 'started-room');
+    // Compare the shared daytime shell; role-modal content is checked separately.
+    designComparisons.push(await captureDesignComparison(host, 'playing-desktop', artifactDirectory));
 
     const positions = await host.evaluate(() => {
       const rectangle = selector => {
@@ -706,31 +719,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await captureScreenshot(host, 'mobile-role-assignment-status');
     await host.setViewportSize({ width: 1440, height: 1000 });
 
-    const splitter = host.locator('#roomSplitter');
-    await expect(splitter).toBeVisible();
-    const initialSplitWidth = Number.parseFloat(await host.locator('#roomLayout').evaluate(
-      element => element.style.getPropertyValue('--room-left-width')
-    ));
-    await dragRoomSplitter(host, splitter, 500);
-    const resizedSplitWidth = Number.parseFloat(await host.locator('#roomLayout').evaluate(
-      element => element.style.getPropertyValue('--room-left-width')
-    ));
-    expect(resizedSplitWidth).toBeGreaterThan(initialSplitWidth);
-    expect(resizedSplitWidth).toBe(68);
-    await expect(splitter).toHaveAttribute('aria-valuenow', String(resizedSplitWidth));
-    expect(await host.evaluate(() =>
-      localStorage.getItem(`mafiagame:room-layout:${document.body.dataset.roomId}`)
-    )).toBe(String(resizedSplitWidth));
-
-    await dragRoomSplitter(host, splitter, -500);
-    const minSplitWidth = Number.parseFloat(await host.locator('#roomLayout').evaluate(
-      element => element.style.getPropertyValue('--room-left-width')
-    ));
-    expect(minSplitWidth).toBe(38);
-    await expect(splitter).toHaveAttribute('aria-valuenow', String(minSplitWidth));
-    expect(await host.evaluate(() =>
-      localStorage.getItem(`mafiagame:room-layout:${document.body.dataset.roomId}`)
-    )).toBe(String(minSplitWidth));
+    await assertDesignComparisons(designComparisons, artifactDirectory);
   } finally {
     if (pages[0]) {
       if (shouldCaptureScreenshots()) {

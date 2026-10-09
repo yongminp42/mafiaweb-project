@@ -1,7 +1,7 @@
 ﻿param(
     [Parameter(Mandatory)][string]$ProjectPath,
     [Parameter(Mandatory)][string]$ArtifactDirectory,
-    [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9-]+$')][string]$RunId,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,21}$')][string]$RunId,
     [ValidateRange(30, 7200)][int]$TimeoutSeconds = 900,
     [switch]$CollectThreadDump,
     [int]$PreflightProcessId = 0,
@@ -12,14 +12,16 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProjectPath = [IO.Path]::GetFullPath($ProjectPath)
+Import-Module (Join-Path $ProjectPath 'scripts/qa/QA.Common.psm1') -Force
 $ArtifactDirectory = [IO.Path]::GetFullPath($ArtifactDirectory)
 $allowedRoot = [IO.Path]::GetFullPath((Join-Path $ProjectPath 'output/test_output')) + [IO.Path]::DirectorySeparatorChar
-if (-not $ArtifactDirectory.StartsWith($allowedRoot, [StringComparison]::OrdinalIgnoreCase)) {
+$pathComparison = if ((Get-QAPlatform).IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+if (-not $ArtifactDirectory.StartsWith($allowedRoot, $pathComparison)) {
     throw 'Java artifacts must be inside project output/test_output.'
 }
 if ($ProjectPath.Contains('"') -or $ArtifactDirectory.Contains('"')) { throw 'Invalid quoted path.' }
 New-Item -ItemType Directory -Force -Path $ArtifactDirectory | Out-Null
-$names = @('java-tests.log', 'java-tests.stderr.log', 'java-stage.json', 'java-progress.jsonl', 'java-progress.init.gradle')
+$names = @('java-tests.log', 'java-tests.stderr.log', 'java-stage.json', 'java-progress.jsonl', 'java-progress.init.gradle', 'gradle-exit-code.txt')
 foreach ($name in $names) {
     if (Test-Path -LiteralPath (Join-Path $ArtifactDirectory $name)) { throw "Refusing to overwrite $name" }
 }
@@ -35,7 +37,7 @@ $launcher = $null
 $launcherStart = $null
 $startedAt = [DateTimeOffset]::UtcNow
 $stage = [ordered]@{ RunId = $RunId; Stage = 'Java'; Status = 'RUNNING'; StartedAt = $startedAt.ToString('o');
-    TimeoutSeconds = $TimeoutSeconds; GradleExitCode = $null; TimedOut = $false; Cleanup = 'NOT RUN';
+    TimeoutSeconds = $TimeoutSeconds; GradleExitCode = $null; GradleExitCodeSource = 'NOT RUN'; TimedOut = $false; Cleanup = 'NOT RUN';
     ProcessPreflightStatus = 'NOT RUN'; ProcessPreflightId = $null
     GradleUserHomeMode = 'NOT RUN'
     ThreadDump = 'NOT RUN'; ThreadDumpAttempts = @(); Processes = @(); Issues = @(); Stdout = 'java-tests.log'; Stderr = 'java-tests.stderr.log' }
@@ -84,7 +86,7 @@ function Read-NewGradleProgress([string]$Path, [long]$Offset, [string]$Carry) {
     [pscustomobject]@{ Offset = $nextOffset; Carry = $nextCarry }
 }
 function Update-OwnedProcesses {
-    $all = @(Get-CimInstance Win32_Process -OperationTimeoutSec 3 -ErrorAction Stop)
+    $all = @(Get-QAProcessInventory)
     do {
         $added = $false
         foreach ($candidate in $all) {
@@ -157,7 +159,7 @@ try {
         $processPreflightStatus = 'PASS (shared run preflight)'
         $processPreflightProcessId = $PreflightProcessId
     } else {
-        $runnerIdentity = Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -OperationTimeoutSec 3 -ErrorAction Stop
+        $runnerIdentity = Get-QAProcessInventory -ProcessId $PID
         if ($null -eq $runnerIdentity -or [int]$runnerIdentity.ProcessId -ne $PID) {
             throw 'Java runner process identity could not be verified before launch.'
         }
@@ -184,18 +186,31 @@ try {
     }
     $stage.GradleUserHomeMode = $gradleUserHomeMode
     Write-Host "[QA_PROGRESS] Gradle user home mode=$gradleUserHomeMode." -ForegroundColor DarkCyan
-    $arguments = '/d /s /c ""' + (Join-Path $ProjectPath 'gradlew.bat') + '" test --no-daemon --rerun-tasks -x jsTest --max-workers=1 --console=plain -I "' + $initPath + '""'
+    $gradleExitCodePath = Join-Path $ArtifactDirectory 'gradle-exit-code.txt'
+    $captureExitCode = (Get-QAPlatform).IsWindows
+    $launch = Get-QAGradleLaunch -ProjectPath $ProjectPath -GradleArguments @('test', '--no-daemon', '--rerun-tasks', '-x', 'jsTest', '--max-workers=1', '--console=plain', '-I', $initPath) -CaptureExitCode:$captureExitCode
     $previousGradleUserHome = $env:GRADLE_USER_HOME
+    $previousJavaHome = $env:JAVA_HOME
+    $previousGradleExitCodePath = $env:QA_GRADLE_EXIT_CODE_PATH
+    $selectedJavaHome = if ($env:QA_JAVA_HOME) { $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JDK17_HOME } else { $env:JAVA_HOME }
     try {
+        if ($selectedJavaHome) { $env:JAVA_HOME = $selectedJavaHome }
         $env:GRADLE_USER_HOME = $selectedGradleHome
-        $launcher = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $ProjectPath `
-            -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $ArtifactDirectory 'java-tests.log') `
+        if ($captureExitCode) { $env:QA_GRADLE_EXIT_CODE_PATH = $gradleExitCodePath }
+        $startOptions = $launch.StartOptions
+        $launcher = Start-Process @startOptions -RedirectStandardOutput (Join-Path $ArtifactDirectory 'java-tests.log') `
             -RedirectStandardError (Join-Path $ArtifactDirectory 'java-tests.stderr.log')
     } finally {
+        if ($null -eq $previousJavaHome) { Remove-Item Env:JAVA_HOME -ErrorAction SilentlyContinue } else { $env:JAVA_HOME = $previousJavaHome }
         if ($null -eq $previousGradleUserHome) {
             Remove-Item Env:GRADLE_USER_HOME -ErrorAction SilentlyContinue
         } else {
             $env:GRADLE_USER_HOME = $previousGradleUserHome
+        }
+        if ($null -eq $previousGradleExitCodePath) {
+            Remove-Item Env:QA_GRADLE_EXIT_CODE_PATH -ErrorAction SilentlyContinue
+        } else {
+            $env:QA_GRADLE_EXIT_CODE_PATH = $previousGradleExitCodePath
         }
     }
     Write-Host '[QA_PROGRESS] Gradle launched; stdout/stderr are captured in java-tests.log and java-tests.stderr.log.' -ForegroundColor Cyan
@@ -203,9 +218,9 @@ try {
     $gradleOutputOffset = [long]0
     $gradleOutputCarry = ''
     $launcherStart = $launcher.StartTime
-    $root = Get-CimInstance Win32_Process -Filter "ProcessId = $($launcher.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+    $root = Get-QAProcessInventory -ProcessId $launcher.Id
     if ($null -eq $root) { throw 'Launcher identity unavailable; process tracking blocked.' }
-    if ($root.Name -ine [IO.Path]::GetFileName($env:ComSpec) -or
+    if ($root.Name -ine $launch.ExpectedRootName -or
         [Math]::Abs(($root.CreationDate.ToUniversalTime() - $launcherStart.ToUniversalTime()).TotalMilliseconds) -gt 1) {
         throw 'Launcher PID identity changed; refusing descendant tracking.'
     }
@@ -234,17 +249,25 @@ try {
         $stage.Status = 'BLOCKED'
         $issues.Add('Java stage timeout; test hang cause unconfirmed. No assertion failure inferred.')
         if ($CollectThreadDump) {
-            $jcmd = Join-Path $env:JAVA_HOME 'bin/jcmd.exe'
+            $jcmdName = if ((Get-QAPlatform).IsWindows) { 'jcmd.exe' } else { 'jcmd' }
+            if (-not [string]::IsNullOrWhiteSpace($selectedJavaHome)) {
+                $jcmd = Join-Path $selectedJavaHome (Join-Path 'bin' $jcmdName)
+            } else {
+                $jcmdCommand = Get-Command $jcmdName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+                $jcmd = if ($null -ne $jcmdCommand) { $jcmdCommand.Source } else { $null }
+            }
             $stage.ThreadDump = 'BLOCKED'
-            if (Test-Path -LiteralPath $jcmd) {
+            if ($jcmd -and (Test-Path -LiteralPath $jcmd)) {
                 foreach ($worker in @($known.Values | Where-Object Role -eq 'test-worker')) {
-                    $live = Get-CimInstance Win32_Process -Filter "ProcessId = $($worker.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+                    $live = Get-QAProcessInventory -ProcessId $worker.Id
                     if ($null -eq $live -or $live.CreationDate.ToUniversalTime().ToString('o') -ne $worker.CreatedAt) { continue }
                     $dump = $null
                     $attempt = [ordered]@{ WorkerId = $worker.Id; Status = 'BLOCKED'; ExitCode = $null; TimedOut = $false;
                         Stdout = "thread-$($worker.Id).stdout.log"; Stderr = "thread-$($worker.Id).stderr.log" }
                     try {
-                        $dump = Start-Process -FilePath $jcmd -ArgumentList @([string]$worker.Id, 'Thread.print') -WindowStyle Hidden -PassThru `
+                        $dumpOptions = @{ FilePath = $jcmd; ArgumentList = @([string]$worker.Id, 'Thread.print'); PassThru = $true }
+                        if ((Get-QAPlatform).IsWindows) { $dumpOptions.WindowStyle = 'Hidden' }
+                        $dump = Start-Process @dumpOptions `
                             -RedirectStandardOutput (Join-Path $ArtifactDirectory "thread-$($worker.Id).stdout.log") `
                             -RedirectStandardError (Join-Path $ArtifactDirectory "thread-$($worker.Id).stderr.log")
                         if ($dump.WaitForExit(10000)) {
@@ -274,9 +297,32 @@ try {
         }
     } else {
         $launcher.WaitForExit()
-        $stage.GradleExitCode = $launcher.ExitCode
-        $stage.Status = if ($null -eq $stage.GradleExitCode) { 'BLOCKED' }
-            elseif ($stage.GradleExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        $launcher.Refresh()
+        $processExitCode = $launcher.ExitCode
+        $sidecarExitCode = $null
+        if ($captureExitCode -and [IO.File]::Exists($gradleExitCodePath)) {
+            $sidecarText = [IO.File]::ReadAllText($gradleExitCodePath).Trim()
+            $parsedSidecarExitCode = 0
+            if ([int]::TryParse($sidecarText, [ref]$parsedSidecarExitCode)) {
+                $sidecarExitCode = $parsedSidecarExitCode
+            }
+        }
+        if ($null -ne $sidecarExitCode -and $null -ne $processExitCode -and $sidecarExitCode -ne $processExitCode) {
+            $stage.Status = 'BLOCKED'
+            $issues.Add('Gradle process and exit-code sidecar disagree; Java result is unverified.')
+        } elseif ($null -ne $sidecarExitCode) {
+            $stage.GradleExitCode = $sidecarExitCode
+            $stage.GradleExitCodeSource = 'Sidecar'
+            $stage.Status = if ($sidecarExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        } elseif ($null -ne $processExitCode) {
+            $stage.GradleExitCode = $processExitCode
+            $stage.GradleExitCodeSource = 'Process'
+            if ($captureExitCode) { $issues.Add('Gradle exit-code sidecar was missing or invalid; the process exit code was verified directly.') }
+            $stage.Status = if ($processExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        } else {
+            $stage.Status = 'BLOCKED'
+            $issues.Add('Gradle exit code could not be verified from the process or sidecar.')
+        }
         while ($true) {
             $previousOutputOffset = $gradleOutputOffset
             $progressRead = Read-NewGradleProgress $gradleStdoutPath $gradleOutputOffset $gradleOutputCarry
@@ -298,7 +344,7 @@ try {
             try { Update-OwnedProcesses } catch { $issues.Add('Final process inventory unavailable.') }
             foreach ($owned in @($known.Values | Sort-Object Depth -Descending)) {
                 try {
-                    $live = Get-CimInstance Win32_Process -Filter "ProcessId = $($owned.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+                    $live = Get-QAProcessInventory -ProcessId $owned.Id
                     if ($null -ne $live -and $live.CreationDate.ToUniversalTime().ToString('o') -eq $owned.CreatedAt) {
                         Stop-Process -Id $owned.Id -Force -ErrorAction Stop
                     }
@@ -309,7 +355,7 @@ try {
             if (-not $launcher.HasExited -and $launcher.StartTime -eq $launcherStart) { $launcher.Kill() }
             Start-Sleep -Milliseconds 300
             foreach ($owned in @($known.Values)) {
-                $live = Get-CimInstance Win32_Process -Filter "ProcessId = $($owned.Id)" -OperationTimeoutSec 3 -ErrorAction Stop
+                $live = Get-QAProcessInventory -ProcessId $owned.Id
                 if ($null -ne $live -and $live.CreationDate.ToUniversalTime().ToString('o') -eq $owned.CreatedAt) {
                     throw 'An owned process remains alive.'
                 }

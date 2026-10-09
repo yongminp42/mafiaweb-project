@@ -57,9 +57,9 @@ function delay(milliseconds) {
 }
 
 async function readTimerSeconds(page) {
-  const value = (await page.locator('#gameTimer').textContent()) || '';
-  const match = value.match(/\d+/);
-  return match ? Number(match[0]) : -1;
+  const value = ((await page.locator('#gameTimer').textContent()) || '').trim();
+  const match = value.match(/^(\d+):(\d{2})$/);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : -1;
 }
 
 function readOnlinePlayerCountFromTrace(trace) {
@@ -259,7 +259,8 @@ async function signUpAndLogin(page, playerIndex, scenarioId) {
   await page.locator('#signupEmail').fill(email);
   await page.locator('#signupPassword').fill(E2E_PASSWORD);
   await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
-  await page.locator('#agreement').check();
+  await page.locator('#termsAgreement').check();
+  await page.locator('#privacyAgreement').check();
   await page.locator('#signupForm button[type="submit"]').click();
   await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
@@ -275,8 +276,8 @@ async function createRoom(page, playerCount, scenarioId) {
   await page.goto('/rooms/new');
   await page.locator('#title').fill('Playwright MVP ' + scenarioId + '-' + Date.now());
   const roomCapacity = playerCount;
-  const capacityRadio = page.locator('#capacity-' + roomCapacity);
-  await page.locator(`label[for="capacity-${roomCapacity}"]`).click();
+  const capacityRadio = page.getByRole('radio', { name: `${roomCapacity}명` });
+  await page.getByText(`${roomCapacity}명`, { exact: true }).click();
   await expect(capacityRadio).toBeChecked();
   await page
     .locator('form')
@@ -309,25 +310,39 @@ async function readOwnProfileStats(roomPage) {
     await profilePage.locator('.user-menu-toggle').click();
     await profilePage.locator('.user-menu-dropdown a[href^="/users/"]').click();
     await expect(profilePage).toHaveURL(/\/users\/\d+$/);
-    const stats = profilePage.locator('.app-profile-hero + section article');
+    const stats = profilePage.locator('main > section[aria-labelledby="stats-title"] article');
     await expect(stats).toHaveCount(4);
     const [totalGames, wins, losses] = await Promise.all([0, 1, 2].map(async index =>
-      Number((await stats.nth(index).locator('strong').textContent()).trim())
+      Number((await stats.nth(index).locator('p.font-mono').textContent()).trim())
     ));
-    const experienceText = (await stats.nth(3).locator('.d-flex > strong').textContent()).trim();
-    const experience = Number(experienceText.replace(/\s*XP$/, ''));
-    const levelText = (await stats.nth(3).locator('h2').textContent()).trim();
-    const levelMatch = levelText.match(/^Lv\.\s*(\d+)$/);
-    expect(Number.isFinite(experience)).toBeTruthy();
+    const experiencePanel = profilePage.locator('main > section[aria-labelledby="experience-title"]');
+    const progressText = (await experiencePanel.locator('p.font-mono').textContent()).trim();
+    const progressMatch = progressText.match(/^([\d,]+)\s*\/\s*([\d,]+)\s*XP$/);
+    const levelText = (await experiencePanel.locator('h2').textContent()).trim();
+    const levelMatch = levelText.match(/^레벨\s*(\d+)$/);
+    expect(progressMatch).not.toBeNull();
     expect(levelMatch).not.toBeNull();
-    return { totalGames, wins, losses, experience, level: Number(levelMatch[1]) };
+    const levelProgress = Number(progressMatch[1].replace(/,/g, ''));
+    const experiencePerLevel = Number(progressMatch[2].replace(/,/g, ''));
+    const level = Number(levelMatch[1]);
+    await expect(experiencePanel.getByRole('progressbar'))
+      .toHaveAttribute('aria-valuenow', String(levelProgress));
+    await expect(experiencePanel.getByRole('progressbar'))
+      .toHaveAttribute('aria-valuemax', String(experiencePerLevel));
+    return {
+      totalGames,
+      wins,
+      losses,
+      experience: level * experiencePerLevel + levelProgress,
+      level
+    };
   } finally {
     await profilePage.close();
   }
 }
 
 async function waitForRoomParticipantCount(page, playerCount, timeout = 30_000) {
-  await expect(page.locator('#chatConnectionStatus')).toHaveText('실시간', {
+  await expect(page.locator('#chatConnectionStatus')).toHaveText('연결됨', {
     timeout
   });
   await expect(page.locator('#ready')).toBeEnabled({ timeout });
@@ -599,7 +614,7 @@ async function submitExecutionVotes(pages, userIds, targetId, aliveUserIds) {
   }
 }
 
-async function confirmRoleForPage(page) {
+async function getRoleConfirmationControls(page) {
   const confirmButton = page.locator('#confirmGameRole');
   const roleModal = page.locator('#gameRoleModal');
   await expect(roleModal).toBeVisible({ timeout: 5_000 });
@@ -607,6 +622,11 @@ async function confirmRoleForPage(page) {
   await expect(roleModal.locator('.game-role-caption')).toHaveText('당신의 직업');
   await expect(roleModal.locator('.alert-warning')).toHaveCount(0);
   await expect(confirmButton).toBeEnabled({ timeout: 5_000 });
+  return { confirmButton, roleModal };
+}
+
+async function confirmRoleForPage(page) {
+  const { confirmButton, roleModal } = await getRoleConfirmationControls(page);
   await confirmButton.click();
   await expect(confirmButton).toHaveText('확인 완료', { timeout: 5_000 });
   await expect(confirmButton).toBeDisabled();
@@ -958,31 +978,54 @@ for (const playerCount of PLAYER_COUNTS) {
         const rolePhaseReady = waitForPhase(pages, PHASE_LABELS.ROLE, 20_000);
         const roleStateReady = waitForGameState(traces[0], 'ROLE_ASSIGNMENT');
         const roleSystemMessageReady = waitForSystemMessage(traces, '\uC5ED\uD560 \uD655\uC778');
-        const roleModalsReady = Promise.all(pages.map(async page => {
+        const rolePagesReady = pages.map(async page => {
           await expect(page.locator('#gameRoleModal')).toBeVisible({ timeout: 15_000 });
           await expect(page.locator('#gameRolePanel')).toBeVisible({ timeout: 5_000 });
           await expect(page.locator('#gameRoleLabel')).toHaveText(/\S+/, { timeout: 5_000 });
-        }));
+          return ((await page.locator('#gameRoleLabel').textContent()) || '').trim();
+        });
+        const roleLabelsReady = Promise.all(rolePagesReady);
+        const firstRoleErrors = traces[0].errors.length;
+        const earlyRoleConfirmations = pages.slice(0, -1).map((page, index) =>
+          rolePagesReady[index].then(() => confirmRoleForPage(page))
+        );
+        const duplicateRoleCheck = (async () => {
+          await earlyRoleConfirmations[0];
+          await sendRawRoomFrame(pages[0], roomUrl, 'game', {
+            action: 'ROLE_CONFIRM'
+          });
+          await expectRoomError(
+            pages[0],
+            traces[0],
+            firstRoleErrors,
+            '이미 역할을 확인했습니다.'
+          );
+        })();
+        duplicateRoleCheck.catch(() => {});
+        const earlyRoleConfirmationsDone = Promise.all(earlyRoleConfirmations);
+        earlyRoleConfirmationsDone.catch(() => {});
+        const lastRoleControlsReady = rolePagesReady[pages.length - 1].then(() =>
+          getRoleConfirmationControls(pages[pages.length - 1])
+        );
+        lastRoleControlsReady.catch(() => {});
         await pages[0].locator('#startGame').click();
         await Promise.all([
           rolePhaseReady,
           roleStateReady,
-          roleModalsReady,
+          roleLabelsReady,
+          earlyRoleConfirmationsDone,
+          duplicateRoleCheck,
+          lastRoleControlsReady
         ]);
         const roleState = await roleStateReady;
+        const roleLabels = await roleLabelsReady;
         expect(roleState.players.every(player => player.role == null)).toBeTruthy();
-        await confirmRoleForPage(pages[0]);
-        const firstRoleErrors = traces[0].errors.length;
-        await sendRawRoomFrame(pages[0], roomUrl, 'game', {
-          action: 'ROLE_CONFIRM'
-        });
-        await expectRoomError(
-          pages[0],
-          traces[0],
-          firstRoleErrors,
-          '이미 역할을 확인했습니다.'
-        );
-        await confirmAllRoles(pages.slice(1));
+        const { confirmButton: lastRoleConfirmButton, roleModal: lastRoleModal } =
+          await lastRoleControlsReady;
+        await lastRoleConfirmButton.click();
+        await expect(lastRoleConfirmButton).toHaveText('확인 완료', { timeout: 5_000 });
+        await expect(lastRoleConfirmButton).toBeDisabled();
+        await expect(lastRoleModal).toBeHidden();
         await roleSystemMessageReady;
 
         const rolePages = {
@@ -994,11 +1037,8 @@ for (const playerCount of PLAYER_COUNTS) {
           MEDIUM: [],
           CITIZEN: []
         };
-        const roleLabels = [];
         for (let index = 0; index < pages.length; index += 1) {
-          const roleLabel =
-            ((await pages[index].locator('#gameRoleLabel').textContent()) || '').trim();
-          roleLabels.push(roleLabel);
+          const roleLabel = roleLabels[index];
           const role = Object.entries(ROLE_LABELS)
             .find(([, label]) => roleLabel === label)?.[0];
           expect(role).toBeTruthy();
@@ -1212,32 +1252,14 @@ for (const playerCount of PLAYER_COUNTS) {
         );
 
         await waitForPhase(pages, PHASE_LABELS.NIGHT, 25_000);
-        await assertTimersAreSynchronized(pages);
         const nightState = await waitForGameState(
           traces[0], 'NIGHT', postExecutionNightOccurrence
         );
-        await waitForSystemMessage(traces, '\uBC24 \uC548\uB0B4');
-        await expect(pages[0].locator('body')).toHaveClass(/night-phase/);
-        if (FULL_TIMING_ASSERTIONS) {
-          expect(nightState.receivedAt - executionState.receivedAt).toBeGreaterThanOrEqual(18_000);
-          expect(nightState.phaseEndsAt - executionState.phaseEndsAt)
-            .toBeGreaterThanOrEqual(34_000);
-          expect(nightState.phaseEndsAt - executionState.phaseEndsAt)
-            .toBeLessThanOrEqual(36_000);
-          expect(nightState.phaseEndsAt - nightState.receivedAt)
-            .toBeGreaterThanOrEqual(34_000);
-          expect(nightState.phaseEndsAt - nightState.receivedAt)
-            .toBeLessThanOrEqual(36_000);
-        }
-        await expect(pages[0].locator('#gameMessage')).toContainText('처형');
-        await captureScenarioScreenshot(pages[0], artifactDirectory, 'night');
-
         const aliveAfterExecutionIds = nightState.players
           .filter(player => player.alive)
           .map(player => Number(player.userId));
         expect(aliveAfterExecutionIds).not.toContain(initialExecutionTargetId);
 
-        const deadPage = pages[userIds.indexOf(initialExecutionTargetId)];
         const medium = rolePages.MEDIUM[0];
         const doctor = rolePages.DOCTOR[0];
         const police = rolePages.POLICE[0];
@@ -1252,64 +1274,38 @@ for (const playerCount of PLAYER_COUNTS) {
           expect(aliveAfterExecutionIds).toContain(spy.userId);
         }
 
-        const doctorTrace = traces[userIds.indexOf(doctor.userId)];
-        const mafiaTrace = traces[userIds.indexOf(survivingMafia.userId)];
-        const deadTrace = traces[userIds.indexOf(initialExecutionTargetId)];
-        await expect(doctor.page.locator('#chatForm button[type="submit"]')).toBeDisabled();
-        await expect(police.page.locator('#chatForm input[name="content"]')).toBeDisabled();
-        await expect(doctor.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled();
-        await expect(survivingMafia.page.locator('#chatChannel')).toHaveValue('MAFIA');
-        await expect(survivingMafia.page.locator('#chatChannel option[value="PUBLIC"]'))
-          .toBeDisabled();
-        if (spy) {
-          await expect(spy.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled();
-          await captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-channel-locked');
-        }
-
         const nightVictimId = citizenUserIds.find(userId =>
           aliveAfterExecutionIds.includes(userId)
         ) || police.userId;
         expect(nightVictimId).not.toBe(survivingMafia.userId);
-
-        // Run the phase-sensitive chat checks and submit timed actions before the short QA night
-        // window closes. Later presentation and delivery checks can safely finish afterward.
         const nextDayDiscussionOccurrence = traces[0].gameStates
           .filter(state => state.phase === 'DAY_DISCUSSION')
           .length;
+
+        // Send the time-sensitive private chat before the same Mafia page submits its night action.
         const nightMafiaMessage = 'night-mafia-' + scenarioId;
+        const survivingMafiaPages = survivingMafiaPlayers.map(player => player.page);
+        await expect(survivingMafia.page.locator('#chatChannel')).toHaveValue('MAFIA');
         await survivingMafia.page.locator('#chatForm input[name="content"]').fill(nightMafiaMessage);
         await survivingMafia.page.locator('#chatForm button[type="submit"]').click();
-        await expect(survivingMafia.page.locator('#messages')).toContainText(nightMafiaMessage);
-        const survivingMafiaPages = survivingMafiaPlayers.map(player => player.page);
-        const mafiaPrivateVisibilityCheck = Promise.all(
-          pages.filter(page => !survivingMafiaPages.includes(page))
-            .map(page => expect(page.locator('#messages')).not.toContainText(nightMafiaMessage))
-        );
 
-        const doctorNightErrorCount = doctorTrace.errors.length;
-        const mafiaNightErrorCount = mafiaTrace.errors.length;
-        const spyNightErrorCount = spy ? traces[userIds.indexOf(spy.userId)].errors.length : 0;
-        const phaseBoundNightChecks = Promise.all([
-          (async () => {
-            await sendRawRoomMessage(doctor.page, roomUrl, 'chat', 'blocked-night-' + scenarioId);
-            await expectRoomError(doctor.page, doctorTrace, doctorNightErrorCount, '밤에는');
-          })(),
-          (async () => {
-            await sendRawRoomMessage(survivingMafia.page, roomUrl, 'chat', 'blocked-public-' + scenarioId);
-            await expectRoomError(survivingMafia.page, mafiaTrace, mafiaNightErrorCount, '밤에는');
-          })(),
-          ...(spy
-            ? [(async () => {
-              const spyTrace = traces[userIds.indexOf(spy.userId)];
-              await sendRawRoomMessage(spy.page, roomUrl, 'mafia-chat', 'blocked-spy-' + scenarioId);
-              await expectRoomError(spy.page, spyTrace, spyNightErrorCount, '마피아 채팅');
-            })()]
-            : [])
-        ]);
-
+        // Submit timed actions as soon as NIGHT is observed; the short QA phase lasts three seconds.
         const mafiaNightActions = survivingMafiaPlayers.map(player =>
           submitNightActionForPage(player.page, nightVictimId)
         );
+        const nightActionSubmissions = Promise.all([
+          ...mafiaNightActions,
+          submitNightActionForPage(doctor.page, nightVictimId),
+          submitNightActionForPage(police.page, survivingMafia.userId),
+          ...(spy
+            ? [submitNightActionForPage(spy.page, survivingMafia.userId)]
+            : []),
+          ...(medium
+            ? [submitNightActionForPage(medium.page, initialExecutionTargetId)]
+            : [])
+        ]);
+        nightActionSubmissions.catch(() => {});
+
         const nightResultChecks = [expectNightResult(police.page, {
           visible: true,
           factionLabel: expect.stringContaining(FACTION_LABELS.MAFIA)
@@ -1333,22 +1329,103 @@ for (const playerCount of PLAYER_COUNTS) {
             mafiaListVisible: false
           }));
         }
-        await Promise.all([
-          ...mafiaNightActions,
-          submitNightActionForPage(doctor.page, nightVictimId),
-          submitNightActionForPage(police.page, survivingMafia.userId),
+        const nightResultCheck = Promise.all(nightResultChecks);
+        nightResultCheck.catch(() => {});
+
+        const nightTimerSyncCheck = assertTimersAreSynchronized(pages);
+        nightTimerSyncCheck.catch(() => {});
+        const nightIntroCheck = waitForSystemMessage(traces, '\uBC24 \uC548\uB0B4');
+        nightIntroCheck.catch(() => {});
+        const nightBodyCheck = expect(pages[0].locator('body')).toHaveClass(/night-phase/);
+        nightBodyCheck.catch(() => {});
+        const nightGameMessageCheck = expect(pages[0].locator('#gameMessage')).toContainText('처형');
+        nightGameMessageCheck.catch(() => {});
+        if (FULL_TIMING_ASSERTIONS) {
+          expect(nightState.receivedAt - executionState.receivedAt).toBeGreaterThanOrEqual(18_000);
+          expect(nightState.phaseEndsAt - executionState.phaseEndsAt)
+            .toBeGreaterThanOrEqual(34_000);
+          expect(nightState.phaseEndsAt - executionState.phaseEndsAt)
+            .toBeLessThanOrEqual(36_000);
+          expect(nightState.phaseEndsAt - nightState.receivedAt)
+            .toBeGreaterThanOrEqual(34_000);
+          expect(nightState.phaseEndsAt - nightState.receivedAt)
+            .toBeLessThanOrEqual(36_000);
+        }
+        const nightScreenshotCheck = Promise.all([nightBodyCheck, nightGameMessageCheck])
+          .then(() => captureScenarioScreenshot(pages[0], artifactDirectory, 'night'));
+        nightScreenshotCheck.catch(() => {});
+
+        const doctorTrace = traces[userIds.indexOf(doctor.userId)];
+        const mafiaTrace = traces[userIds.indexOf(survivingMafia.userId)];
+        const deadParticipantIndex = userIds.indexOf(initialExecutionTargetId);
+        const deadPage = pages[deadParticipantIndex];
+        const deadTrace = traces[deadParticipantIndex];
+        const nightChatRestrictionChecks = Promise.all([
+          expect(doctor.page.locator('#chatForm button[type="submit"]')).toBeDisabled(),
+          expect(police.page.locator('#chatForm input[name="content"]')).toBeDisabled(),
+          expect(doctor.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled(),
+          expect(survivingMafia.page.locator('#chatChannel')).toHaveValue('MAFIA'),
+          expect(survivingMafia.page.locator('#chatChannel option[value="PUBLIC"]'))
+            .toBeDisabled(),
           ...(spy
-            ? [submitNightActionForPage(spy.page, survivingMafia.userId)]
-            : []),
-          ...(medium
-            ? [submitNightActionForPage(medium.page, initialExecutionTargetId)]
-            : []),
+            ? [expect(spy.page.locator('#chatChannel option[value="MAFIA"]')).toBeDisabled()]
+            : [])
+        ]);
+        nightChatRestrictionChecks.catch(() => {});
+        const spyNightScreenshotCheck = spy
+          ? nightChatRestrictionChecks.then(() =>
+            captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-channel-locked'))
+          : Promise.resolve();
+        spyNightScreenshotCheck.catch(() => {});
+
+        // Run the phase-sensitive chat checks and submit timed actions before the short QA night
+        // window closes. Later presentation and delivery checks can safely finish afterward.
+        const mafiaNightMessageCheck = (async () => {
+          await expect(survivingMafia.page.locator('#messages')).toContainText(nightMafiaMessage);
+          await Promise.all(
+            pages.filter(page => !survivingMafiaPages.includes(page))
+              .map(page => expect(page.locator('#messages')).not.toContainText(nightMafiaMessage))
+          );
+        })();
+        mafiaNightMessageCheck.catch(() => {});
+
+        const doctorNightErrorCount = doctorTrace.errors.length;
+        const mafiaNightErrorCount = mafiaTrace.errors.length;
+        const spyNightErrorCount = spy ? traces[userIds.indexOf(spy.userId)].errors.length : 0;
+        const phaseBoundNightChecks = Promise.all([
+          (async () => {
+            await sendRawRoomMessage(doctor.page, roomUrl, 'chat', 'blocked-night-' + scenarioId);
+            await expectRoomError(doctor.page, doctorTrace, doctorNightErrorCount, '밤에는');
+          })(),
+          (async () => {
+            await sendRawRoomMessage(survivingMafia.page, roomUrl, 'chat', 'blocked-public-' + scenarioId);
+            await expectRoomError(survivingMafia.page, mafiaTrace, mafiaNightErrorCount, '밤에는');
+          })(),
+          ...(spy
+            ? [(async () => {
+              const spyTrace = traces[userIds.indexOf(spy.userId)];
+              await sendRawRoomMessage(spy.page, roomUrl, 'mafia-chat', 'blocked-spy-' + scenarioId);
+              await expectRoomError(spy.page, spyTrace, spyNightErrorCount, '마피아 채팅');
+            })()]
+            : [])
+        ]);
+        phaseBoundNightChecks.catch(() => {});
+
+        await Promise.all([
+          nightActionSubmissions,
+          nightResultCheck,
+          nightTimerSyncCheck,
+          nightIntroCheck,
+          nightBodyCheck,
+          nightGameMessageCheck,
+          nightScreenshotCheck,
+          nightChatRestrictionChecks,
+          spyNightScreenshotCheck,
+          mafiaNightMessageCheck,
+          phaseBoundNightChecks,
           expect(pages[0].locator('#gameActions')).toBeHidden({
             timeout: PHASE_WAIT_TIMEOUT
-          }),
-          phaseBoundNightChecks,
-          mafiaPrivateVisibilityCheck,
-          ...nightResultChecks
+          })
         ]);
 
         const deadParticipantCard = pages[0].locator(
@@ -1386,10 +1463,10 @@ for (const playerCount of PLAYER_COUNTS) {
         expect(deadCardStyle.lifeStatus).toBe('dead');
         expect(deadCardStyle.isReady).toBe(false);
         expect(deadCardStyle.backgroundColor).toBe(
-          deadCardStyle.isNightPhase ? 'rgb(38, 48, 68)' : 'rgb(238, 240, 242)'
+          deadCardStyle.isNightPhase ? 'rgb(38, 48, 68)' : 'rgb(255, 255, 255)'
         );
         expect(deadCardStyle.statusColor).toBe(
-          deadCardStyle.isNightPhase ? 'rgb(255, 136, 121)' : 'rgb(244, 93, 77)'
+          deadCardStyle.isNightPhase ? 'rgb(255, 136, 121)' : 'rgb(123, 130, 144)'
         );
         expect(deadCardStyle.decorativeBadgeContent).toBe('none');
         const livingParticipantId = aliveAfterExecutionIds[0];
@@ -1449,7 +1526,7 @@ for (const playerCount of PLAYER_COUNTS) {
           : null;
         await reconnectPage.reload();
         await expect(reconnectPage.locator('#chatConnectionStatus')).toHaveText(
-          '실시간',
+          '연결됨',
           { timeout: 15_000 }
         );
         await expect(reconnectPage.locator('#roomAliveSummary')).toBeVisible({
@@ -1839,7 +1916,7 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
       const returnPage = await contexts[returningMafia].newPage();
       await returnPage.goto(roomUrl);
       await expect(returnPage.locator('#gamePanel')).toBeVisible({ timeout: 8_000 });
-      await expect(returnPage.locator('#chatConnectionStatus')).toHaveText('실시간', {
+      await expect(returnPage.locator('#chatConnectionStatus')).toHaveText('연결됨', {
         timeout: 8_000
       });
       expect(Date.now() - earlyDisconnectAt).toBeLessThan(30_000);
@@ -1861,7 +1938,7 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
       const spectatorPage = await contexts[departingSpy].newPage();
       await spectatorPage.goto(roomUrl);
       await expect(spectatorPage.locator('#gamePanel')).toBeVisible({ timeout: 8_000 });
-      await expect(spectatorPage.locator('#chatConnectionStatus')).toHaveText('실시간', {
+      await expect(spectatorPage.locator('#chatConnectionStatus')).toHaveText('연결됨', {
         timeout: 8_000
       });
       await expect(spectatorPage.locator('#submitNightAction')).toBeDisabled();

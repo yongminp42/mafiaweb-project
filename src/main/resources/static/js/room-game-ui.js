@@ -6,6 +6,19 @@
     const { updateNightBackground, updateParticipantDeathStates,
       updateChatAvailability, updatePlayerCardInteractions, clearGameMemos } = callbacks;
     let pendingNightResult = null;
+    const actionIntro = document.querySelector('#gameActionIntro');
+    const actionHeading = document.querySelector('#gameActionHeading');
+    const actionDescription = document.querySelector('#gameActionDescription');
+    const clearTarget = document.querySelector('#clearGameTarget');
+    const myRoleSummary = document.querySelector('#roomMyRoleLabel');
+    clearTarget?.addEventListener('click', () => {
+      if (sharedState.gameActionSubmitted) return;
+      const target = sharedState.gameActionContext?.actionType === 'NOMINATION' ? nominationTarget : nightTarget;
+      if (!target) return;
+      sharedState.selectedTargetUserId = null;
+      target.value = '';
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
 
   function stopGameTimer() {
     if (sharedState.gameTimerId !== null) {
@@ -23,7 +36,8 @@
     const remainingSeconds = Number.isFinite(phaseEndsAt)
       ? Math.max(0, Math.ceil((phaseEndsAt - Date.now()) / 1000))
       : Math.max(0, Number(sharedState.gameState.remainingSeconds) || 0);
-    gameTimerElement.textContent = `${remainingSeconds}초`;
+    gameTimerElement.textContent = `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;
+    gameTimerElement.setAttribute('aria-label', `남은 시간 ${remainingSeconds}초`);
     if (remainingSeconds === 0) {
       stopGameTimer();
     }
@@ -105,6 +119,19 @@
       roomAliveSummary.hidden = state.phase === 'FINISHED';
       roomAliveSummary.textContent = `생존 ${state.players?.filter(player => player.alive).length || 0}명`;
     }
+    const participantLabel = document.querySelector('#participantListLabel');
+    if (participantLabel) participantLabel.textContent = state.phase === 'FINISHED'
+      ? '참가자 · 준비 현황' : state.phase === 'NOMINATION_VOTE'
+        ? '참가자 · 투표 대상' : '참가자 · 생존 현황';
+    const progressDetail = document.querySelector('#gameProgressDetail');
+    if (progressDetail) {
+      const players = state.players || [];
+      const aliveCount = players.filter(player => player.alive).length;
+      progressDetail.hidden = state.phase === 'FINISHED';
+      progressDetail.textContent = `생존 ${aliveCount}명 · 사망 ${players.length - aliveCount}명`
+        + (['NOMINATION_VOTE', 'EXECUTION_VOTE'].includes(state.phase)
+          ? ` · 투표 ${Number(state.submittedVotes) || 0} / ${Number(state.eligibleVoters) || 0}` : '');
+    }
     if (phaseNextNotice) phaseNextNotice.hidden = state.phase !== 'DAY_DISCUSSION';
     if (phaseChanged && state.phase !== 'ROLE_ASSIGNMENT') {
       window.bootstrap?.Modal.getInstance?.(gameRoleModal)?.hide();
@@ -130,8 +157,8 @@
     }
     if (gameMessage) {
       gameMessage.textContent = state.phase === 'DAY_DISCUSSION'
-        ? '참가자를 클릭해 직업 메모 · 나만 보는 추정 기록'
-        : state.message || '';
+        ? '참가자들과 대화하며 단서를 찾아보세요.'
+        : state.phase === 'NOMINATION_VOTE' ? '의심하는 한 명을 지목하세요.' : state.message || '';
     }
     if (finalDefenseNotice) {
       const isDefense = state.phase === 'FINAL_DEFENSE';
@@ -169,6 +196,7 @@
     if (gameRoleLabel) {
       gameRoleLabel.textContent = '';
     }
+    if (myRoleSummary) { myRoleSummary.textContent = ''; myRoleSummary.hidden = true; }
     if (mafiaTeammatesPanel) {
       mafiaTeammatesPanel.hidden = true;
     }
@@ -248,6 +276,10 @@
       sharedState.mafiaChatUnlocked = false;
     }
     gameRoleLabel.textContent = roleAssignment.roleLabel;
+    if (myRoleSummary) {
+      myRoleSummary.textContent = `내 역할: ${roleAssignment.roleLabel}`;
+      myRoleSummary.hidden = false;
+    }
     sharedState.currentRole = roleAssignment.role;
     sharedState.currentRoleGameId = roleAssignment.gameId || null;
     sharedState.currentRoleGameNumber = Number(roleAssignment.gameNumber) || 0;
@@ -605,6 +637,14 @@
       }
     }
     sharedState.selectedTargetUserId = selectedTarget?.value || null;
+    const selectedPlayer = players.find(player => String(player.userId) === selectedTarget?.value);
+    if (actionIntro) actionIntro.hidden = !isNominationPhase && !isExecutionPhase && !canUseNightAction;
+    if (actionHeading) actionHeading.textContent = isExecutionPhase ? '지목된 참가자를 처형할까요?' : selectedPlayer ? `선택한 대상: ${selectedPlayer.nickname}` : '참가자를 선택해 주세요';
+    if (actionDescription) actionDescription.textContent = isNominationPhase ? '투표 확정 전에는 대상을 바꿀 수 있습니다. 확정한 투표는 되돌릴 수 없습니다.' : isExecutionPhase ? '처형 또는 살려두기를 선택해 주세요. 제출한 선택은 되돌릴 수 없습니다.' : '참가자 카드를 선택한 뒤 밤 행동을 확정해 주세요.';
+    if (clearTarget) {
+      clearTarget.hidden = !isNominationPhase && !canUseNightAction;
+      clearTarget.disabled = !canAct || !selectedPlayer;
+    }
     sharedState.gameActionContext = {
       ...actionContext,
       selectedTargetUserId: sharedState.selectedTargetUserId || ''

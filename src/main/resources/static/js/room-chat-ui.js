@@ -57,10 +57,13 @@
         : '';
       const content = document.createElement('div');
       content.className = 'chat-message-bubble';
-      content.textContent = message.content || '';
+      const text = document.createElement('div');
+      text.className = 'chat-message-text';
+      text.textContent = message.content || '';
 
       meta.append(sender, time);
-      messageBody.append(meta, content);
+      content.append(meta, text);
+      messageBody.append(content);
       item.append(avatar, messageBody);
       messages.append(item);
       renderedMessageCount += 1;

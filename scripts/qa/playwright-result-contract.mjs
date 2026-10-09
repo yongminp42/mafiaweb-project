@@ -49,10 +49,11 @@ function collectReportCases(report) {
       for (const test of spec.tests ?? []) {
         const attempts = Array.isArray(test.results) ? test.results : [];
         const result = attempts.at(-1);
+        const firstFailure = attempts.find(attempt => ['failed', 'timedOut'].includes(attempt.status));
         cases.push({
           id,
           title: spec.title,
-          status: result?.status ?? 'interrupted',
+          status: firstFailure?.status ?? result?.status ?? 'interrupted',
           expectedStatus: test.expectedStatus ?? 'passed',
           projectName: test.projectName ?? '',
           retryCount: Math.max(0, attempts.length - 1)
@@ -96,6 +97,8 @@ export function evaluatePlaywrightResults({
   const failed = requiredResults.filter(result => ['failed', 'timedOut'].includes(result.status));
   const skipped = requiredResults.filter(result => result.status === 'skipped');
   const interrupted = requiredResults.filter(result => !['passed', 'failed', 'timedOut', 'skipped'].includes(result.status));
+  const retried = requiredResults.filter(result => result.retryCount > 0);
+  const invalidExpectations = requiredResults.filter(result => result.expectedStatus !== 'passed');
   const defaultCapacity = definition.uiCapacity;
   const completeScope = counts.length === definition.playerCounts.length &&
     counts.every((count, index) => count === definition.playerCounts[index]) &&
@@ -109,7 +112,8 @@ export function evaluatePlaywrightResults({
     reason = failed.length > 0
       ? '필수 사례 중 실패 또는 시간 초과가 있습니다.'
       : 'Playwright suite 또는 전역 runner가 실패했습니다.';
-  } else if (missing.length > 0 || skipped.length > 0 || interrupted.length > 0 || duplicates.length > 0) {
+  } else if (missing.length > 0 || skipped.length > 0 || interrupted.length > 0 || duplicates.length > 0 ||
+      retried.length > 0 || invalidExpectations.length > 0) {
     status = 'BLOCKED';
     reason = '필수 사례가 누락·건너뜀·중단되었거나 중복 보고되었습니다.';
   } else if (!completeScope) {
@@ -132,6 +136,8 @@ export function evaluatePlaywrightResults({
     interrupted,
     failed,
     duplicates,
+    retried,
+    invalidExpectations,
     runnerErrorCount: runnerErrors.length,
     suiteExitCode: Number(suiteExitCode)
   };

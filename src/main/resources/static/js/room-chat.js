@@ -83,10 +83,11 @@
         input.disabled = !canChat;
       }
       if (chatChannelHeading && chatChannel) {
-        chatChannelHeading.textContent = '채팅';
+        chatChannelHeading.textContent = '방 채팅';
       }
       if (chatChannel && chatChannelContextName && chatChannelContextStatus) {
-        const channelLabels = { PUBLIC: '전체 채널', MAFIA: '마피아 채널', DEAD: '사망자 채널' };
+        const waiting = !state.gameStarted || isFinished;
+        const channelLabels = { PUBLIC: waiting ? '대기실 채널' : '공개 채널', MAFIA: '마피아 채널', DEAD: '사망자 채널' };
         const channel = chatChannel.value;
         const canUseSelectedChannel = channel === 'MAFIA'
           ? canUseMafia
@@ -96,7 +97,10 @@
           ? '연결 중'
           : !state.joinedRoom || !state.presenceReady
             ? '입장 확인 중'
-            : canUseSelectedChannel ? '대화 중' : '읽기 전용';
+            : !canUseSelectedChannel ? '읽기 전용'
+              : channel !== 'PUBLIC' ? '대화 중'
+                : waiting ? `참가자 ${state.currentParticipants?.length || 0}명`
+                  : `생존자 ${state.gameState?.players?.filter(player => player.alive).length || 0}명 대화 가능`;
       }
       if (chatPermissionNotice) {
         chatPermissionNotice.hidden = canChat || !isOnline || !state.joinedRoom || !state.presenceReady;

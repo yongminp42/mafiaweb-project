@@ -3,13 +3,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>게임방 | MAFIAGAME</title>
-  
+
   <link rel="stylesheet" th:href="@{/css/app.css}">
   <link rel="stylesheet" th:href="@{/css/room-detail.css}">
-<link rel="stylesheet" href="/css/tailwind.css"></head>
+<link rel="stylesheet" th:href="@{/css/tailwind.css}"></head>
 <body class="font-sans antialiased" th:classappend="${room.status == 'PLAYING'} ? ' game-in-progress' : ' waiting-room'" th:attr="data-room-id=${roomId},data-room-status=${room.status},data-nickname=${nickname},data-user-id=${userId},data-capacity=${room.capacity},data-is-host=${isHost},data-settings-error=${roomSettingsError != null},data-settings-success=${roomSettingsSuccess != null}"><header class="border-b border-mafia-line bg-white">
     <nav class="mx-auto flex h-20 max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-20" aria-label="주 메뉴">
-      <a class="inline-flex items-center gap-2.5" href="/rooms" aria-label="MAFIAGAME 홈">
+      <a class="inline-flex items-center gap-2.5" th:href="@{/rooms}" aria-label="MAFIAGAME 홈">
         <svg class="h-7 w-[22px] shrink-0" viewBox="0 0 22 28" fill="none" aria-hidden="true">
           <path d="M15.8125 4.375C14.4979 3.89767 13.0767 3.79423 11.7069 4.07618C10.337 4.35812 9.07216 5.01441 8.05293 5.97209C7.03369 6.92978 6.29999 8.15134 5.93338 9.501C5.56676 10.8507 5.58159 12.2756 5.97622 13.6173C6.37085 14.959 7.12982 16.1651 8.16876 17.1013C9.20771 18.0376 10.4859 18.6674 11.8614 18.9208C13.2368 19.1741 14.6555 19.0411 15.9599 18.5365C17.2643 18.032 18.4032 17.1755 19.25 16.0625C18.0189 15.8179 16.8782 15.241 15.9517 14.3943C15.0251 13.5476 14.3481 12.4633 13.9939 11.2592C13.6397 10.055 13.622 8.77684 13.9426 7.5633C14.2631 6.34976 14.9098 5.24714 15.8125 4.375Z" fill="#F45D4D"></path>
           <path d="M1.375 25V16.75H6.1875V11.9375H11.6875V15.375H15.8125V9.1875H20.625V25H1.375Z" fill="#252B3C"></path>
@@ -17,11 +17,11 @@
         </svg>
         <span class="font-mono text-[17px] font-bold tracking-[-1px]">MAFIA<span class="text-mafia-coral">GAME</span></span>
       </a>
-      
+
     <th:block th:replace="~{fragments/user-menu :: userMenu}"></th:block></nav>
   </header>
 <main class="room-workspace mx-auto max-w-[1440px] px-5 pb-10 pt-6 sm:px-8 lg:px-20">
-  
+
 
   <section class="room-identity">
     <div>
@@ -29,14 +29,14 @@
       <div class="room-title-row">
         <span id="roomLockIndicator" class="lock" th:classappend="${room.locked} ? '' : 'd-none'" aria-label="비밀번호가 필요한 방"><svg class="inline-block h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor"/><path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor"/></svg></span>
         <h1 class="font-bold text-3xl sm:text-4xl" th:text="${room.title}">달빛 아래의 마피아</h1>
-        <a class="btn btn-sm btn-outline-secondary room-leave" href="/rooms">나가기</a>
+        <a class="btn btn-sm btn-outline-secondary room-leave" th:href="@{/rooms}">나가기</a>
       <div class="room-panel-tools">
             <button class="btn btn-sm btn-outline-secondary" id="gameHelpButton" type="button" data-bs-toggle="modal" data-bs-target="#gameHelpModal"><svg class="room-tool-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor"/><path d="M6.3 5.6a1.8 1.8 0 0 1 3.5.6c0 1.2-1.8 1.2-1.8 2.5" stroke="currentColor" stroke-linecap="round"/><circle cx="8" cy="11" r=".7" fill="currentColor"/></svg>도움말</button>
             <button class="btn btn-sm btn-outline-dark" id="roomSettingsButton" type="button" data-bs-toggle="modal" data-bs-target="#roomSettingsModal" th:if="${isHost}"><svg class="room-tool-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 5h12M2 11h12" stroke="currentColor"/><circle cx="5" cy="5" r="2" fill="var(--room-surface)" stroke="currentColor"/><circle cx="11" cy="11" r="2" fill="var(--room-surface)" stroke="currentColor"/></svg>방 설정</button>
           </div></div>
     </div>
   </section>
-  
+
 
   <section class="room-workspace-layout mt-6" id="roomLayout" aria-label="게임방">
     <section class="room-left-column" aria-labelledby="players-title">
@@ -56,10 +56,10 @@
             <h2 id="players-title" class="h6 mb-0">참가자 · 준비 현황 <span id="roomMemberCount" class="text-coral" th:text="${room.players}">0</span>명</h2>
 
           </div>
-          
+
         </header>
 
-        
+
 
         <div class="players" id="memberGrid" aria-label="참가자 목록">
           <th:block th:if="${livePresence != null}">
@@ -122,6 +122,9 @@
       </section>
     </section>
 
+    <div id="roomSplitter" class="room-splitter" role="separator" aria-label="참가자와 채팅 영역 너비 조절"
+         aria-orientation="vertical" aria-valuemin="38" aria-valuemax="68" aria-valuenow="48" tabindex="0"></div>
+
     <aside class="room-chat-column" aria-label="게임방 채팅">
       <div class="chat-panel card overflow-hidden w-100">
         <div class="card-header d-flex align-items-center gap-2 py-3">
@@ -149,7 +152,7 @@
     </aside>
   </section>
 
-<footer class="mt-8 flex justify-between border-t border-mafia-line pt-5 text-xs text-mafia-muted"><span class="font-mono">MAFIAGAME · 2026</span><a href="/rooms">게임 로비 ↗</a></footer></main>
+<footer class="mt-8 flex justify-between border-t border-mafia-line pt-5 text-xs text-mafia-muted"><span class="font-mono">MAFIAGAME · 2026</span><a th:href="@{/rooms}">게임 로비 ↗</a></footer></main>
 
 <th:block th:replace="~{rooms/fragments/room-dialogs :: roomSettingsModal}"></th:block>
 <th:block th:replace="~{rooms/fragments/room-dialogs :: gameHelpModal}"></th:block>
@@ -158,7 +161,7 @@
 
 <div class="toast position-fixed bottom-0 start-50 translate-middle-x mb-4 text-bg-dark border-0" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
-<script src="/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+<script th:src="@{/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/js/user-level.js}"></script>
 <script th:src="@{/js/stomp-client.js}"></script>
 
@@ -213,6 +216,7 @@
 <script th:src="@{/js/room-game-ui.js}"></script>
 <script th:src="@{/js/room-connection.js}"></script>
 <script th:src="@{/js/chat.js}"></script>
+<script th:src="@{/js/room-detail.js}"></script>
 <script th:src="@{/js/room-mobile-layout.js}"></script>
 
 

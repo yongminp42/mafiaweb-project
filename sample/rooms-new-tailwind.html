@@ -7,13 +7,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono&amp;family=Noto+Sans+KR:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
-  
-  
-<link rel="stylesheet" href="/css/tailwind.css"></head>
+
+
+<link rel="stylesheet" th:href="@{/css/tailwind.css}"></head>
 <body class="flex min-h-screen flex-col bg-[#f6f7f9] font-sans text-mafia-ink antialiased">
   <header class="w-full border-b border-mafia-line bg-white/80">
     <nav class="mx-auto flex h-20 max-w-[1280px] items-center justify-between px-6 xl:px-0" aria-label="주 메뉴">
-      <a class="inline-flex items-center gap-2.5" href="/rooms" aria-label="마피아 게임 로비 홈">
+      <a class="inline-flex items-center gap-2.5" th:href="@{/rooms}" aria-label="마피아 게임 로비 홈">
         <svg class="h-7 w-[22px] shrink-0" viewBox="0 0 22 28" fill="none" aria-hidden="true">
           <path d="M15.8125 4.375C14.4979 3.89767 13.0767 3.79423 11.7069 4.07618C10.337 4.35812 9.07216 5.01441 8.05293 5.97209C7.03369 6.92978 6.29999 8.15134 5.93338 9.501C5.56676 10.8507 5.58159 12.2756 5.97622 13.6173C6.37085 14.959 7.12982 16.1651 8.16876 17.1013C9.20771 18.0376 10.4859 18.6674 11.8614 18.9208C13.2368 19.1741 14.6555 19.0411 15.9599 18.5365C17.2643 18.032 18.4032 17.1755 19.25 16.0625C18.0189 15.8179 16.8782 15.241 15.9517 14.3943C15.0251 13.5476 14.3481 12.4633 13.9939 11.2592C13.6397 10.055 13.622 8.77684 13.9426 7.5633C14.2631 6.34976 14.9098 5.24714 15.8125 4.375Z" fill="#F45D4D"></path>
           <path d="M1.375 25V16.75H6.1875V11.9375H11.6875V15.375H15.8125V9.1875H20.625V25H1.375Z" fill="#252B3C"></path>
@@ -22,12 +22,12 @@
         <span class="font-mono text-[17px] font-bold tracking-[-1px] text-mafia-ink">MAFIA<span class="text-mafia-coral">GAME</span></span>
       </a>
 
-      
+
     <th:block th:replace="~{fragments/user-menu :: userMenu}"></th:block></nav>
   </header>
 
   <main class="mx-auto w-full max-w-[1120px] flex-1 px-6 pb-14 pt-8 sm:pt-10 xl:px-0">
-    <a class="mb-7 inline-flex items-center gap-2 text-xs text-mafia-muted transition hover:text-mafia-ink" href="/rooms">
+    <a class="mb-7 inline-flex items-center gap-2 text-xs text-mafia-muted transition hover:text-mafia-ink" th:href="@{/rooms}">
       <span aria-hidden="true">←</span>
       <span>게임 목록으로</span>
     </a>
@@ -90,9 +90,9 @@
 
         <div class="flex gap-3">
           <button class="h-12 flex-1 rounded-md bg-mafia-coral px-5 text-sm font-bold text-mafia-ink transition hover:bg-[#ed5144] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mafia-coral" type="submit">방 만들기</button>
-          <a class="inline-flex h-12 w-28 items-center justify-center rounded-md border border-mafia-line bg-white px-5 text-sm font-bold transition hover:bg-gray-50" href="/rooms">취소</a>
+          <a class="inline-flex h-12 w-28 items-center justify-center rounded-md border border-mafia-line bg-white px-5 text-sm font-bold transition hover:bg-gray-50" th:href="@{/rooms}">취소</a>
         </div>
-        
+
       </form>
 
       <aside class="flex flex-col gap-6 pt-2">
@@ -121,7 +121,7 @@
   <footer class="w-full border-t border-mafia-line bg-white/60">
     <div class="mx-auto flex max-w-[1280px] items-center justify-between px-6 py-6 xl:px-0">
       <span class="font-mono text-[11px] text-mafia-muted">MAFIAGAME · 2026</span>
-      <a class="text-xs text-mafia-muted transition hover:text-mafia-coral" href="/rooms">게임 로비 ↗</a>
+      <a class="text-xs text-mafia-muted transition hover:text-mafia-coral" th:href="@{/rooms}">게임 로비 ↗</a>
     </div>
   </footer>
 
@@ -148,6 +148,6 @@ document.getElementById('roomForm').addEventListener('submit', event => {
 });</script>
 
 
-<script src="/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js"></script><script src="/js/user-level.js"></script>
+<script th:src="@{/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js}"></script><script th:src="@{/js/user-level.js}"></script>
 
 </body></html>

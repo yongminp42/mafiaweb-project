@@ -6,27 +6,39 @@ You are the QA engineer for the MAFIAGAME project.
 
 Execute the project tests and validate the implementation against the MVP requirements. Produce a detailed QA report based only on actual test output, source code, and test evidence.
 
-## Stop, Triage, and Rerun After Test Failures (All Profiles)
+## Within-Attempt Fail-Fast and Self-Healing Continuation (All Profiles)
 
-Apply these rules to Smoke, Regression, and Full. When a test failure is confirmed, preserve its result and artifacts and do not start any later test suite. A Java FAIL skips JavaScript, coverage, and browser tests; a JavaScript FAIL skips coverage and browser tests; a coverage FAIL skips browser tests; and a core FAIL skips the UI suite. If Full discovery fails, do not start core or UI. Always finish result verification for started stages, cleanup of accounts and servers owned by this run, failure triage, and English reporting. Mark every later stage that did not run as `NOT RUN` with its prerequisite failure and reason. A later success must not erase an earlier FAIL or change a final FAIL to PASS.
+### UI design reference (choices 1-6)
 
-- After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID` and artifact directory. Report the initial failure and the post-fix run as separate attempts. If the main application source is defective, do not modify `src/main/**` or start later tests; report reproduction steps, cause, impact, and recommended fix, then clean up and stop.
-- Set `failFast = true` for Java Gradle tests in the shared init script. Run Playwright with `--retries=0 --max-failures=1` so no case starts after the first failure. Treat the JavaScript suite as one Node test run. If its exit code is nonzero or TAP output is incomplete, set the stop-after-failure flag immediately and do not start coverage or later suites. Do not retry automatically.
+Use the images and PDF files in the repository-root `design/` directory as the design reference for every UI change and visual QA judgment in all six profiles. Before changing UI, inspect the reference for the corresponding page, state, and viewport. Match its layout, colors, typography, spacing, and component appearance; preserve existing behavior where the reference does not specify it. Record the referenced image paths and PDF paths/page numbers in the Korean report. If a matching reference is unavailable or references conflict, ask the user before choosing a design.
+
+When an existing UI assertion conflicts with these references, compare the reference, actual server-rendered page, and test code to distinguish an application defect from an outdated visual expectation. Do not change UI merely to satisfy an outdated expectation. Correct a visual expectation only with confirmed reference evidence and preserve functional assertions, required cases, timing, scope, and video gates. Choices 1-3 retain their existing application-source repair restrictions; choices 4-6 must apply this reference policy to every authorized UI repair. Profile metadata `uiDesignReferenceDirectory` and `uiDesignReferenceFormats` records the same reference for every profile.
+
+Apply these rules to all six profiles. Fail-fast applies within one attempt: when a test failure is confirmed, preserve its result and artifacts and do not start any later suite in that attempt. A Java FAIL skips JavaScript, coverage, and browser tests; a JavaScript FAIL skips coverage and browser tests; a coverage FAIL skips browser tests; and a core FAIL skips the UI suite. If Full discovery fails, do not start core or UI. Always finish result verification for started stages, cleanup of accounts and servers owned by this run, failure triage, and Korean reporting. Mark every later stage that did not run as `NOT RUN` with its prerequisite failure and reason. A later success must not erase an earlier attempt's FAIL. Choices 4-6 continue the overall failure-driven session after cleanup and reporting: diagnose, repair, run focused verification, then start a fresh complete profile attempt. Continue after failures until a complete selected-profile PASS or exhaustion of the single shared repair pool (10/14/22 repairs for choices 4/5/6). Do not end that session only because the cause is initially unknown, focused verification failed, the same signature returned, or progress is not immediate; continue diagnosis and use each remaining repair for a confirmed minimal correction. Genuine environment/prerequisite or cleanup blocks remain BLOCKED and cannot be counted as application repairs.
+
+- After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. If the test code or QA script is defective, make only the confirmed minimal fix, then rerun the entire selected profile with a new `E2E_RUN_ID` and artifact directory. Report the initial failure and the post-fix run as separate attempts. For standard profiles 1-3: If the main application source is defective, do not modify `src/main/**` or start later tests; report reproduction steps, cause, impact, and recommended fix, then clean up and stop. For self-healing profiles 4-6, finish this attempt's cleanup and report, then follow [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md). Whether the cause is application, test, or QA-script code, continue that diagnosis/repair cycle after each failure until the full profile passes or its global repair pool is exhausted.
+- Set `failFast = true` for Java Gradle tests in the shared init script. Run Playwright with `--retries=0 --max-failures=1` so no case starts after the first failure. Treat the JavaScript suite as one Node test run. If its exit code is nonzero or TAP output is incomplete, set the stop-after-failure flag immediately and do not start coverage or later suites. Do not retry inside a failed attempt. A self-healing profile may start a new complete attempt only after cleanup, diagnosis, an allowed repair, and focused verification.
 - Check `$qaStopAfterTestFailure` at every later test-stage entry point. If it is true, do not run that stage's command and record `NOT RUN`. Do not misclassify environment `BLOCKED` states caused by DB, permissions, or services as test failures. Following existing environment prerequisites and permission boundaries, mark only affected dependent stages `BLOCKED`/`NOT RUN`; independent diagnostics may continue when safe.
 - Record preflight, suite, cleanup, and reporting errors at their respective boundaries. On failure, proceed to cleanup and reporting rather than later tests. Keep the shared server lifecycle `finally` block. Save native exit codes immediately after invocation and restore the error policy in `finally`.
 - Record each stage's start/end time, profile/run ID, commands with secrets removed, actual exit code, PASS/FAIL/BLOCKED/NOT RUN status, exception type/message/stack/file/line, assertion expected/actual values, exact failed case ID, and reasons dependent stages did not run. Keep stage logs in separate files (`java-tests.log`, `javascript-tests.tap`, `playwright-core.log`, `playwright-ui.log`, etc.) and preserve both stdout and stderr. Never log passwords, tokens, authorization headers, cookies, or secret environment variables.
 - Store stage results in the run-specific `qa-stage-results.json` and append failure details to `qa-failures.json`. Include the fields above and paths to related JUnit XML, Gradle HTML, Playwright results.json, traces, screenshots, WebM, and validation JSON. Record why an artifact was not created; do not substitute a fake path or success result. Update results during execution so completed stages remain recorded if the run is interrupted.
-- Record each cleanup independently so account-cleanup failure cannot prevent server cleanup, and server-cleanup failure cannot prevent the final English report. Clean up only accounts and processes identified as belonging to this run. Distinguish the first failure, cause classification, whether a fix/rerun occurred, and why later stages did not run. Preserve FAIL/BLOCKED according to the existing aggregation rules.
-- Selected metadata may be absent from blocked or incomplete artifacts. Use `Get-QAOptionalField` or an equivalent null-safe accessor, and preserve available evidence such as file size, headers, and any parsed manifest fields. Missing fields while summarizing failure evidence must not stop stage recording, cleanup, or final English report generation.
+- Record each cleanup independently so account-cleanup failure cannot prevent server cleanup, and server-cleanup failure cannot prevent the final Korean report. Clean up only accounts and processes identified as belonging to this run. Distinguish the first failure, cause classification, whether a fix/rerun occurred, and why later stages did not run. Preserve FAIL/BLOCKED according to the existing aggregation rules.
+- Selected metadata may be absent from blocked or incomplete artifacts. Use `Get-QAOptionalField` or an equivalent null-safe accessor, and preserve available evidence such as file size, headers, and any parsed manifest fields. Missing fields while summarizing failure evidence must not stop stage recording, cleanup, or final Korean report generation.
 
-These failure-stop rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, browser-page-only recording policy, and post-failure cleanup/reporting flow. This is a change to execution guidance, not a request to run QA.
+For choices 4-6, every source, test, or QA-script repair must follow the dedicated self-healing decision and consume the same global pool: 10 repairs for choice 4, 14 for choice 5, and 22 for choice 6. `INVESTIGATE` continues diagnosis without consuming a repair; it is not a terminal failure. Do not stop a failure-driven session before the selected pool is exhausted, except when the complete profile passes or a genuine external prerequisite/cleanup block prevents safe continuation.
+
+These within-attempt fail-fast rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, browser-page-only recording policy, and post-failure cleanup/reporting flow. This is a change to execution guidance, not a request to run QA.
 
 ## Run Configuration
 
 Change only the values in this section before each run. Keep the rest of this document unchanged so that it can be reused for future QA runs.
 
 ```powershell
-$requiredProjectFiles = @('gradlew.bat', 'build.gradle', 'src/main/resources/application.properties')
+$qaWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+if (-not $qaWindows -and -not (Test-Path -LiteralPath '/proc/self/stat')) { throw 'Only Windows and Linux are supported.' }
+$qaGradleWrapperName = if ($qaWindows) { 'gradlew.bat' } else { 'gradlew' }
+$qaNpmCommand = if ($qaWindows) { 'npm.cmd' } else { 'npm' }
+$requiredProjectFiles = @($qaGradleWrapperName, 'build.gradle', 'src/main/resources/application.properties')
 $projectPath = (Resolve-Path -LiteralPath '.').Path
 while ($projectPath) {
     $missingProjectFiles = @(
@@ -50,18 +62,21 @@ if (-not $projectPath) {
 }
 Set-Location -LiteralPath $projectPath
 $qaProfileConfigPath = Join-Path $projectPath 'test/e2e/qa-profiles.json'
-$qaProfileConfiguration = Get-Content -LiteralPath $qaProfileConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+$qaProfileConfiguration = Get-Content -LiteralPath $qaProfileConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
 $profileDefaults = $qaProfileConfiguration.profiles
+$repairsPerCoverageGroupForPoolSizing = [int]$qaProfileConfiguration.repairsPerCoverageGroupForPoolSizing
 $profileNames = @($qaProfileConfiguration.selectionOrder)
+$expectedProfileNames = @('smoke', 'regression', 'full', 'smoke-self-healing', 'regression-self-healing', 'full-self-healing')
 $missingProfileNames = @($profileNames | Where-Object { $null -eq $profileDefaults.PSObject.Properties[$_] })
-if ($profileNames.Count -ne 3 -or @($profileNames | Select-Object -Unique).Count -ne 3 -or
-    @($profileNames | Where-Object { $_ -notin @('smoke', 'regression', 'full') }).Count -gt 0 -or
+if (($profileNames -join ',') -ne ($expectedProfileNames -join ',') -or $profileNames.Count -ne 6 -or @($profileNames | Select-Object -Unique).Count -ne 6 -or
+    @($profileNames | Where-Object { $_ -notin @('smoke', 'regression', 'full', 'smoke-self-healing', 'regression-self-healing', 'full-self-healing') }).Count -gt 0 -or
     $missingProfileNames.Count -gt 0) {
-    throw "QA profile configuration must define smoke, regression, and full: $qaProfileConfigPath"
+    throw "QA profile configuration must define all six standard and self-healing profiles: $qaProfileConfigPath"
 }
 $e2eEnabled = $true
 $e2eProfile = $null
 $e2eRunId = $null
+$qaSelfHealingOutputDate = $null
 $playerCounts = $null
 $uiCapacity = $null
 $roomLayoutMode = $null
@@ -108,7 +123,7 @@ $qaPartialScope = $false
 ### Interactive profile selection (required for every request that omits a profile)
 
 Leave `$e2eProfile = $null` to make the QA run ask for a profile before any test,
-build, or server command is started. A valid `1`, `2`, or `3` selection proceeds
+build, or server command is started. A valid `1` through `6` selection proceeds
 after the scope and estimate are printed; there is no second `Y` confirmation.
 Run the configuration block and this selection block in the same PowerShell session.
 
@@ -137,19 +152,48 @@ if ([string]::IsNullOrWhiteSpace($e2eProfile)) {
         Write-Host "                    Estimated time: $($profile.estimatedTime)."
     }
     Write-Host ''
-    Write-Host 'No profile is selected by default. Enter 1, 2, or 3.' -ForegroundColor Yellow
+    Write-Host 'No profile is selected by default. Enter 1, 2, 3, 4, 5, or 6.' -ForegroundColor Yellow
 
     do {
-        $profileChoice = (Read-Host 'Enter 1, 2, or 3').Trim()
+        $profileChoice = (Read-Host 'Enter 1, 2, 3, 4, 5, or 6').Trim()
     } while ($profileChoice -notmatch '^\d+$' -or [int]$profileChoice -lt 1 -or [int]$profileChoice -gt $profileNames.Count)
 
     $e2eProfile = $profileNames[[int]$profileChoice - 1]
 }
 
 if ($profileNames -notcontains $e2eProfile) {
-    throw "Unsupported QA profile: $e2eProfile. Use smoke, regression, or full."
+    throw "Unsupported QA profile: $e2eProfile. Use a configured standard or self-healing profile."
 }
 $selectedProfileDefaults = $profileDefaults.PSObject.Properties[$e2eProfile].Value
+$qaBaseProfile = [string]$selectedProfileDefaults.baseProfile
+$selfHealingEnabled = [bool]$selectedProfileDefaults.selfHealing
+$maxSourceRepairAttempts = [int]$selectedProfileDefaults.maxRepairAttempts
+$expectedRepairAttempts = @{
+    'smoke-self-healing' = 10
+    'regression-self-healing' = 14
+    'full-self-healing' = 22
+}
+$applicationSourceModificationAllowed = $selfHealingEnabled
+if ($qaBaseProfile -notin @('smoke', 'regression', 'full') -or $repairsPerCoverageGroupForPoolSizing -ne 2 -or
+    ($selfHealingEnabled -and $maxSourceRepairAttempts -ne [int]$expectedRepairAttempts[$e2eProfile]) -or
+    (-not $selfHealingEnabled -and $maxSourceRepairAttempts -ne 0)) {
+    throw 'Invalid QA base profile or self-healing repair budget. No preflight has started.'
+}
+$qaBaseDefaults = $profileDefaults.PSObject.Properties[$qaBaseProfile].Value
+if ($null -eq $qaBaseDefaults -or [bool]$qaBaseDefaults.selfHealing -or
+    $qaBaseProfile -ne ($e2eProfile -replace '-self-healing$', '') -or
+    $selfHealingEnabled -ne $e2eProfile.EndsWith('-self-healing')) {
+    throw 'Invalid QA base-profile mapping or self-healing policy. No preflight has started.'
+}
+$scopeKeys = @(@($qaBaseDefaults.PSObject.Properties.Name) + @($selectedProfileDefaults.PSObject.Properties.Name) | Select-Object -Unique)
+if ($selfHealingEnabled) {
+    foreach ($scopeKey in $scopeKeys) {
+        if ($scopeKey -in @('displayName', 'estimatedTime', 'selfHealing', 'maxRepairAttempts')) { continue }
+        $baseValue = $qaBaseDefaults.PSObject.Properties[$scopeKey].Value | ConvertTo-Json -Compress
+        $selectedValue = $selectedProfileDefaults.PSObject.Properties[$scopeKey].Value | ConvertTo-Json -Compress
+        if ($baseValue -ne $selectedValue) { throw "Self-healing scope differs from its base: $scopeKey" }
+    }
+}
 
 if ([string]::IsNullOrWhiteSpace($playerCounts)) {
     $playerCounts = $selectedProfileDefaults.playerCounts -join ','
@@ -159,6 +203,13 @@ if ($null -eq $uiCapacity) {
 }
 $phaseProfile = $selectedProfileDefaults.phaseProfile
 $roomLayoutMode = $selectedProfileDefaults.roomLayoutMode
+
+# Keep $phaseProfile as a PowerShell value during preflight and unit tests. Do not
+# set $env:MAFIAGAME_PHASE_PROFILE before the Java suite: GamePhase.durationSeconds()
+# uses that process environment variable to shorten phase durations, while Java
+# duration tests expect production values. Export it only for the fresh application
+# launcher, then restore the parent process environment immediately after
+# Start-Process returns; the child keeps the values inherited at launch.
 
 if ($roomLayoutMode -ne 'centered') {
     throw "Unsupported room layout mode: $roomLayoutMode. The current UI requires centered. No DB check or test has started."
@@ -202,7 +253,7 @@ if ($e2eEnabled) {
     }
     $playerCounts = $configuredPlayerCounts -join ','
     $fullPlayerCounts = $profileDefaults.PSObject.Properties['full'].Value.playerCounts -join ','
-    if ($e2eProfile -eq 'full' -and $playerCounts -ne $fullPlayerCounts) {
+    if ($qaBaseProfile -eq 'full' -and $playerCounts -ne $fullPlayerCounts) {
         throw "A complete Full QA run requires PLAYER_COUNTS=$fullPlayerCounts; current value is $playerCounts. No DB check or test has started."
     }
     if ([string]$uiCapacity -notmatch '^[4-8]$') {
@@ -211,7 +262,7 @@ if ($e2eEnabled) {
     $uiCapacity = [int]$uiCapacity
 }
 
-Write-Host "Selected QA profile: $e2eProfile" -ForegroundColor Green
+Write-Host "Selected QA profile: $e2eProfile; base: $qaBaseProfile; self-healing: $selfHealingEnabled; maximum repairs: $maxSourceRepairAttempts" -ForegroundColor Green
 Write-Host "Player counts: $playerCounts; UI capacity: $uiCapacity; server phase profile: $phaseProfile; room layout: $roomLayoutMode; E2E run ID: $e2eRunId"
 $uiScopeLabel = if ($selectedProfileDefaults.runChatScroll) { 'chat-scroll + room UI' } else { 'room UI' }
 $extensionScopeLabel = if ($selectedProfileDefaults.runExtendedScenarios) { 'enabled extensions' } else { 'no extensions' }
@@ -222,7 +273,7 @@ Configuration rules:
 
 - Set `$e2eEnabled` to `$true` or `$false` before execution.
 - If `$e2eEnabled = $false`, skip all Playwright commands and report E2E as `NOT RUN`.
-- `$e2eProfile` is `smoke`, `regression`, or `full`. Leaving it blank invokes the blocking selection prompt above.
+- `$e2eProfile` is one of the six names in `selectionOrder`. Choices 1-3 are `smoke`, `regression`, and `full`; choices 4-6 are `smoke-self-healing`, `regression-self-healing`, and `full-self-healing`. Leaving it blank invokes the blocking selection prompt above.
 - The Playwright configuration also rejects a missing `E2E_PROFILE`; running Playwright directly is not a way to skip profile selection.
 - Reset `$e2eProfile` to `$null` for every new QA request unless the user explicitly named the profile in that request; never carry a profile forward from an earlier QA run.
 - A previous PASS, FAIL, BLOCKED, or cancelled QA result does not satisfy profile selection for the next request.
@@ -260,6 +311,9 @@ JSON is the source for defaults and timing; this table summarizes each profile's
 | Smoke | Configured core player counts | Room layout; chat-scroll is excluded even if `--list` registers it | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
 | Regression | Configured core player counts | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
 | Full | Configured core player counts and enabled extensions | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration; complete Full requires the configured scope |
+| Smoke + Self Healing | Exactly the Smoke core scope (choice 4) | Exactly the Smoke UI scope | Smoke evidence; one shared pool of up to 10 confirmed minimal repairs |
+| Regression + Self Healing | Exactly the Regression core scope (choice 5) | Exactly the Regression UI scope | Regression evidence; one shared pool of up to 14 confirmed minimal repairs |
+| Full + Self Healing | Exactly the Full core scope and enabled extensions (choice 6) | Exactly the Full UI scope | Full evidence and discovery; one shared pool of up to 22 confirmed minimal repairs |
 
 The exact player counts, capacities, timing, and evidence flags are read from
 `test/e2e/qa-profiles.json`. Required browser-case counts are calculated from the
@@ -277,7 +331,7 @@ MVP 41. Validate WebM EBML, browser metadata, decoded frames, and capture durati
 Console-only stages are retained as logs. Save evidence under the fixed date/run ID;
 never overwrite earlier evidence or expose credentials/tokens.
 Record and classify each failed command under the shared fail-fast policy. A test failure skips later test suites; cleanup and reporting still run.
-`$applicationSourceModificationAllowed` stays `$false`.
+`$applicationSourceModificationAllowed` is `$false` for choices 1-3 and `$true` for choices 4-6. The flag permits only the confirmed repairs defined in [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md); it never authorizes edits for environment or missing-evidence blocks. Profile selection is sufficient authorization for this bounded repair workflow.
 
 #### Permission boundary handling
 
@@ -325,7 +379,7 @@ installation failure or a missing post-install executable is BLOCKED. If the exe
 context cannot access its cache, use the permitted-context retry procedure; never
 substitute a machine-display recorder.
 
-Use Windows PowerShell 5.1 or newer for the common configuration, tests, cleanup,
+Use Windows PowerShell 5.1 or newer on Windows and PowerShell 7 or newer on Linux for the common configuration, tests, cleanup,
 and reporting.
 Console output is retained as logs; window visibility is not a recording prerequisite.
 Keep each console/transcript log single-writer. Never append with Add-Content to the
@@ -335,8 +389,13 @@ must not replace the original stage exception or skip cleanup.
 If a separate process-scoped execution-policy session is needed:
 
 ```powershell
-$qaPowerShellCommand = Get-Command powershell.exe -ErrorAction Stop
-Start-Process -FilePath $qaPowerShellCommand.Source -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned') -WorkingDirectory (Get-Location).Path
+if ($qaWindows) {
+    $qaPowerShellCommand = Get-Command powershell.exe -ErrorAction Stop
+    Start-Process -FilePath $qaPowerShellCommand.Source -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned') -WorkingDirectory (Get-Location).Path
+} else {
+    $qaPowerShellCommand = Get-Command pwsh -ErrorAction Stop
+    Start-Process -FilePath $qaPowerShellCommand.Source -ArgumentList @('-NoProfile') -WorkingDirectory (Get-Location).Path
+}
 ```
 
 `RemoteSigned` applies only to that process. Do not change persistent execution
@@ -359,7 +418,13 @@ video paths before Initial Inspection and 0. Environment Preflight:
 
 ```powershell
 $env:E2E_RUN_ID = $e2eRunId
-$testOutputDate = Get-Date -Format 'yyyy-MM-dd'
+$testOutputDate = if ($selfHealingEnabled -and -not [string]::IsNullOrWhiteSpace($qaSelfHealingOutputDate)) {
+    $qaSelfHealingOutputDate
+} else { Get-Date -Format 'yyyy-MM-dd' }
+try {
+    [void][DateTime]::ParseExact($testOutputDate, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+} catch { throw 'Invalid fixed QA output date. No preflight has started.' }
+if ($selfHealingEnabled) { $qaSelfHealingOutputDate = $testOutputDate }
 $env:E2E_OUTPUT_DATE = $testOutputDate
 $testOutputDateRoot = Join-Path $projectPath (Join-Path 'output\test_output' $testOutputDate)
 $qaRunnerWorkspacePath = Join-Path $testOutputDateRoot ('qa-runner-' + $env:E2E_RUN_ID)
@@ -417,7 +482,7 @@ verdict `FAIL`. Continue account/server cleanup and report generation.
 - E2E test execution: use `$e2eEnabled` from the run configuration.
 - E2E player counts: use `$playerCounts` from the run configuration.
 - Test code and QA script modification: use `$testCodeModificationAllowed`; only edit after evidence identifies a defect in the test or QA harness.
-- Main application source modification: `$applicationSourceModificationAllowed` remains `$false` throughout QA. If evidence identifies an application defect, stop later test suites, complete cleanup, and write the root-cause report. Implementing an application fix requires a separate user request.
+- Main application source modification: `$applicationSourceModificationAllowed` is `$false` for standard choices 1-3; report confirmed application defects and stop. Choices 4-6 permit minimal confirmed source repairs only after the failed attempt's cleanup and report, followed by focused verification and a fresh complete attempt through [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md). Continue this loop after every failure while the global pool has repairs remaining; only a complete profile PASS or pool exhaustion ends it.
 - Existing users, rooms, and database data: use `$deleteExistingData` from the run configuration.
 - Test-account cleanup: use `$deleteTestAccounts` from the run configuration. This must remain `$true` for a normal QA run.
 
@@ -437,14 +502,43 @@ Inspect the following files and directories before running tests:
 
 Record the relevant project structure, test scripts, test configuration, and the MVP requirements defined in this runbook's Section 4.
 
+### Executable UI reference comparison (choices 1-6)
+
+All six UI suites use `scripts/qa/ui-design-contract.json` and `test/e2e/ui-design-checks.js`. The reviewed mappings currently cover the desktop room shell in `design/page-08.png` (waiting) and `design/page-09.png` (playing). The playing mapping checks only the shared daytime shell during role assignment; it does not claim to compare the role modal or the nomination phase depicted in the reference. Existing gameplay, modal, accessibility, mobile, timing, and video assertions remain independent.
+
+Run reference readiness after the common preflight and before browser startup. This command inventories images and PDFs, verifies reviewed PNG dimensions and SHA-256 hashes, and writes an exclusive artifact. Readiness PASS does not mean live UI PASS. A missing/changed reference is BLOCKED; preserve the report, mark dependent browser comparison NOT RUN, and review the supplied design before updating its mapping. Never generate or approve a reference from the current application screenshot.
+
+The shared preflight block below executes the reference readiness gate after native-video readiness.
+
+
+
+Include `UI design references = $uiDesignReferenceStatus` in required evidence for enabled E2E, and record its reason in the final verdict/report. Execute this gate inside the shared try/finally flow. Do not classify missing references as application defects or change application source to remove a reference block. Java/JavaScript checks with independent prerequisites may still run.
+
+The room UI case captures the real page at waiting/ready and started daytime shell states using the fixed desktop layout. It decodes the referenced PNGs in the browser, samples reviewed flat-color points, measures effective page/participant/chat/ready-card colors and normalized left-column share, and writes `design-*-actual.png`, `design-*-comparison.json`, `ui-design-comparison.json`, and Korean `UI_DESIGN_REPORT.md` under `room-layout-test-<capacity>-<run-id>/`. The room uses a fixed reference ratio; dynamic resizing and persistence are removed. The existing functional scenario finishes before its final design assertion, preserving required behavior checks while making confirmed design drift fail the UI case.
+
+Keep the channel selector visible in every room state, including when only the public channel is available. This explicit user requirement takes precedence over the selector's absence in the reference images. Preserve the existing role, life-state, and phase permissions for available channel options. All six profiles verify three visible composer controls.
+
+RGB channel tolerance is 2 for PDF raster rounding (observed ready-card difference: 1). Column-share tolerance is 0.035, accommodating PDF/browser scale without accepting the current roughly half-width layout as the reference's approximately 69% left column. These are reviewed fixed tolerances; do not inflate them to pass a failing current page. Dynamic titles, nicknames, role assignments, chat content, timers and participant counts are excluded from these static landmark checks. This is a scoped design comparison, not full-page pixel equality, typography validation, or coverage of every design page. Night, mobile, other pages, and unmapped PDFs are NOT RUN for reference comparison; retain their existing functional assertions.
+
+When a PDF is added, render the relevant page to a PNG, inspect its matching page/state/viewport against the real server, and explicitly register the PNG hash, page number, sample points and measured bounds in the contract. Inventorying a PDF alone is not a comparison PASS. Preserve reference and live screenshot paths, expected/actual values, tolerances, hashes, viewport, and difference classification in the Korean report. Distinguish source UI drift from obsolete functional/visual test expectations; this test-maintenance request alone does not authorize application redesign.
+
 ## 0. Environment Preflight
 
-Run this gate after profile selection and before any Java, JavaScript, or Playwright command. It verifies an authenticated, read-only query against the same datasource endpoint Spring will use; a port-only probe is insufficient.
+### Development environment inspection (Windows and Linux)
+
+Before inspecting scripts or starting verification, run `node scripts/qa/inspect-environment.mjs`. This read-only command detects the operating system, selected tool paths and versions, platform wrapper/launcher, PowerShell version, local dependencies, and database-client availability. It performs no SQL, browser download, test, build, or server startup. For a selected QA run, save its JSON to `$testResultPath/development-environment.json` with exclusive creation. Exit code `2` indicates missing full-QA prerequisites, not a test assertion failure; inspect `unitTests` and `fullQa` separately. Never claim this tool-availability check proves database access, native-video validity, or test success.
+
+Windows uses `npm.cmd`, `gradlew.bat`, `cmd.exe`, PowerShell 5.1+, and CIM process ownership. Linux uses `npm`, `bash gradlew`, PowerShell 7+, and `/proc` process/socket ownership. All six profiles use the same dynamic selection. Use `QA_JAVA_HOME`, `JDK17_HOME`, or `JAVA_HOME` to select the Gradle launcher JVM. Preflight accepts a supported JDK 17+ launcher; it does not require that launcher to be exactly JDK 17. The project Java 17 toolchain is resolved by Gradle from `build.gradle` and the automatic-discovery settings in `gradle.properties` when the Java stage runs. If an explicit Java selector is set, use that JDK for child commands and restore the previous environment afterward. Timeout thread dumps use the retained selected Java home. `QA_POWERSHELL_PATH` and `QA_MARIADB_CLIENT_PATH` may select existing compatible tools. Missing tools are BLOCKED; this inspection never installs them or changes system services.
+
+The configuration block derives `$qaWindows`, `$qaNpmCommand`, and `$qaGradleWrapperName`; the common module supplies `Get-QAGradleLaunch`, `Get-QAProcessInventory`, and `Get-QAListeningProcessIds`. Use those helpers for startup and cleanup. Apply Windows execution-policy and `taskkill.exe` branches only on Windows. On Linux, stop only processes whose PID, parent ancestry, and start time match this run; an occupied port with unobservable ownership still prevents startup.
+
+Run the read-only development-environment inspection below first, then this gate after profile selection and before any Java, JavaScript, or Playwright command. It verifies an authenticated, read-only query against the same datasource endpoint Spring will use; a port-only probe is insufficient.
 
 ```powershell
 Write-Host '[QA_PROGRESS] 0/6 Environment preflight started.' -ForegroundColor Cyan
 
 $requiredPowerShellVersion = [version]'5.1'
+if (-not $qaWindows) { $requiredPowerShellVersion = [version]'7.0' }
 if ($PSVersionTable.PSVersion -lt $requiredPowerShellVersion) {
     throw "Windows PowerShell $requiredPowerShellVersion or newer is required; current version is $($PSVersionTable.PSVersion)."
 }
@@ -525,6 +619,18 @@ try {
     # Check the read-only process inventory before any Gradle process is started.
     # A BLOCKED result skips Java/coverage and prevents starting the server because
     # its process tree could not be safely tracked for health checks and cleanup.
+    $qaDevelopmentEnvironmentPath = Join-Path $testResultPath 'development-environment.json'
+    $savedInspectionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & node (Join-Path $projectPath 'scripts/qa/inspect-environment.mjs') $qaDevelopmentEnvironmentPath | Out-Null
+        $qaDevelopmentEnvironmentExitCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $savedInspectionPreference }
+    if ($qaDevelopmentEnvironmentExitCode -notin @(0, 2) -or -not (Test-Path -LiteralPath $qaDevelopmentEnvironmentPath)) {
+        throw 'Development environment inspection did not produce a valid report.'
+    }
+    $qaDevelopmentEnvironment = Get-Content -LiteralPath $qaDevelopmentEnvironmentPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    Write-Host "[QA_PROGRESS] Platform=$($qaDevelopmentEnvironment.platform); unit prerequisites=$($qaDevelopmentEnvironment.unitTests.status); full-QA prerequisites=$($qaDevelopmentEnvironment.fullQa.status)."
     # Independent JavaScript may continue; this remains an environment block.
     try {
         $qaRunnerProcess = Get-Process -Id $PID -ErrorAction Stop
@@ -533,7 +639,7 @@ try {
         $javaProcessTrackingPreflight = Get-QAOwnedProcessTree `
             -RootProcessId $PID `
             -RootStartedAt $qaRunnerProcess.StartTime `
-            -ExpectedRootName ($qaRunnerProcess.ProcessName + '.exe')
+            -ExpectedRootName $(if ($qaWindows) { $qaRunnerProcess.ProcessName + '.exe' } else { $qaRunnerProcess.ProcessName })
         $javaProcessTrackingPreflightStatus = [string]$javaProcessTrackingPreflight.Status
         $javaProcessTrackingPreflightReason = [string]$javaProcessTrackingPreflight.Reason
     } catch {
@@ -660,7 +766,7 @@ if ($e2eEnabled) {
         $nativeVideoBundleExitCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $savedNativePreference }
     $nativeVideoBundleResult = if (Test-Path -LiteralPath $nativeVideoBundleReportPath) {
-        Get-Content -LiteralPath $nativeVideoBundleReportPath -Raw | ConvertFrom-Json
+        Get-Content -LiteralPath $nativeVideoBundleReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
     } else { $null }
     if ($nativeVideoBundleExitCode -ne 0 -or $null -eq $nativeVideoBundleResult -or $nativeVideoBundleResult.status -ne 'PASS') {
         $qaFinalVerdict = 'BLOCKED'
@@ -673,6 +779,22 @@ if ($e2eEnabled) {
     }
     $env:PLAYWRIGHT_BROWSERS_PATH = [string]$nativeVideoBundleResult.browserCachePath
     Write-Host "[QA_PROGRESS] Playwright cache selected dynamically: $env:PLAYWRIGHT_BROWSERS_PATH; Chromium=$($nativeVideoBundleResult.browserExecutablePath)" -ForegroundColor Cyan
+}
+
+$uiDesignReferenceStatus = 'NOT RUN'
+if ($e2eEnabled) {
+    $uiDesignPreflightPath = Join-Path $testResultPath 'ui-design-preflight.json'
+    $savedDesignNativePreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & node (Join-Path $projectPath 'scripts/qa/ui-design-reference.mjs') $uiDesignPreflightPath
+        $uiDesignPreflightExitCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $savedDesignNativePreference }
+    $uiDesignReferenceStatus = if ($uiDesignPreflightExitCode -eq 0) { 'PASS' } else { 'BLOCKED' }
+    if ($uiDesignReferenceStatus -ne 'PASS') {
+        $playwrightWorkerAvailable = $false
+        $playwrightBlockReason = "UI design reference prerequisite BLOCKED; inspect $uiDesignPreflightPath."
+    }
 }
 
 $effectiveDataSourceUrl = $env:SPRING_DATASOURCE_URL
@@ -763,8 +885,8 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     throw 'Node.js is not available. Stop this QA run as BLOCKED; do not install dependencies automatically.'
 }
 
-if ($e2eEnabled -and -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
-    throw 'npm.cmd is not available. Stop the E2E portion as BLOCKED; do not install dependencies automatically.'
+if ($e2eEnabled -and -not (Get-Command $qaNpmCommand -ErrorAction SilentlyContinue)) {
+    throw 'The platform npm command is unavailable. Stop the E2E portion as BLOCKED; do not install dependencies automatically.'
 }
 
 $requiredDependencyPaths = @(
@@ -841,7 +963,7 @@ The same complete Gradle Java test suite runs for Smoke, Regression, and Full; t
 Run:
 
 ```powershell
-$env:GRADLE_USER_HOME="$projectPath\.gradle-test"
+$env:GRADLE_USER_HOME = Join-Path $projectPath '.gradle-test'
 $releaseCoverageStartedAt = (Get-Date).ToUniversalTime().ToString('o')
 $releaseCoverageDirectory = Join-Path $projectPath "output/test_output/$testOutputDate/release-coverage-$e2eRunId"
 New-Item -ItemType Directory -Force -Path $releaseCoverageDirectory | Out-Null
@@ -899,7 +1021,7 @@ If Java exits nonzero, retain its failure details and leave JavaScript, coverage
 
 Every profile runs the Java stage with the shared runner and a timeout of up to 900 seconds. The timeout may be adjusted before a run but must not be removed. The runner writes separate stdout/stderr files, `java-progress.jsonl`, and `java-stage.json` during execution, and records suite/test start and finish events with a per-run Gradle init script. Gradle stdout/stderr are retained in log files rather than printed directly to the console. The console shows startup notices, filtered suite/test start and finish markers, and a log-size heartbeat every 15 seconds. The runner checks whether the current `GRADLE_USER_HOME` or project `.gradle-test` path is writable using a per-run probe file; if not, it uses the ignored `build/qa-gradle-user-home` directory. Restore inherited environment values immediately after starting the child process. Test registration or startup alone is not a pass. Clean up only Gradle launchers, daemons, and workers tracked by PID, parent PID, and creation time; retain `BLOCKED` if process tracking permission or cleanup verification is insufficient. If a timeout interrupts the run, the actual Gradle exit code is null; do not interpret a forced-termination code as a test assertion failure.
 
-Before the Java stage, every profile performs a read-only Win32_Process tree preflight using the current PowerShell PID and process start time. Pass that PID and time to the Java runner only if preflight passes. The runner verifies that it is the same PowerShell process instance and skips a duplicate CIM preflight when they match. If preflight is `BLOCKED`, do not start Gradle; record Java and dependent coverage as `BLOCKED`/`NOT RUN`. Because the same process-tracking data is required to verify server PID and child-process ownership and to clean them up safely, do not start the server launcher either. Record server health and core/UI browser stages as `BLOCKED`/`NOT RUN`, then continue account cleanup and reporting. JavaScript may proceed as an independent stage if its own prerequisites pass. If the permission boundary is the cause, rerun the selected profile with a new ID in an authorized execution context. Do not change ACLs, services, or persistent execution policy; preserve the initial block and the authorized-context result separately.
+Before the Java stage, every profile performs a read-only platform process-tree preflight (Windows CIM or Linux /proc) using the current PowerShell PID and process start time. Pass that PID and time to the Java runner only if preflight passes. The runner verifies that it is the same PowerShell process instance and skips a duplicate CIM preflight when they match. If preflight is `BLOCKED`, do not start Gradle; record Java and dependent coverage as `BLOCKED`/`NOT RUN`. Because the same process-tracking data is required to verify server PID and child-process ownership and to clean them up safely, do not start the server launcher either. Record server health and core/UI browser stages as `BLOCKED`/`NOT RUN`, then continue account cleanup and reporting. JavaScript may proceed as an independent stage if its own prerequisites pass. If the permission boundary is the cause, rerun the selected profile with a new ID in an authorized execution context. Do not change ACLs, services, or persistent execution policy; preserve the initial block and the authorized-context result separately.
 
 Thread dumps are `NOT RUN` by default. Specify `-CollectThreadDump` only when a separate QA run permits collection with the same permissions. For a verified worker, try the project's JDK `jcmd Thread.print` for up to 10 seconds and preserve stdout/stderr. Access denied or collection failure makes the diagnostic `BLOCKED`; it is not the reason tests stopped and is not an assertion failure. Do not elevate permissions, change ACLs, firewalls, or execution policy, or rerun automatically. If the runner session itself was interrupted, do not treat its last `RUNNING` record as a completed result.
 
@@ -956,12 +1078,17 @@ if ($qaStopAfterTestFailure) {
     $savedNativePreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        npm.cmd --silent run test:js 2>&1 |
-            Tee-Object $releaseJavaScriptTapPath
+        $releaseJavaScriptOutput = @(& $qaNpmCommand --silent run test:js 2>&1)
         $javaScriptTestExitCode = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $savedNativePreference
     }
+    $releaseJavaScriptTapLines = @($releaseJavaScriptOutput | ForEach-Object { [string]$_ })
+    $releaseJavaScriptTapText = if ($releaseJavaScriptTapLines.Count -gt 0) {
+        [string]::Join([Environment]::NewLine, [string[]]$releaseJavaScriptTapLines) + [Environment]::NewLine
+    } else { '' }
+    [IO.File]::WriteAllText($releaseJavaScriptTapPath, $releaseJavaScriptTapText, [Text.UTF8Encoding]::new($false))
+    foreach ($line in $releaseJavaScriptTapLines) { Write-Host $line }
     Write-Host "[QA_PROGRESS] JavaScript test suite exited with code $javaScriptTestExitCode." -ForegroundColor Cyan
     if ($null -ne $javaScriptTestExitCode -and $javaScriptTestExitCode -ne 0) {
         $qaStopAfterTestFailure = $true
@@ -977,7 +1104,7 @@ if ($qaStopAfterTestFailure) {
 
 If JavaScript exits nonzero, retain its failure details and leave coverage, server startup, discovery, and browser suites as `NOT RUN` for this attempt.
 
-The `package.json` `test:js` script is the single source for the JavaScript test set used by all three QA profiles. It includes case-result, dated-output, and current Playwright page-video recorder regressions. The Java and JavaScript optimization and worker-probe regression checks are common gates in Smoke, Regression, and Full; only the Playwright scope and phase timing differ by profile.
+The `package.json` `test:js` script is the single source for the JavaScript test set used by all six QA profiles. It includes case-result, dated-output, current Playwright page-video recorder, and self-healing policy regressions. The Java and JavaScript optimization and worker-probe regression checks are common gates in Smoke, Regression, Full, and their self-healing variants; only the Playwright scope and phase timing differ by base profile.
 `--test-isolation=none` keeps the Node test runner in one process, which is required
 in restricted Windows environments where the default per-file child-process spawn can
 return `EPERM`. Do not run `npm install` or download test browsers as part of QA. The sole automatic-install exception is the missing Playwright native recording bundle and its required companions through the common preflight helper.
@@ -1161,7 +1288,7 @@ response, child exit code, timeout/spawn classification, launcher/worker PID
 ownership, and cleanup status.
 
 Keep the entire shared server lifecycle inside the same conditional branch for all
-three game profiles. The preflight must run before section 1, and its branch must be
+six profiles. The preflight must run before section 1, and its branch must be
 checked before the `Start-Process` block in section 3.1.
 
 ### 3.1 Prepare the Test Environment
@@ -1174,22 +1301,7 @@ if (-not $env:E2E_RUN_ID -or -not (Test-Path -LiteralPath $testResultPath)) {
     throw 'QA run id/output directory was not initialized before preflight.'
 }
 
-function Get-QAListeningProcessIds {
-    param([Parameter(Mandatory)][int]$Port)
-
-    $netstatOutput = & netstat.exe -ano -p tcp
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not inspect TCP listeners for QA port $Port."
-    }
-
-    $portPattern = '^\s*TCP\s+\S+:' + [regex]::Escape([string]$Port) + '\s+\S+\s+LISTENING\s+(\d+)\s*$'
-    $processIds = foreach ($line in $netstatOutput) {
-        if ($line -match $portPattern) {
-            [int]$Matches[1]
-        }
-    }
-    @($processIds | Sort-Object -Unique)
-}
+# The imported common helper uses Windows listeners or Linux /proc socket ownership.
 
 $existingServerProcessIds = @(Get-QAListeningProcessIds -Port $serverPort)
 
@@ -1253,7 +1365,7 @@ function Write-QAServerStartupDiagnostic {
     $tree = Get-QAOwnedProcessTree `
         -RootProcessId $appProcess.Id `
         -RootStartedAt $launcherStartTime `
-        -ExpectedRootName ([IO.Path]::GetFileName($env:ComSpec))
+        -ExpectedRootName $qaServerLaunch.ExpectedRootName
     if ($tree.Status -eq 'PASS') {
         $script:qaServerProcessTreeObserved = $true
         foreach ($process in $tree.Processes) {
@@ -1373,36 +1485,45 @@ if ($qaStopAfterTestFailure) {
     if ($existingServerProcessIds.Count -gt 0) {
         throw "QA port $serverPort is already in use by PID(s) $($existingServerProcessIds -join ', '). Choose an unused serverPort and matching baseUrl."
     }
-    $env:GRADLE_USER_HOME = "$projectPath\.gradle-test"
-    $env:SERVER_PORT = "$serverPort"
-    $env:E2E_PROFILE = $e2eProfile
-    $env:MAFIAGAME_PHASE_PROFILE = $phaseProfile
-    $env:ROOM_LAYOUT_MODE = $roomLayoutMode
-
     $qaJavaTempPath = Join-Path $testResultPath 'java-tmp'
     New-Item -ItemType Directory -Path $qaJavaTempPath -Force | Out-Null
     $qaJavaTempPath = (Resolve-Path -LiteralPath $qaJavaTempPath).Path
+    $previousGradleUserHome = $env:GRADLE_USER_HOME
+    $previousServerPort = $env:SERVER_PORT
+    $previousServerProfile = $env:E2E_PROFILE
+    $previousPhaseProfile = $env:MAFIAGAME_PHASE_PROFILE
+    $previousRoomLayoutMode = $env:ROOM_LAYOUT_MODE
     $previousTemp = $env:TEMP
     $previousTmp = $env:TMP
+    $previousServerJavaHome = $env:JAVA_HOME
     try {
+        $env:GRADLE_USER_HOME = Join-Path $projectPath '.gradle-test'
+        $env:SERVER_PORT = "$serverPort"
+        $env:E2E_PROFILE = $e2eProfile
+        $env:MAFIAGAME_PHASE_PROFILE = $phaseProfile
+        $env:ROOM_LAYOUT_MODE = $roomLayoutMode
+        if ($env:QA_JAVA_HOME) { $env:JAVA_HOME = $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JAVA_HOME = $env:JDK17_HOME }
         # Spring Boot checks ownership of its temp directory. Isolate it from a shared
         # Windows TEMP folder that may have been created by another account.
         $env:TEMP = $qaJavaTempPath
         $env:TMP = $qaJavaTempPath
         $serverLaunchTime = Get-Date
-        $appProcess = Start-Process `
-            -FilePath 'cmd.exe' `
-            -ArgumentList '/c .\gradlew.bat bootRun --no-daemon' `
-            -WorkingDirectory $projectPath `
-            -WindowStyle Hidden `
+        $qaServerLaunch = Get-QAGradleLaunch -ProjectPath $projectPath -GradleArguments @('bootRun', '--no-daemon')
+        $qaServerStartOptions = $qaServerLaunch.StartOptions
+        $appProcess = Start-Process @qaServerStartOptions `
             -RedirectStandardOutput $startupStdoutPath `
-            -RedirectStandardError $startupStderrPath `
-            -PassThru
+            -RedirectStandardError $startupStderrPath
         $startedServer = $true
         $serverStartupGateStatus = 'STARTED'
         $launcherStartTime = $appProcess.StartTime
     }
     finally {
+        if ($null -eq $previousGradleUserHome) { Remove-Item Env:GRADLE_USER_HOME -ErrorAction SilentlyContinue } else { $env:GRADLE_USER_HOME = $previousGradleUserHome }
+        if ($null -eq $previousServerPort) { Remove-Item Env:SERVER_PORT -ErrorAction SilentlyContinue } else { $env:SERVER_PORT = $previousServerPort }
+        if ($null -eq $previousServerProfile) { Remove-Item Env:E2E_PROFILE -ErrorAction SilentlyContinue } else { $env:E2E_PROFILE = $previousServerProfile }
+        if ($null -eq $previousPhaseProfile) { Remove-Item Env:MAFIAGAME_PHASE_PROFILE -ErrorAction SilentlyContinue } else { $env:MAFIAGAME_PHASE_PROFILE = $previousPhaseProfile }
+        if ($null -eq $previousRoomLayoutMode) { Remove-Item Env:ROOM_LAYOUT_MODE -ErrorAction SilentlyContinue } else { $env:ROOM_LAYOUT_MODE = $previousRoomLayoutMode }
+        if ($null -eq $previousServerJavaHome) { Remove-Item Env:JAVA_HOME -ErrorAction SilentlyContinue } else { $env:JAVA_HOME = $previousServerJavaHome }
         if ($null -eq $previousTemp) { Remove-Item Env:TEMP -ErrorAction SilentlyContinue } else { $env:TEMP = $previousTemp }
         if ($null -eq $previousTmp) { Remove-Item Env:TMP -ErrorAction SilentlyContinue } else { $env:TMP = $previousTmp }
     }
@@ -1536,11 +1657,11 @@ if ($qaStopAfterTestFailure) {
 } elseif ($javaProcessTrackingPreflightStatus -ne 'PASS') {
     $discoveryExitCode = $null
     Write-Host "[QA_PROGRESS] Playwright discovery NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus; server lifecycle is BLOCKED." -ForegroundColor Yellow
-} elseif ($e2eProfile -eq 'full') {
+} elseif ($qaBaseProfile -eq 'full') {
     Write-Host '[QA_PROGRESS] 3/6 Full Playwright discovery started.' -ForegroundColor Cyan
     $env:PLAYWRIGHT_OUTPUT_STAGE = 'discovery'
     $e2eList = @(
-    npm.cmd exec -- playwright test `
+    & $qaNpmCommand exec -- playwright test `
         test/e2e/mafia-mvp.spec.js `
         test/e2e/chat-scroll.spec.js `
         test/e2e/room-layout.spec.js `
@@ -1589,12 +1710,20 @@ reports without replacing the original:
 PowerShell can convert a native executable's stderr output (including a harmless
 Node.js warning) into an error record. When `$ErrorActionPreference` is `Stop`, that
 can abort this outer lifecycle before `$LASTEXITCODE` is captured and before the UI
-suite runs. For each `npm.cmd` invocation, temporarily use `Continue`, capture the
+suite runs. For each platform npm invocation, temporarily use `Continue`, capture the
 native exit code immediately, and restore the prior preference in `finally`. Judge
 the suite by its exit code and structured per-case JSON, not by stderr output or
 `--list` registration alone.
 
 ```powershell
+# Resolve the npm executable here as well so a resumed stage never invokes a null command.
+if ([string]::IsNullOrWhiteSpace([string]$qaNpmCommand)) {
+    $qaNpmCommand = if ($qaWindows) { 'npm.cmd' } else { 'npm' }
+}
+if (-not (Get-Command $qaNpmCommand -ErrorAction SilentlyContinue)) {
+    throw "The configured npm command is unavailable: $qaNpmCommand"
+}
+
 $coreLogPath = Join-Path $testResultPath 'playwright-core.log'
 $uiLogPath = Join-Path $testResultPath 'playwright-ui.log'
 if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
@@ -1605,7 +1734,7 @@ if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
     $savedNativeErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        npm.cmd run test:e2e -- --workers=$workerCount --retries=0 --max-failures=1 2>&1 |
+        & $qaNpmCommand run test:e2e -- --workers=$workerCount --retries=0 --max-failures=1 2>&1 |
             Tee-Object -FilePath $coreLogPath
         $e2eExitCode = $LASTEXITCODE
     } finally {
@@ -1622,7 +1751,7 @@ if ($e2eEnabled -and -not $qaStopAfterTestFailure -and
     $playwrightCoreResultExitCode = $LASTEXITCODE
     $coreVerifierOutput | Tee-Object -FilePath $coreResultGateLogPath
     if (Test-Path -LiteralPath $coreResultGatePath -PathType Leaf) {
-        $coreResultStatus = [string](Get-Content -LiteralPath $coreResultGatePath -Raw | ConvertFrom-Json).status
+        $coreResultStatus = [string](Get-Content -LiteralPath $coreResultGatePath -Raw -Encoding UTF8 | ConvertFrom-Json).status
     } else {
         $coreResultStatus = 'BLOCKED'
     }
@@ -1670,7 +1799,7 @@ if ($coreSuiteStarted) {
             -VideoPath (Join-Path $directory 'core-flow.webm') `
             -CoreValidationPath (Join-Path $directory 'core-video-validation.json')
     }
-    if ($e2eProfile -eq 'full') {
+    if ($qaBaseProfile -eq 'full') {
         $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $gameplayVideoDirectory 'six-to-five-threshold/six-to-five-threshold.webm')
         $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $gameplayVideoDirectory 'deadline-reconnect/deadline-reconnect.webm')
     }
@@ -1724,12 +1853,12 @@ if ($canStartUiSuite) {
     $savedNativeErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        if ($e2eProfile -eq 'smoke') {
-            npm.cmd exec -- playwright test test/e2e/room-layout.spec.js `
+        if ($qaBaseProfile -eq 'smoke') {
+            & $qaNpmCommand exec -- playwright test test/e2e/room-layout.spec.js `
                 --workers=$workerCount --retries=0 --max-failures=1 2>&1 |
                 Tee-Object -FilePath $uiLogPath
         } else {
-            npm.cmd run test:e2e:ui -- --workers=$workerCount --retries=0 --max-failures=1 2>&1 |
+            & $qaNpmCommand run test:e2e:ui -- --workers=$workerCount --retries=0 --max-failures=1 2>&1 |
                 Tee-Object -FilePath $uiLogPath
         }
         $uiE2eExitCode = $LASTEXITCODE
@@ -1747,7 +1876,7 @@ if ($canStartUiSuite) {
     $playwrightUiResultExitCode = $LASTEXITCODE
     $uiVerifierOutput | Tee-Object -FilePath $uiResultGateLogPath
     if (Test-Path -LiteralPath $uiResultGatePath -PathType Leaf) {
-        $uiResultStatus = [string](Get-Content -LiteralPath $uiResultGatePath -Raw | ConvertFrom-Json).status
+        $uiResultStatus = [string](Get-Content -LiteralPath $uiResultGatePath -Raw -Encoding UTF8 | ConvertFrom-Json).status
     } else {
         $uiResultStatus = 'BLOCKED'
     }
@@ -1776,7 +1905,7 @@ if ($canStartUiSuite) {
 # Required UI video is checked with the same native companion contract after execution.
 if ($canStartUiSuite) {
     $requiredUiVideoEvidence = @(Get-QANativeVideoEvidence -VideoPath (Join-Path $projectPath "output/test_output/$testOutputDate/room-layout-test-$uiCapacity-$e2eRunId/room-layout-transition.webm"))
-    if ($e2eProfile -ne 'smoke') {
+    if ($qaBaseProfile -ne 'smoke') {
         $requiredUiVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $projectPath "output/test_output/$testOutputDate/chat-scroll-test-$e2eRunId/chat-scroll.webm")
     }
     $uiVideoGateJson = ConvertTo-Json -InputObject $requiredUiVideoEvidence -Depth 12
@@ -1834,7 +1963,7 @@ Verify:
 - Unique account creation
 - Unique room creation
 - The host-only room settings button follows help; the removed friend-invite control is absent, and non-host browsers do not render room settings
-- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the waiting ready summary and per-player badges, that the host has no alive label before game start, and that game start shows the alive summary and `방장 · 생존`. Before start and during role assignment, the separate game-action panel remains hidden; the private role modal carries the focused `당신의 직업` reveal, confirmation control, and Mafia-only teammate details without a warning alert card. Verify the chat composer footer/control heights and equal input/send font sizes at desktop and 390px, plus the chat header/context and read-only role-assignment notice, desktop columns' matching top and bottom edges, and the resizable divider. At 390px, verify chat appears above the participant column, the nickname has the expanded first-row width, the life-status badge shares a row with the role memo only on mobile, and the page has no horizontal overflow. Regression and Full save waiting and in-game mobile screenshots.
+- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the waiting ready summary and per-player badges, that the host has no alive label before game start, and that game start shows the alive summary and `방장 · 생존`. Before start and during role assignment, the separate game-action panel remains hidden; the private role modal carries the focused `당신의 직업` reveal, confirmation control, and Mafia-only teammate details without a warning alert card. Verify the chat composer footer/control heights and equal input/send font sizes at desktop and 390px, plus the chat header/context and read-only role-assignment notice, desktop columns' matching top and bottom edges, and the fixed design column proportions. At 390px, verify chat appears above the participant column, the nickname has the expanded first-row width, the life-status badge shares a row with the role memo only on mobile, and the page has no horizontal overflow. Regression and Full save waiting and in-game mobile screenshots.
 - Verify a newly registered account starts with `1000 XP` and `Lv. 1` in the user menu and profile; the profile shows `total_games`, `wins`, `losses`, and XP. Java tests cover experience boundaries at 1,000/1,999 (level 1), 2,000/2,999 (level 2), and 3,000 (level 3), plus the default experience when a stats row is absent. The completed-game Java test verifies a win adds 500 XP, a loss adds 100 XP, and duplicate completion does not award XP twice; core E2E verifies the updated profile after a completed game and replay. These checks run in every profile through the shared Java suite and selected core/UI E2E cases.
 - Room settings modal exposes capacities 4–8 and password enable/change/remove controls; successful create/change/remove saves reopen the modal with the exact success message in its footer
 - A capacity lower than the live participant count is disabled, shows a warning, and disables save; a forged/stale server request is rejected
@@ -1914,7 +2043,7 @@ Verify:
 - Every non-host browser reaches the exact created room URL before participant-state assertions
 - A pending lobby refresh is cancelled when a browser starts navigating from `/rooms` to a room
 - The parity case where alive Mafia equals the alive citizen faction ends in Mafia victory before the next night cycle
-- The chat composer footer is compact in every profile: 51px with 36px controls at desktop, and 55px with 40px controls at 390px; input and send text match at 12px desktop and 16px mobile
+- The chat composer footer is compact in every profile: 145.5px with 44px controls at desktop, and 91.5px with 40px controls at 390px; input and send text match at 12px desktop and 16px mobile
 - `마피아 채널` is fully visible without clipping in the selector
 - Chat-scroll submits the selected profile's configured `chatMessageCount` from `test/e2e/qa-profiles.json`; the message list retains only the latest 200 rendered messages and scrolls internally
 - The waiting room has no standalone `GAME` placeholder or visible game-action panel; after start, the private role modal is visible for confirmation
@@ -1940,8 +2069,8 @@ Full QA's UI regression inventory must also map to these executable cases:
 
 | Case | Playwright test | Required result |
 |---|---|---|
-| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case uses the selected profile's configured `chatMessageCount`; it verifies the 51px desktop footer, 36px controls, and matching 12px input/send fonts; the shared room-layout case checks 55px/40px/16px at 390px; the message list retains only the latest 200 messages, scrolls internally, and keeps document height stable; screenshot and video are saved under the current `E2E_RUN_ID` |
-| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; the role modal uses the focused `당신의 직업` reveal and has no warning alert card; the desktop composer footer is 51px with 36px controls and matching 12px input/send text, while the 390px footer is 55px with 40px controls and matching 16px text; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges while the divider remains resizable; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
+| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case uses the selected profile's configured `chatMessageCount`; it verifies the 145.5px desktop footer, 44px controls, and matching 12px input/send fonts; the shared room-layout case checks 91.5px/40px/16px at 390px; the message list retains only the latest 200 messages, scrolls internally, and keeps document height stable; screenshot and video are saved under the current `E2E_RUN_ID` |
+| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; the role modal uses the focused `당신의 직업` reveal and has no warning alert card; the desktop composer footer is 145.5px with 44px controls and matching 12px input/send text, while the 390px footer is 91.5px with 40px controls and matching 16px text; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges with fixed design column proportions; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
 
 The normal cases are generated from `PLAYER_COUNTS`. The two extended cases are
 registered only when both the Full profile and player count `6` are active. Their
@@ -1967,7 +2096,7 @@ reports rather than being treated as failures.
 
 ### Failure triage and rerun policy (all profiles)
 
-Record the first failed assertion, stack, console output, server log and structured result, then stop later test suites. Classify application defects, test-code defects, QA-script defects, and environment blocks separately. If test or QA-script code caused the failure, make the smallest confirmed correction and rerun the selected profile with a new run ID and artifact directory; preserve the initial attempt and its paths. If `src/main/**` caused the failure, do not edit application source or start more tests: report the reproduction, cause, affected scope, and recommended correction, then finish cleanup and the Korean report. Environment blocks are not test failures and retain their existing dependency and permission handling. Always complete account/server cleanup and the Korean final report.
+Record the first failed assertion, stack, console output, server log and structured result, then stop later test suites in that attempt. Classify application defects, test-code defects, QA-script defects, and environment blocks separately. If test or QA-script code caused the failure, make the smallest confirmed correction and rerun the selected profile with a new run ID and artifact directory; preserve the initial attempt and its paths. If `src/main/**` caused the failure in choices 1-3, do not edit application source or start more tests: report the reproduction, cause, affected scope, and recommended correction, then finish cleanup and the Korean report. Choices 4-6 finalize the same cleanup/report before the self-healing procedure allows a minimal repair and a new full-profile attempt; repeat after failure until a complete PASS or the selected 10/14/22 global repair limit. Environment blocks are not test failures and retain their existing dependency and permission handling. Always complete account/server cleanup and the Korean final report.
 
 For failed Playwright tests, inspect:
 
@@ -2086,15 +2215,21 @@ finally {
                     $savedNativeErrorActionPreference = $ErrorActionPreference
                     try {
                         $ErrorActionPreference = 'Continue'
-                        $launcherTreeOutput = @(& taskkill.exe /PID $appProcess.Id /T /F 2>&1)
-                        $launcherTreeExitCode = $LASTEXITCODE
+                        if ($qaWindows) {
+                            $launcherTreeOutput = @(& taskkill.exe /PID $appProcess.Id /T /F 2>&1)
+                            $launcherTreeExitCode = $LASTEXITCODE
+                        } else {
+                            $launcherTreeOutput = @()
+                            $launcherTreeExitCode = $null
+                            # Linux cleanup below stops verified owned descendants before their parent.
+                        }
                     } finally {
                         $ErrorActionPreference = $savedNativeErrorActionPreference
                     }
                     if ($launcherTreeOutput.Count -gt 0) {
                         $launcherTreeOutput | ForEach-Object { Write-Host $_ }
                     }
-                    if (Get-Process -Id $appProcess.Id -ErrorAction SilentlyContinue) {
+                    if ($qaWindows -and (Get-Process -Id $appProcess.Id -ErrorAction SilentlyContinue)) {
                         Stop-Process -Id $appProcess.Id -Force -ErrorAction SilentlyContinue
                     }
                 } else {
@@ -2259,7 +2394,7 @@ Cleanup rules:
 - Do not delete pre-existing users, rooms, or records. Do not delete a room or account that is still being used by another active session.
 - If the database cleanup cannot be executed or verification shows remaining matching accounts, report cleanup as `BLOCKED` and do not claim the QA run is fully complete.
 - Leave every pre-existing server running; account cleanup must not terminate it.
-- Use `mariadb.exe` (or compatible `mysql.exe`) with `--protocol=tcp`; add `--skip-ssl` only for a loopback endpoint. Temporarily map `DB_PASSWORD` to `MYSQL_PWD`, restore the prior value in `finally`, and never place the password in a command-line argument or captured output.
+- Use the resolved platform MariaDB/MySQL client (`mariadb.exe`/`mysql.exe` on Windows, `mariadb`/`mysql` on Linux) with `--protocol=tcp`; add `--skip-ssl` only for a loopback endpoint. Temporarily map `DB_PASSWORD` to `MYSQL_PWD`, restore the prior value in `finally`, and never place the password in a command-line argument or captured output.
 
 Use the database client configured for the environment. The following SQL is a template; bind the exact generated email prefix from the current run rather than copying an untrusted value into the query:
 
@@ -2380,13 +2515,13 @@ Validate the following:
 59. Each Mafia receives the other Mafia nicknames only through their private role assignment; solo Mafia sees the no-teammate notice, Spy and citizens do not see the panel, and public game state continues to hide roles
 60. Before game start, the room shows the correct ready count and each participant's ready state; the host is labeled `방장 · 대기 중` and does not show an alive/dead state
 61. After game start, the ready summary is hidden and the server's alive count and participant life labels appear, including the host's combined `방장 · 생존`/`방장 · 사망` label
-62. The chat header remains `채팅`, its context identifies the active channel, and its status/permission notice follows connection, phase, and participant permissions
+62. The chat header remains `방 채팅`, its context identifies the active channel, and its status/permission notice follows connection, phase, and participant permissions
 63. Participant cards update the existing target selector when selected; throughout an active game, alive or eliminated players can create/update private memos for other participants, including dead players. Vote/night action targets retain their target-selection behavior; memo entry closes at `FINISHED` and saved values remain room/user scoped
 64. At 390px, chat precedes the participant/game column, nickname text spans the available first row, and the in-game life-status badge sits beside the memo; desktop keeps its regular card rows and neither layout overflows horizontally
-65. The game-room splitter supports bounded pointer and keyboard resizing, persists its width per room, and is inactive in stacked mobile layout
+65. The room uses the fixed design/page-08.png and page-09.png column ratio; do not test removed drag/keyboard resizing or width persistence.
 66. During `ROLE_ASSIGNMENT`, the private role modal appears when the role arrives and closes after confirmation or phase transition
 67. The role modal presents the assigned role under `당신의 직업`, gives the confirmation control a clear place, shows teammate names or the solo-Mafia notice only to Mafia, and has no warning alert card
-68. Every QA profile checks the compact chat composer: 51px footer/36px controls/12px matching input-send fonts on desktop and 55px footer/40px controls/16px matching fonts at 390px
+68. Every QA profile checks the compact chat composer: 145.5px footer/44px controls/12px matching input-send fonts on desktop and 91.5px footer/40px controls/16px matching fonts at 390px
 
 ### 4.1 Extended Boundary and Resilience Checks
 
@@ -2465,7 +2600,7 @@ Automated evidence for these checks:
 - `MapperIntegrationTest.roomMapperReturnsRoomMetadataWithoutCountingMembersAndStillListsTransfersAndDeletesRoom`
 - `RoomControllerTest.roomCardReturnsOneFragmentWithTheLatestLiveCount` and `RoomControllerTest.roomCardReturnsNotFoundWhenTheRoomWasDeletedBeforeItWasFetched`
 - `test/js/room-list.test.js` covers insertion, active filtering/search, a zero-count response arriving before the fetched card, and no full-card scan for count-only snapshots with one batched refresh for removals.
-- The shared `RoomControllerTest` and `RoomPresenceServiceTest` coverage runs in Smoke, Regression, and Full; the room-list contract runs in the JavaScript suite used by all three profiles.
+- The shared `RoomControllerTest` and `RoomPresenceServiceTest` coverage runs in all six profiles; the room-list contract runs in the same shared JavaScript suite.
 
 #### Signup, role composition, and private-role contracts
 
@@ -2476,11 +2611,11 @@ Automated evidence for these checks:
 
 #### Game-room client state and responsive layout
 
-- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. It also checks room-scoped keyboard-resize bounds/persistence and mobile keyboard behavior, readiness/alive summaries, host life-status labels, and channel context across waiting, role-assignment, discussion, Mafia, and eliminated-player states. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
-- `test/e2e/room-layout.spec.js` runs in every profile and verifies the 51px desktop and 55px mobile chat footers, matching input/send fonts, the clean role reveal without a warning alert card, participant ready badges, the pre-start host label, channel context and role-assignment read-only state, host alive status, responsive nickname/status/memo placement, chat-first order, hidden mobile splitter, pointer-resize lower/upper bounds and persistence, and horizontal overflow at 390px. Regression and Full save mobile waiting and role-assignment screenshots.
+- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. It also checks readiness/alive summaries, host life-status labels, and channel context across waiting, role-assignment, discussion, Mafia, and eliminated-player states. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
+- `test/e2e/room-layout.spec.js` runs in every profile and verifies the 145.5px desktop and 91.5px mobile chat footers, matching input/send fonts, the clean role reveal without a warning alert card, participant ready badges, the pre-start host label, channel context and role-assignment read-only state, host alive status, responsive nickname/status/memo placement, chat-first order, horizontal overflow at 390px. Regression and Full save mobile waiting and role-assignment screenshots.
 - `test/e2e/mafia-mvp.spec.js` verifies the focused role reveal when role details open at assignment, disappearance after confirmation, reopening from the player's own card to verify private Mafia teammate names, and that death styling/labels match the host or non-host participant and active night palette. Replay confirms each player's role as soon as that player's modal appears to fit the short phase. It snapshots the next `NIGHT` and `DAY_DISCUSSION` occurrence indexes before actions because action and reconnect broadcasts can repeat phase states.
 
-Automated evidence, run in all three profiles through Gradle and the shared JavaScript suite, includes `SignupServiceTest`, `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames`, `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity`, `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers`, `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden`, and `chat renders a role received through the private role queue`. The shared browser UI case checks duplicate signup, capacity-matched help, desktop/mobile composer sizing and matching input/send fonts, and the clean role reveal; core E2E checks the solo and teammate displays for its active counts.
+Automated evidence, run in all six profiles through Gradle and the shared JavaScript suite, includes `SignupServiceTest`, `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames`, `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity`, `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers`, `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden`, and `chat renders a role received through the private role queue`. The shared browser UI case checks duplicate signup, capacity-matched help, desktop/mobile composer sizing and matching input/send fonts, and the clean role reveal; core E2E checks the solo and teammate displays for its active counts.
 
 When source inspection is used to explain a result, inspect these contracts directly and include the file and line number in the report:
 
@@ -2543,8 +2678,8 @@ Automated evidence for these checks:
 - Separate application defects from test-code defects.
 - Use console output, logs, source code, and test assertions as evidence.
 - Provide file names and line numbers for all relevant findings.
-- Only modify test code or QA scripts when evidence confirms the test/harness caused the failure. Never modify main application source (`src/main/**`) during a QA run.
-- If a main application defect is confirmed, retain FAIL, do not edit `src/main/**` or start another test suite, complete cleanup, and include the root-cause analysis in the final Korean QA report.
+- Only modify test code or QA scripts when evidence confirms the test/harness caused the failure. Standard profiles 1-3 never modify main application source (`src/main/**`) during QA. Self-healing profiles 4-6 permit confirmed application repairs between finalized attempts, following the dedicated procedure; never weaken test assertions or required evidence to manufacture a pass.
+- If a main application defect is confirmed, retain this attempt's FAIL, stop later suites in this attempt, complete cleanup, and include the root-cause analysis in its Korean QA report. Choices 1-3 then stop. Choices 4-6 evaluate repair eligibility and continue with confirmed minimal repairs and fresh complete attempts until a full PASS or exhaustion of the selected global pool. An initially unknown cause, failed focused verification, repeated signature, or lack of immediate progress does not end the repair loop; continue evidence-based diagnosis.
 - Report both the initial failed result and any corrected rerun result, including commands, exit codes, evidence paths, and the reason for the classification.
 - Do not delete or revert existing user changes.
 - Delete only the test accounts and dependent records created by the current QA run, as described in section 3.5. Preserve all pre-existing users, rooms, and database records.
@@ -2552,12 +2687,10 @@ Automated evidence for these checks:
 
 ## 6. Required Report Format
 
-The report order below applies to Smoke, Regression, and Full.
-its isolated test result, runtime skip state, artifacts, and all game-server/MVP
-checks as `NOT RUN`.
+The report order below applies to all six profiles. Self-healing sessions also save the attempt/repair history and Korean summary required by the dedicated procedure.
 
 The saved QA report must be written entirely in Korean for Smoke, Regression, and
-Full. Write the executive summary, environment description, result explanations,
+Full and their self-healing variants. Write the executive summary, environment description, result explanations,
 MVP assessments, failure/blocked-item analysis, reproduction steps, root cause,
 recommended fixes, and final verdict explanation in Korean. Preserve commands,
 paths, test/class/method names, status tokens (`PASS`/`FAIL`/`BLOCKED`/`NOT RUN`),
@@ -2600,7 +2733,7 @@ $requiredSuiteExitCodes = [ordered]@{
 if ($e2eEnabled) {
     $requiredSuiteExitCodes['Playwright core'] = $e2eExitCode
     $requiredSuiteExitCodes['Playwright UI'] = $uiE2eExitCode
-    if ($e2eProfile -eq 'full') {
+    if ($qaBaseProfile -eq 'full') {
         $requiredSuiteExitCodes['Playwright discovery'] = $discoveryExitCode
     }
 }
@@ -2623,6 +2756,7 @@ $requiredEvidence = [ordered]@{
     ServerCleanup = $serverCleanupStatus
 }
 # The required core browser video is mandatory.
+if ($e2eEnabled) { $requiredEvidence['UI design references'] = $uiDesignReferenceStatus }
 
 $priorVerdictReason = $qaFinalVerdictReason
 try {
@@ -2730,6 +2864,7 @@ Write the report in the following order:
 18. Confirmation that existing data was preserved
 19. Test-account cleanup result and remaining-account count
 20. Final verdict: `PASS`, `FAIL`, or `BLOCKED`
+21. UI design readiness and scoped live comparison results, reference hashes/page mappings, expected/actual differences, PNG/JSON/report paths, and unmapped scopes as `NOT RUN`
 
 The MVP validation table and the per-scenario results must explicitly report:
 
@@ -2761,3 +2896,9 @@ For every result, include:
 
 Runbook instructions and test commands: English
 Saved QA report, including MVP results and analysis: Korean (preserve exact technical evidence verbatim where needed)
+
+### 6.2 Self-Healing Continuation (Choices 4-6)
+
+After saving this attempt's Korean report, use `$selfHealingEnabled` to decide whether to continue the session. Standard profiles end after their existing triage/report flow. Self-healing profiles follow [the repair decision, verification, and session summary procedure](MAFIAGAME_QA_SELF_HEALING.md) before the final chat response. Do not end a repair-eligible self-healing request after reporting only its initial failure.
+
+Only a helper decision of `REPAIR` with exit code `0` starts a patch. Preserve every focused-verification result. If focused verification fails, return to diagnosis with the new evidence and submit another repair decision; the failed check consumes that repair slot. `INVESTIGATE`/exit `4` means continue collecting evidence and diagnosing without a patch or budget consumption, then submit another decision. A repeated signature or missing immediate progress never ends a failure-driven session while repairs remain; do not repeat an identical patch without new evidence. Start a fresh complete attempt after focused verification passes. End the failure-driven loop after a complete profile PASS or exhaustion of the selected global pool. A genuine environment/prerequisite or cleanup block remains BLOCKED until resolved; then resume the same session with its existing repair count. Retain all attempt reports and link the session summary in the final response. Preserve `$qaSelfHealingOutputDate` across attempts, restoring it from the session after reinitializing the configuration block; never reuse a failed attempt's execution-stage state, run ID, output directory, or process ownership.
