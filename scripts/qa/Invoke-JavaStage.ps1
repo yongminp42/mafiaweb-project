@@ -3,6 +3,7 @@
     [Parameter(Mandatory)][string]$ArtifactDirectory,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,21}$')][string]$RunId,
     [ValidateRange(30, 7200)][int]$TimeoutSeconds = 900,
+    [string[]]$TestClassFilter = @(),
     [switch]$CollectThreadDump,
     [int]$PreflightProcessId = 0,
     [datetime]$PreflightProcessStartedAt
@@ -37,7 +38,7 @@ $launcher = $null
 $launcherStart = $null
 $startedAt = [DateTimeOffset]::UtcNow
 $stage = [ordered]@{ RunId = $RunId; Stage = 'Java'; Status = 'RUNNING'; StartedAt = $startedAt.ToString('o');
-    TimeoutSeconds = $TimeoutSeconds; GradleExitCode = $null; GradleExitCodeSource = 'NOT RUN'; TimedOut = $false; Cleanup = 'NOT RUN';
+    TimeoutSeconds = $TimeoutSeconds; TestClassFilter = @($TestClassFilter); GradleExitCode = $null; GradleExitCodeSource = 'NOT RUN'; TimedOut = $false; Cleanup = 'NOT RUN';
     ProcessPreflightStatus = 'NOT RUN'; ProcessPreflightId = $null
     GradleUserHomeMode = 'NOT RUN'
     ThreadDump = 'NOT RUN'; ThreadDumpAttempts = @(); Processes = @(); Issues = @(); Stdout = 'java-tests.log'; Stderr = 'java-tests.stderr.log' }
@@ -132,7 +133,8 @@ $initPath = Join-Path $ArtifactDirectory 'java-progress.init.gradle'
 [IO.File]::WriteAllText($initPath, @'
 allprojects {
     tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
-        failFast = false
+        failFast = true
+        maxParallelForks = 5
         beforeSuite { suite -> logger.lifecycle("[QA_JAVA_SUITE_START] ${suite.name}") }
         beforeTest { descriptor -> logger.lifecycle("[QA_JAVA_TEST_START] ${descriptor.className} :: ${descriptor.name}") }
         afterTest { descriptor, result -> logger.lifecycle("[QA_JAVA_TEST_END] ${descriptor.className} :: ${descriptor.name} :: ${result.resultType}") }
@@ -188,7 +190,12 @@ try {
     Write-Host "[QA_PROGRESS] Gradle user home mode=$gradleUserHomeMode." -ForegroundColor DarkCyan
     $gradleExitCodePath = Join-Path $ArtifactDirectory 'gradle-exit-code.txt'
     $captureExitCode = (Get-QAPlatform).IsWindows
-    $launch = Get-QAGradleLaunch -ProjectPath $ProjectPath -GradleArguments @('test', '--no-daemon', '--rerun-tasks', '-x', 'jsTest', '--max-workers=1', '--console=plain', '-I', $initPath) -CaptureExitCode:$captureExitCode
+    $gradleArguments = @('test', '--no-daemon', '--rerun-tasks', '-x', 'jsTest', '--max-workers=5', '--console=plain', '-I', $initPath)
+    foreach ($testClass in $TestClassFilter) {
+        if ([string]::IsNullOrWhiteSpace($testClass)) { throw 'TestClassFilter values must not be empty.' }
+        $gradleArguments += @('--tests', $testClass)
+    }
+    $launch = Get-QAGradleLaunch -ProjectPath $ProjectPath -GradleArguments $gradleArguments -CaptureExitCode:$captureExitCode
     $previousGradleUserHome = $env:GRADLE_USER_HOME
     $previousJavaHome = $env:JAVA_HOME
     $previousGradleExitCodePath = $env:QA_GRADLE_EXIT_CODE_PATH
