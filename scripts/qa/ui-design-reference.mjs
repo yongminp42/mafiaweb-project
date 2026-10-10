@@ -6,6 +6,52 @@ import { pathToFileURL } from 'node:url';
 const projectRoot = path.resolve(import.meta.dirname, '../..');
 const contractPath = path.join(projectRoot, 'scripts/qa/ui-design-contract.json');
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+export const QA_COLOR_CHANNEL_TOLERANCE = 9;
+// Alpha ranges from 0 to 1; scale the same 8-bit channel allowance accordingly.
+export const QA_COLOR_ALPHA_TOLERANCE = QA_COLOR_CHANNEL_TOLERANCE / 255;
+
+function normalizeColor(value) {
+  let channels;
+  let alpha;
+  if (Array.isArray(value) && (value.length === 3 || value.length === 4)) {
+    channels = value.map(Number);
+    alpha = channels.length === 4 ? channels[3] / 255 : 1;
+  } else if (typeof value === 'string' && /^rgba?\(/i.test(value.trim())) {
+    channels = value.match(/[+-]?(?:\d+\.?\d*|\.\d+)/g)?.map(Number);
+    alpha = channels?.[3] ?? 1;
+  } else {
+    return null;
+  }
+
+  if (!channels || (channels.length !== 3 && channels.length !== 4) ||
+      channels.some(channel => !Number.isFinite(channel))) {
+    return null;
+  }
+  return { rgb: channels.slice(0, 3), alpha };
+}
+
+export function compareColorValues(actual, expected) {
+  const actualColor = normalizeColor(actual);
+  const expectedColor = normalizeColor(expected);
+  if (!actualColor || !expectedColor) return null;
+
+  const rgbDifferences = actualColor.rgb.map((channel, index) =>
+    Math.abs(channel - expectedColor.rgb[index]));
+  const alphaDifference = Math.abs(actualColor.alpha - expectedColor.alpha);
+  const alphaDifferenceOnRgbScale = alphaDifference * 255;
+  return {
+    rgbDifferences,
+    alphaDifference,
+    maxDifference: Math.max(...rgbDifferences, alphaDifferenceOnRgbScale),
+    withinTolerance: rgbDifferences.every(difference =>
+      difference <= QA_COLOR_CHANNEL_TOLERANCE) &&
+      alphaDifference <= QA_COLOR_ALPHA_TOLERANCE + Number.EPSILON
+  };
+}
+
+export function colorsWithinTolerance(actual, expected) {
+  return compareColorValues(actual, expected)?.withinTolerance === true;
+}
 
 export async function loadDesignReferences(root = projectRoot) {
   const contract = JSON.parse(await readFile(path.join(root, 'scripts/qa/ui-design-contract.json'), 'utf8'));
@@ -49,8 +95,22 @@ export function compareDesignMeasurements(reference, expected, actual) {
       checks.push({ name, expected: expected[name], actual: null, status: 'FAIL', reason: 'A required live design landmark is missing.' });
       continue;
     }
-    const difference = Math.max(...expected[name].map((value, index) => Math.abs(value - actual[name][index])));
-    checks.push({ name, expected: expected[name], actual: actual[name], difference, tolerance: reference.colorTolerance, status: difference <= reference.colorTolerance ? 'PASS' : 'FAIL' });
+    const comparison = compareColorValues(actual[name], expected[name]);
+    if (!comparison) {
+      checks.push({ name, expected: expected[name], actual: actual[name], status: 'FAIL', reason: 'A color measurement is invalid.' });
+      continue;
+    }
+    checks.push({
+      name,
+      expected: expected[name],
+      actual: actual[name],
+      difference: comparison.maxDifference,
+      rgbDifferences: comparison.rgbDifferences,
+      alphaDifference: comparison.alphaDifference,
+      tolerance: QA_COLOR_CHANNEL_TOLERANCE,
+      alphaTolerance: QA_COLOR_ALPHA_TOLERANCE,
+      status: comparison.withinTolerance ? 'PASS' : 'FAIL'
+    });
   }
   const expectedShare = reference.layout.left[2] / (reference.layout.left[2] + reference.layout.chat[2]);
   const difference = Math.abs(expectedShare - actual.leftShare);

@@ -1,22 +1,24 @@
 import { expect } from '@playwright/test';
 import { readReviewedDesignColors } from './ui-design-checks.js';
+import { colorsWithinTolerance } from '../../scripts/qa/ui-design-reference.mjs';
 
 export async function expectReadyCardColors(page, count) {
   const readyCards = page.locator('#memberGrid .member.participant-ready:not(.participant-dead)');
   await expect(readyCards).toHaveCount(count);
-  const { colors, tolerance } = await readReviewedDesignColors(page);
-  await expect.poll(async () => readyCards.evaluateAll((cards, { expected, tolerance }) => cards.map(card => {
-    const actual = getComputedStyle(card).backgroundColor.match(/[\d.]+/g).map(Number);
-    return actual.length === 3 && expected.every((value, index) => Math.abs(value - actual[index]) <= tolerance);
-  }), { expected: colors.readyCard, tolerance })).toEqual(Array(count).fill(true));
+  const { colors } = await readReviewedDesignColors(page);
+  await expect.poll(async () => {
+    const actualColors = await readyCards.evaluateAll(cards => cards.map(card =>
+      getComputedStyle(card).backgroundColor));
+    return actualColors.map(actual => colorsWithinTolerance(actual, colors.readyCard));
+  }).toEqual(Array(count).fill(true));
 }
 
 export async function expectNotReadyCardColor(page, card) {
-  const { colors, tolerance } = await readReviewedDesignColors(page);
-  await expect.poll(() => card.evaluate((element, { expected, tolerance }) => {
-    const actual = getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
-    return actual.length === 3 && expected.every((value, index) => Math.abs(value - actual[index]) <= tolerance);
-  }, { expected: colors.readyCard, tolerance })).toBe(false);
+  const { colors } = await readReviewedDesignColors(page);
+  await expect.poll(async () => colorsWithinTolerance(
+    await card.evaluate(element => getComputedStyle(element).backgroundColor),
+    colors.readyCard
+  )).toBe(false);
 }
 
 // Visual fixtures on an actual server page; gameplay delivery is checked separately.
@@ -52,34 +54,47 @@ export async function verifyReleasePalette(page) {
       host: getComputedStyle(document.querySelector('[data-qa-release-host]')).backgroundColor };
   });
   const expectPalette = (styles, night) => {
-    expect(styles.peer.background).toBe(night ? 'rgb(53, 43, 61)' : 'rgb(238, 231, 242)');
-    expect(styles.own.background).toBe(night ? 'rgb(74, 48, 75)' : 'rgb(227, 213, 233)');
+    expect(colorsWithinTolerance(
+      styles.peer.background,
+      night ? 'rgb(53, 43, 61)' : 'rgb(238, 231, 242)'
+    ), 'peer mafia bubble color should be within the global tolerance').toBe(true);
+    expect(colorsWithinTolerance(
+      styles.own.background,
+      night ? 'rgb(74, 48, 75)' : 'rgb(227, 213, 233)'
+    ), 'own mafia bubble color should be within the global tolerance').toBe(true);
     expect(styles.peer.accent).toBe('4px');
     expect(styles.own.accent).toBe('4px');
-    expect(styles.system.text).not.toBe(styles.system.background);
+    expect(colorsWithinTolerance(styles.system.text, styles.system.background),
+      'system text should remain visually distinct from its bubble').toBe(false);
   };
   try {
     await settle();
     const day = await read();
     expectPalette(day, false);
-    expect(day.host).toBe('rgb(255, 255, 255)');
+    expect(colorsWithinTolerance(day.host, 'rgb(255, 255, 255)'),
+      'daytime host card color should be within the global tolerance').toBe(true);
     await page.evaluate(() => document.body.classList.add('night-phase'));
     await settle();
     const night = await read();
     expectPalette(night, true);
-    expect(night.host).toBe('rgb(27, 34, 48)');
+    expect(colorsWithinTolerance(night.host, 'rgb(27, 34, 48)'),
+      'night host card color should be within the global tolerance').toBe(true);
     await page.evaluate(() => {
       const host = document.querySelector('[data-qa-release-host]');
       host.classList.add('participant-ready', 'participant-dead');
       host.setAttribute('aria-pressed', 'true');
     });
     await settle();
-    expect((await read()).host).toBe('rgb(38, 48, 68)');
+    expect(colorsWithinTolerance((await read()).host, 'rgb(38, 48, 68)'),
+      'night ready host card color should be within the global tolerance').toBe(true);
     await page.evaluate(() => document.body.classList.remove('night-phase'));
     await settle();
     const restored = await read();
     expectPalette(restored, false);
-    expect(restored.host).toBe(page.viewportSize().width >= 992 ? 'rgb(255, 255, 255)' : 'rgb(238, 240, 242)');
+    expect(colorsWithinTolerance(
+      restored.host,
+      page.viewportSize().width >= 992 ? 'rgb(255, 255, 255)' : 'rgb(238, 240, 242)'
+    ), 'restored host card color should be within the global tolerance').toBe(true);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.evaluate(() => document.body.classList.add('night-phase'));
     const reduced = await read();

@@ -62,7 +62,9 @@ test('every QA profile uses the complete common suites and gates current release
   assert.match(runbook, /verify-release-coverage\.mjs/);
   assert.match(runbook, /ReleaseCoverage = \$releaseCoverageExitCode/);
   assert.match(runbook, /--since \$releaseCoverageStartedAt/);
-  assert.match(runbook, /Smoke, Regression, and Full all use the required release execution gate/);
+  assert.match(runbook, /Smoke, Regression, and Full use the same Java runner and JavaScript test files/);
+  assert.match(runbook, /Coverage runs once when current-run Java is PASS and the JavaScript TAP is complete/);
+  assert.match(runbook, /An unrelated JavaScript failure does not by itself block coverage/);
   const layout = await readFile(new URL('../e2e/room-layout.spec.js', import.meta.url), 'utf8');
   assert.match(layout, /verifyReleasePalette\(page/);
   assert.match(layout, /expectReadyCardColors\(host, capacity\)/);

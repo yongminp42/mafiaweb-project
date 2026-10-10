@@ -116,7 +116,8 @@ function Resolve-QADatabaseClient {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProjectPath,
-        [string]$ClientPath = $env:QA_MARIADB_CLIENT_PATH
+        [string]$ClientPath = $env:QA_MARIADB_CLIENT_PATH,
+        [switch]$AllowUnavailable
     )
     if (-not [string]::IsNullOrWhiteSpace($ClientPath)) {
         $clientNames = if ((Get-QAPlatform).IsWindows) { @('mariadb.exe', 'mysql.exe') } else { @('mariadb', 'mysql') }
@@ -143,7 +144,41 @@ function Resolve-QADatabaseClient {
             if (Test-Path -LiteralPath $candidate -PathType Leaf) { return [System.IO.Path]::GetFullPath($candidate) }
         }
     }
+    if ($AllowUnavailable) { return $null }
     throw 'MariaDB client unavailable. Select an existing platform client with QA_MARIADB_CLIENT_PATH or provision output/qa-tools/mariadb-client/bin before QA. QA remains BLOCKED; no automatic install or database service changes.'
+}
+
+function New-QAIsolatedH2Configuration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$ProjectPath,
+        [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,21}$')][string]$RunId
+    )
+
+    $resolvedProjectPath = [System.IO.Path]::GetFullPath($ProjectPath)
+    $buildFilePath = Join-Path $resolvedProjectPath 'build.gradle'
+    $schemaPath = Join-Path $resolvedProjectPath 'src/test/resources/schema.sql'
+    if (-not (Test-Path -LiteralPath $buildFilePath -PathType Leaf) -or
+        [System.IO.File]::ReadAllText($buildFilePath) -notmatch '(?m)^\s*developmentOnly\s+.*com\.h2database:h2') {
+        throw 'The project does not declare H2 on the bootRun runtime classpath; isolated H2 mode is unavailable.'
+    }
+    if (-not (Test-Path -LiteralPath $schemaPath -PathType Leaf)) {
+        throw 'The H2-compatible QA schema src/test/resources/schema.sql is unavailable; isolated H2 mode is blocked.'
+    }
+
+    $safeRunId = [regex]::Replace($RunId, '[^A-Za-z0-9_]', '_')
+    $databaseName = 'qa_' + $safeRunId + '_' + [guid]::NewGuid().ToString('N')
+    $schemaUri = ([System.Uri]::new([System.IO.Path]::GetFullPath($schemaPath))).AbsoluteUri
+    [pscustomobject]@{
+        Mode = 'ISOLATED_H2'
+        DatabaseName = $databaseName
+        JdbcUrl = "jdbc:h2:mem:$databaseName;MODE=MariaDB;DB_CLOSE_DELAY=-1"
+        DriverClassName = 'org.h2.Driver'
+        Username = 'sa'
+        Password = ''
+        SchemaLocation = $schemaUri
+        SchemaPath = [System.IO.Path]::GetFullPath($schemaPath)
+    }
 }
 
 function Get-QANativeVideoEvidence {
@@ -345,23 +380,18 @@ function Get-QAOwnedProcessTree {
 function Test-QAUiSuiteGate {
     [CmdletBinding()]
     param(
-        [Nullable[int]]$CoreExitCode,
-        [Nullable[int]]$CoreResultVerifierExitCode,
-        [string]$CoreResultStatus = 'NOT RUN',
-        [string]$GameplayVideoStatus = 'NOT RUN'
+        [bool]$E2EEnabled = $false,
+        [bool]$WorkerAvailable = $false,
+        [string]$ProcessTrackingStatus = 'NOT RUN',
+        [bool]$ServerReady = $false,
+        [Nullable[int]]$HttpStatus
     )
-    $normalizedStatus = $CoreResultStatus.Trim().ToUpperInvariant()
-    $expectedVerifierExitCode = switch ($normalizedStatus) {
-        'PASS' { 0 }
-        'PARTIAL' { 3 }
-        default { $null }
-    }
-    return $null -ne $CoreExitCode -and
-        [int]$CoreExitCode -eq 0 -and
-        $null -ne $expectedVerifierExitCode -and
-        $null -ne $CoreResultVerifierExitCode -and
-        [int]$CoreResultVerifierExitCode -eq [int]$expectedVerifierExitCode -and
-        $GameplayVideoStatus.Trim().ToUpperInvariant() -eq 'PASS'
+    return $E2EEnabled -and
+        $WorkerAvailable -and
+        $ProcessTrackingStatus.Trim().ToUpperInvariant() -eq 'PASS' -and
+        $ServerReady -and
+        $null -ne $HttpStatus -and
+        [int]$HttpStatus -eq 200
 }
 
 function Get-QAFinalVerdict {
@@ -976,4 +1006,4 @@ function Save-QAWorkerProbeFailureReport {
     $Path
 }
 
-Export-ModuleMember -Function Get-QAGradleLaunch, Get-QAPlatform, Get-QAProcessInventory, Get-QAListeningProcessIds, Resolve-QADatabaseClient, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport
+Export-ModuleMember -Function Get-QAGradleLaunch, Get-QAPlatform, Get-QAProcessInventory, Get-QAListeningProcessIds, Resolve-QADatabaseClient, New-QAIsolatedH2Configuration, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport

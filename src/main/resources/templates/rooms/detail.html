@@ -33,7 +33,7 @@
         <a class="btn btn-sm btn-outline-secondary room-leave" th:href="@{/rooms}">← 방 나가기</a>
       <div class="room-panel-tools">
             <button class="btn btn-sm btn-outline-secondary" id="gameHelpButton" type="button" data-bs-toggle="modal" data-bs-target="#gameHelpModal"><svg class="room-tool-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor"/><path d="M6.3 5.6a1.8 1.8 0 0 1 3.5.6c0 1.2-1.8 1.2-1.8 2.5" stroke="currentColor" stroke-linecap="round"/><circle cx="8" cy="11" r=".7" fill="currentColor"/></svg>도움말</button>
-            <button class="btn btn-sm btn-outline-dark" id="roomSettingsButton" type="button" data-bs-toggle="modal" data-bs-target="#roomSettingsModal" th:if="${isHost}"><svg class="room-tool-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 5h12M2 11h12" stroke="currentColor"/><circle cx="5" cy="5" r="2" fill="var(--room-surface)" stroke="currentColor"/><circle cx="11" cy="11" r="2" fill="var(--room-surface)" stroke="currentColor"/></svg>방 설정</button>
+            <button class="btn btn-sm btn-outline-dark" id="roomSettingsButton" type="button" data-bs-toggle="modal" data-bs-target="#roomSettingsModal" th:hidden="${!isHost}"><svg class="room-tool-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 5h12M2 11h12" stroke="currentColor"/><circle cx="5" cy="5" r="2" fill="var(--room-surface)" stroke="currentColor"/><circle cx="11" cy="11" r="2" fill="var(--room-surface)" stroke="currentColor"/></svg>방 설정</button>
           </div></div>
     </div>
   </section>
@@ -206,7 +206,8 @@
   }
   passwordEnabled?.addEventListener('change', syncPasswordInput);
   syncPasswordInput();
-  if (settingsModal && (document.body.dataset.settingsError === 'true'
+  if (settingsModal && document.body.dataset.isHost === 'true'
+      && (document.body.dataset.settingsError === 'true'
       || document.body.dataset.settingsSuccess === 'true')) {
     bootstrap.Modal.getOrCreateInstance(settingsModal).show();
   }

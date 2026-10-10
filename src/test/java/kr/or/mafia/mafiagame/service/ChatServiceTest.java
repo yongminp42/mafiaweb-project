@@ -32,6 +32,7 @@ class ChatServiceTest {
     void createsTrimmedMessageForJoinedParticipant() {
         Principal principal = () -> "nickname";
         when(roomPresenceService.isParticipant(3L, "session")).thenReturn(true);
+        when(roomPresenceService.nicknameForSession("session", "nickname")).thenReturn("nickname");
 
         ChatMessage message = chatService.createMessage(
                 3L, new ChatMessageRequest("  hello  "), principal, "session");

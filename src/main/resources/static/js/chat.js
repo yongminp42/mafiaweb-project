@@ -1,6 +1,6 @@
 (() => {
   const roomId = document.body.dataset.roomId;
-  const nickname = document.body.dataset.nickname || '';
+  let nickname = document.body.dataset.nickname || '';
   const userId = document.body.dataset.userId ? Number(document.body.dataset.userId) : null;
   const initialCapacity = Number(document.body.dataset.capacity || 0);
   const isRoomHost = document.body.dataset.isHost === 'true';
@@ -26,6 +26,7 @@
   const phaseNextNotice = document.querySelector('#phaseNextNotice');
   const roomLockIndicator = document.querySelector('#roomLockIndicator');
   const roomSettingsButton = document.querySelector('#roomSettingsButton');
+  const roomSettingsModal = document.querySelector('#roomSettingsModal');
   const roomSettingsForm = document.querySelector('#roomSettingsForm');
   const roomSettingsMaxPlayers = document.querySelector('#roomSettingsMaxPlayers');
   const roomSettingsCapacityWarning = document.querySelector('#roomSettingsCapacityWarning');
@@ -139,6 +140,7 @@
       roomCapacity,
       roomStatus,
       roomSettingsButton,
+      roomSettingsModal,
       roomPlayerCount,
       roomMemberCount,
       playerMemoModalElement,
@@ -172,7 +174,24 @@
       showToast
     }
   });
-  const renderParticipants = participantUI.renderParticipants;
+  const renderParticipants = (...args) => {
+    participantUI.renderParticipants(...args);
+    const currentNickname = state.currentParticipant?.nickname;
+    if (typeof currentNickname !== 'string' || currentNickname.trim() === '') {
+      return;
+    }
+
+    nickname = currentNickname;
+    document.body.dataset.nickname = nickname;
+    chatUI.setNickname(nickname);
+    const initial = Array.from(nickname)[0] || 'U';
+    document.querySelectorAll('.user-avatar-sm').forEach(avatar => {
+      avatar.textContent = initial;
+    });
+    document.querySelectorAll('.user-menu-name, .user-menu-nickname').forEach(name => {
+      name.textContent = nickname;
+    });
+  };
   const updateParticipantDeathStates = participantUI.updateParticipantDeathStates;
   const updatePlayerCardInteractions = participantUI.updatePlayerCardInteractions;
   const openPlayerMemo = participantUI.openPlayerMemo;
@@ -529,8 +548,13 @@
     sendGameAction({ action: 'ROLE_CONFIRM' });
   });
 
-  nominationTarget?.addEventListener('change', () => updateGameActions());
-  nightTarget?.addEventListener('change', () => updateGameActions());
+  function syncSelectedGameTarget(target) {
+    state.selectedTargetUserId = target.value || null;
+    updateGameActions();
+  }
+
+  nominationTarget?.addEventListener('change', () => syncSelectedGameTarget(nominationTarget));
+  nightTarget?.addEventListener('change', () => syncSelectedGameTarget(nightTarget));
 
   memberGrid?.addEventListener('click', event => {
     const card = event.target.closest('button.member[data-user-id]');

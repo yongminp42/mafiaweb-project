@@ -79,7 +79,7 @@ export function evaluateRepairDecision(input = {}) {
   return {
     ...result, action: 'REPAIR', nextRepairAttempt: input.repairCount + 1,
     applicationSourceModificationAllowed: input.cause === 'application',
-    reason: 'Apply the confirmed minimal repair and preserve focused verification. If it fails, reassess with the new evidence and use another repair from the same profile-wide pool when eligible; after it passes, rerun the complete profile under a fresh run ID.'
+    reason: 'Apply the confirmed minimal repair, then run focused continuation from the failed scope through every remaining eligible stage. If it fails, reassess with the new evidence and use another repair from the same profile-wide pool when eligible; after it passes, restart the complete profile from the beginning under a fresh run ID.'
   };
 }
 

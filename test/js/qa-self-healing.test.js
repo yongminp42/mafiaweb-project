@@ -43,6 +43,8 @@ test('only a finalized confirmed failure in a self-healing profile permits a sou
   assert.equal(decision.action, 'REPAIR');
   assert.equal(decision.applicationSourceModificationAllowed, true);
   assert.equal(decision.nextRepairAttempt, 1);
+  assert.match(decision.reason, /focused continuation from the failed scope through every remaining eligible stage/);
+  assert.match(decision.reason, /restart the complete profile from the beginning under a fresh run ID/);
   assert.equal(evaluateRepairDecision(triage({ repairCount: 3 })).action, 'REPAIR');
   assert.equal(evaluateRepairDecision(triage({ repairCount: 9 })).action, 'REPAIR');
   assert.equal(evaluateRepairDecision(triage({ repairCount: 10 })).action, 'STOP');

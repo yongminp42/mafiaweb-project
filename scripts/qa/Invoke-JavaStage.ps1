@@ -132,7 +132,7 @@ $initPath = Join-Path $ArtifactDirectory 'java-progress.init.gradle'
 [IO.File]::WriteAllText($initPath, @'
 allprojects {
     tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
-        failFast = true
+        failFast = false
         beforeSuite { suite -> logger.lifecycle("[QA_JAVA_SUITE_START] ${suite.name}") }
         beforeTest { descriptor -> logger.lifecycle("[QA_JAVA_TEST_START] ${descriptor.className} :: ${descriptor.name}") }
         afterTest { descriptor, result -> logger.lifecycle("[QA_JAVA_TEST_END] ${descriptor.className} :: ${descriptor.name} :: ${result.resultType}") }

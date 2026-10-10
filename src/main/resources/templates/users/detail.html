@@ -47,7 +47,24 @@
         <p class="mt-3 text-sm leading-6 text-mafia-muted sm:text-base" th:text="${user.bio}">말보다 표정을 믿습니다. 물론, 가끔은 틀리기도 해요.</p>
         <p class="mt-2 text-xs text-mafia-muted" th:text="${'가입일 ' + user.joinedAt}">가입일 2026년 6월 18일</p>
       </div>
-      <div class="flex items-center justify-between border-t border-mafia-line pt-3 text-xs sm:flex-col sm:items-end sm:justify-start sm:border-0 sm:pt-0"><span class="font-mono text-mafia-muted" th:text="${'/' + user.id}"></span></div>
+      <div class="flex items-center justify-between border-t border-mafia-line pt-3 text-xs sm:flex-col sm:items-end sm:justify-start sm:border-0 sm:pt-0">
+        <span class="font-mono text-mafia-muted" th:text="${'/' + user.id}"></span>
+        <div th:if="${isOwnProfile}" class="mt-2 flex flex-col items-start gap-2 sm:items-end">
+          <span class="text-mafia-muted">내 프로필</span>
+          <p th:if="${nicknameSuccess}" class="mb-0 rounded bg-[#eaf1e6] px-3 py-2 text-mafia-ink" role="status" th:text="${nicknameSuccess}">닉네임이 변경되었습니다.</p>
+          <p th:if="${nicknameError}" class="mb-0 rounded bg-[#fff0ee] px-3 py-2 text-mafia-coral" role="alert" th:text="${nicknameError}">닉네임을 확인해 주세요.</p>
+          <details class="w-full sm:w-72" th:open="${nicknameError != null}">
+            <summary class="cursor-pointer font-semibold text-mafia-coral">닉네임 변경</summary>
+            <form class="mt-3 flex flex-col gap-2" th:action="@{/users/me/nickname}" method="post">
+              <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+              <label for="nicknameInput" class="font-semibold text-mafia-ink">새 닉네임</label>
+              <input id="nicknameInput" class="w-full rounded border border-mafia-line bg-[#f3f5f8] px-3 py-2 text-mafia-ink focus:border-mafia-coral focus:outline-none" type="text" name="nickname" minlength="2" maxlength="30" required autocomplete="nickname" th:value="${nicknameInput != null ? nicknameInput : user.nickname}" aria-describedby="nicknameHelp">
+              <p id="nicknameHelp" class="mb-1 text-mafia-muted">앞뒤 공백은 제거되며 2~30자, 중복 닉네임은 사용할 수 없습니다.</p>
+              <button class="rounded bg-mafia-coral px-4 py-2 font-semibold text-mafia-ink" type="submit">저장</button>
+            </form>
+          </details>
+        </div>
+      </div>
     </section>
 
     <section class="flex flex-col gap-4" aria-labelledby="stats-title">

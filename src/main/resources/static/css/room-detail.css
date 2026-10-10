@@ -190,9 +190,9 @@ body[data-room-id] #memberGrid .member.participant-dead b {
 }
 
 .chat-message.channel-system {
-  --chat-bubble-background: #fff8df;
-  --chat-bubble-border: #e2c66f;
-  --chat-bubble-text: #66521f;
+  --chat-bubble-background: #fff7d6;
+  --chat-bubble-border: #e8d28d;
+  --chat-bubble-text: #737c8c;
 }
 
 .chat-message.system {
@@ -225,7 +225,7 @@ body[data-room-id] #memberGrid .member.participant-dead b {
 }
 
 .chat-message.system .chat-message-bubble {
-  border-style: dashed;
+  border-style: solid;
   text-align: center;
 }
 
@@ -316,6 +316,9 @@ body[data-room-id] #memberGrid .member.participant-dead b {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  transition: background-color var(--room-theme-transition-duration) var(--room-theme-transition-easing),
+    border-color var(--room-theme-transition-duration) var(--room-theme-transition-easing),
+    color var(--room-theme-transition-duration) var(--room-theme-transition-easing);
 }
 
 .chat-message time {
@@ -986,8 +989,9 @@ body[data-room-id] #memberGrid .member.participant-dead small {
 }
 
 .room-workspace .chat-message.system .chat-message-bubble {
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--chat-bubble-border);
+  background-color: var(--chat-bubble-background);
+  color: var(--chat-bubble-text);
   padding: 4px 0;
   font-size: 12px;
 }
@@ -1296,6 +1300,11 @@ body[data-room-id].night-phase #memberGrid .member.participant-dead .avatar { bo
 .night-phase .room-workspace .chat-message.channel-dead .chat-message-bubble::before { opacity: 0; }
 .night-phase .room-workspace .chat-message.system { color: var(--room-muted); }
 .night-phase .room-workspace .chat-system-icon { border-color: #a9914d; color: #f2da91; background: #443923; }
+.night-phase .room-workspace .chat-message.channel-system {
+  --chat-bubble-background: #443923;
+  --chat-bubble-border: #a9914d;
+  --chat-bubble-text: #f2da91;
+}
 .night-phase .room-workspace .alert { color: var(--room-ink); background: var(--room-soft); border-color: var(--room-line); }
 .night-phase .room-workspace .bg-white { background-color: var(--room-surface) !important; }
 .night-phase .room-workspace #chatChannelHeading { color: var(--room-ink); }

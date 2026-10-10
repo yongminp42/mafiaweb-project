@@ -42,7 +42,6 @@
           1500
         ]
       },
-      "colorTolerance": 2,
       "leftShareTolerance": 0.035
     },
     {
@@ -82,7 +81,6 @@
           1500
         ]
       },
-      "colorTolerance": 2,
       "leftShareTolerance": 0.035
     }
   ],

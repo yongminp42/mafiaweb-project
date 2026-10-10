@@ -198,10 +198,60 @@ if (-not (Get-QAPlatform).IsWindows) { $clientFixturePath = Join-Path $unicodeDi
 [System.IO.File]::WriteAllBytes($clientFixturePath, [byte[]]@(0))
 $resolvedFixture = Resolve-QADatabaseClient -ProjectPath $ProjectPath -ClientPath $clientFixturePath
 if ($resolvedFixture -ne $clientFixturePath) { throw 'Explicit MariaDB client path was not preserved.' }
+$optionalClient = Resolve-QADatabaseClient -ProjectPath $ProjectPath -AllowUnavailable
+if ($null -ne $optionalClient -and -not (Test-Path -LiteralPath $optionalClient -PathType Leaf)) {
+    throw 'Optional MariaDB client resolution returned a missing path.'
+}
 $invalidClientRejected = $false
 try { Resolve-QADatabaseClient -ProjectPath $ProjectPath -ClientPath (Join-Path $unicodeDirectory 'missing/mysql.exe') | Out-Null }
 catch { $invalidClientRejected = $_.Exception.Message -match 'refusing silent fallback' }
 if (-not $invalidClientRejected) { throw 'Invalid explicit MariaDB client path must stop without fallback.' }
+$invalidOptionalClientRejected = $false
+try {
+    Resolve-QADatabaseClient -ProjectPath $ProjectPath `
+        -ClientPath (Join-Path $unicodeDirectory 'missing/mysql.exe') -AllowUnavailable | Out-Null
+} catch { $invalidOptionalClientRejected = $_.Exception.Message -match 'refusing silent fallback' }
+if (-not $invalidOptionalClientRejected) { throw 'An invalid explicit client path fell back despite AllowUnavailable.' }
+$h2ConfigurationA = New-QAIsolatedH2Configuration -ProjectPath $ProjectPath -RunId $RunId
+$h2ConfigurationB = New-QAIsolatedH2Configuration -ProjectPath $ProjectPath -RunId $RunId
+if ($h2ConfigurationA.Mode -ne 'ISOLATED_H2' -or
+    $h2ConfigurationA.DatabaseName -notmatch ('^qa_' + [regex]::Escape([regex]::Replace($RunId, '[^A-Za-z0-9_]', '_')) + '_[0-9a-f]{32}$') -or
+    $h2ConfigurationA.DatabaseName -eq $h2ConfigurationB.DatabaseName -or
+    $h2ConfigurationA.JdbcUrl -notmatch '^jdbc:h2:mem:.*;MODE=MariaDB;DB_CLOSE_DELAY=-1$' -or
+    $h2ConfigurationA.DriverClassName -ne 'org.h2.Driver' -or
+    -not (Test-Path -LiteralPath $h2ConfigurationA.SchemaPath -PathType Leaf)) {
+    throw "Isolated H2 configuration was not unique, in-memory, or schema-backed: $($h2ConfigurationA | ConvertTo-Json -Depth 5 -Compress)"
+}
+$h2CleanupArtifactDirectory = Join-Path $unicodeDirectory ('isolated-h2-cleanup-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $h2CleanupArtifactDirectory | Out-Null
+$h2CleanupResult = & $accountCleanupScriptPath `
+    -ProjectPath $ProjectPath `
+    -ArtifactDirectory $h2CleanupArtifactDirectory `
+    -RunId $RunId `
+    -DatabaseMode 'isolated-h2' `
+    -H2JdbcUrl $h2ConfigurationA.JdbcUrl `
+    -H2DatabaseName $h2ConfigurationA.DatabaseName `
+    -H2DatabaseMayExist $true `
+    -ServerCleanupStatus 'PASS'
+if ($h2CleanupResult.Status -ne 'PASS' -or -not $h2CleanupResult.DatabaseDestroyed -or
+    -not $h2CleanupResult.DatabaseMayExist -or
+    $null -ne $h2CleanupResult.RemainingCount -or $h2CleanupResult.Mode -ne 'ISOLATED_H2') {
+    throw "Isolated H2 disposal evidence was not accepted: $($h2CleanupResult | ConvertTo-Json -Depth 5 -Compress)"
+}
+$h2CleanupBlockedDirectory = Join-Path $unicodeDirectory ('isolated-h2-blocked-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $h2CleanupBlockedDirectory | Out-Null
+$h2CleanupBlocked = & $accountCleanupScriptPath `
+    -ProjectPath $ProjectPath `
+    -ArtifactDirectory $h2CleanupBlockedDirectory `
+    -RunId $RunId `
+    -DatabaseMode 'isolated-h2' `
+    -H2JdbcUrl $h2ConfigurationA.JdbcUrl `
+    -H2DatabaseName $h2ConfigurationA.DatabaseName `
+    -H2DatabaseMayExist $true `
+    -ServerCleanupStatus 'BLOCKED'
+if ($h2CleanupBlocked.Status -ne 'BLOCKED' -or $h2CleanupBlocked.DatabaseDestroyed) {
+    throw 'Unverified H2 server cleanup must not attest disposal.'
+}
 $probe = Invoke-QAWorkerProbe `
     -ProjectPath $ProjectPath `
     -RunId $RunId `
@@ -214,17 +264,16 @@ if ($probe.ChildCleanupStatus -ne 'EXITED' -or $probe.CleanupStatus -ne 'EXITED'
     throw "Worker probe process cleanup was not confirmed: $($probe | ConvertTo-Json -Depth 8 -Compress)"
 }
 
-$uiGatePass = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 0 -CoreResultStatus 'PASS' -GameplayVideoStatus 'PASS'
-$uiGatePartial = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 3 -CoreResultStatus 'PARTIAL' -GameplayVideoStatus 'PASS'
-$uiGateVerifierMismatch = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 1 -CoreResultStatus 'PASS' -GameplayVideoStatus 'PASS'
-$uiGateVerifierNotRun = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultStatus 'PASS' -GameplayVideoStatus 'PASS'
-$uiGateCoreFailure = Test-QAUiSuiteGate -CoreExitCode 1 -CoreResultVerifierExitCode 1 -CoreResultStatus 'FAIL' -GameplayVideoStatus 'PASS'
-$uiGateCoreBlocked = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 2 -CoreResultStatus 'BLOCKED' -GameplayVideoStatus 'PASS'
-$uiGateVideoBlocked = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 0 -CoreResultStatus 'PASS' -GameplayVideoStatus 'BLOCKED'
-$uiGateNotRun = Test-QAUiSuiteGate -CoreResultStatus 'NOT RUN' -GameplayVideoStatus 'PASS'
-if (-not $uiGatePass -or -not $uiGatePartial -or $uiGateCoreFailure -or
-    $uiGateVerifierMismatch -or $uiGateVerifierNotRun -or $uiGateCoreBlocked -or $uiGateVideoBlocked -or $uiGateNotRun) {
-    throw 'The PowerShell UI-suite gate did not stop after an unpassed core result or required video.'
+$uiGateReady = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateAfterCoreFailure = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateE2EDisabled = Test-QAUiSuiteGate -E2EEnabled $false -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateWorkerUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $false -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateProcessTrackingBlocked = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'BLOCKED' -ServerReady $true -HttpStatus 200
+$uiGateServerUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $false -HttpStatus 200
+$uiGateHttpUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 503
+if (-not $uiGateReady -or -not $uiGateAfterCoreFailure -or $uiGateE2EDisabled -or
+    $uiGateWorkerUnavailable -or $uiGateProcessTrackingBlocked -or $uiGateServerUnavailable -or $uiGateHttpUnavailable) {
+    throw 'The PowerShell UI execution gate must ignore prior suite results and enforce only its own server/browser prerequisites.'
 }
 
 function Invoke-QAFinalVerdictProbe {

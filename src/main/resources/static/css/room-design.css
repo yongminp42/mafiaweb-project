@@ -69,6 +69,7 @@ body[data-room-id] #messages:has(.chat-message) #chatNotice { display: none; }
   body[data-room-id]:not(.night-phase) #memberGrid button.member[aria-pressed="true"]:not(.participant-dead) { background: #fdeae7; border-color: var(--mafia-coral); }
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead,
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead[aria-pressed="true"] { background: #fff; color: #7b8290; border-color: var(--room-line); }
+  body[data-room-id]:not(.night-phase) #memberGrid .member.host.participant-dead { background: #fff; color: #7b8290; border-color: var(--room-line); }
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead::before { opacity: 0; }
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead b,
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead small { color: #7b8290; }
@@ -105,3 +106,29 @@ body[data-room-id] #messages:has(.chat-message) #chatNotice { display: none; }
 body[data-room-id] .room-workspace .chat-panel { resize: none; }
 
 body[data-room-id] .room-actions #ready { background: var(--room-surface); color: var(--room-ink); border: 1px solid var(--room-line); }
+
+body[data-room-id]:not(.night-phase) .room-workspace .chat-message.channel-system {
+  --chat-bubble-border: #e8d28d;
+}
+
+body[data-room-id].night-phase .room-workspace .chat-message.channel-system {
+  --chat-bubble-border: #a9914d;
+}
+
+body[data-room-id].night-phase .room-workspace .chat-message.channel-public {
+  --chat-bubble-border: #354056;
+}
+
+body[data-room-id].night-phase .room-workspace .chat-message.channel-dead {
+  --chat-bubble-border: #d27a74;
+}
+
+body[data-room-id].night-phase .room-workspace .chat-message.channel-mafia {
+  --chat-bubble-border: transparent;
+}
+
+body[data-room-id] .room-workspace .chat-message.system .chat-message-bubble {
+  border: 1px solid var(--chat-bubble-border);
+  background-color: var(--chat-bubble-background);
+  color: var(--chat-bubble-text);
+}

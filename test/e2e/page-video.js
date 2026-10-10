@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export const MAX_GAMEPLAY_VIDEO_COVERAGE_SHORTFALL_MS = 500;
+const MAX_VIDEO_RANGE_RESPONSE_BYTES = 1024 * 1024;
 
 export function getGameplayVideoCoverage(durationSeconds, captureElapsedMs) {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0
@@ -139,7 +140,11 @@ export async function validateGameplayVideoInChromium(browser, videoPath) {
         if (rangeMatch) {
           const rangeStart = Number(rangeMatch[1]);
           const requestedEnd = rangeMatch[2] ? Number(rangeMatch[2]) : videoBytes.length - 1;
-          const rangeEnd = Math.min(requestedEnd, videoBytes.length - 1);
+        const rangeEnd = Math.min(
+          requestedEnd,
+          rangeStart + MAX_VIDEO_RANGE_RESPONSE_BYTES - 1,
+          videoBytes.length - 1
+        );
           if (rangeStart >= videoBytes.length || rangeEnd < rangeStart) {
             await route.fulfill({
               status: 416,

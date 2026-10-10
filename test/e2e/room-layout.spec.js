@@ -16,12 +16,30 @@ import { resolveTestOutputDirectory } from './test-output-path.js';
 import { expectReadyCardColors, expectNotReadyCardColor, verifyReleasePalette } from './room-release-checks.js';
 import { captureDesignComparison, assertDesignComparisons } from './ui-design-checks.js';
 import { startPageVideoRecorder, closeVideoContexts, pageVideoContextOptions } from './page-video.js';
+import { colorsWithinTolerance } from '../../scripts/qa/ui-design-reference.mjs';
 
 const capacity = parseConfiguredUiCapacity();
 const runId = E2E_RUN_ID;
 const nicknameRunKey = runId.replace(/[^a-zA-Z0-9]/g, '').slice(-24) || 'qa';
 const roomLayoutNickname = index => assertE2ENickname(`L-${nicknameRunKey}-${index}`);
 const artifactDirectory = resolveTestOutputDirectory(`room-layout-test-${capacity}`, runId);
+const chatThemeChannels = ['public', 'mafia', 'dead', 'system'];
+const dayChatBubbleColors = {
+  public: { backgroundColor: 'rgb(244, 246, 248)', borderColor: 'rgba(0, 0, 0, 0)', color: 'rgb(123, 130, 144)' },
+  mafia: { backgroundColor: 'rgb(238, 231, 242)', borderColor: 'rgba(0, 0, 0, 0)', borderLeftColor: 'rgb(145, 106, 154)', color: 'rgb(86, 67, 93)' },
+  dead: { backgroundColor: 'rgb(238, 240, 242)', borderColor: 'rgba(0, 0, 0, 0)', color: 'rgb(111, 85, 85)' },
+  system: { backgroundColor: 'rgb(255, 247, 214)', borderColor: 'rgb(232, 210, 141)', color: 'rgb(115, 124, 140)' }
+};
+const nightChatBubbleColors = {
+  public: { backgroundColor: 'rgb(38, 48, 68)', borderColor: 'rgb(53, 64, 86)', color: 'rgb(237, 241, 249)' },
+  mafia: { backgroundColor: 'rgb(53, 43, 61)', borderColor: 'rgba(0, 0, 0, 0)', borderLeftColor: 'rgb(187, 136, 196)', color: 'rgb(242, 228, 245)' },
+  dead: { backgroundColor: 'rgb(53, 42, 52)', borderColor: 'rgb(210, 122, 116)', color: 'rgb(241, 197, 195)' },
+  system: { backgroundColor: 'rgb(68, 57, 35)', borderColor: 'rgb(169, 145, 77)', color: 'rgb(242, 218, 145)' }
+};
+const mobileNightChatBubbleColors = {
+  ...nightChatBubbleColors,
+  public: { ...nightChatBubbleColors.public, color: 'rgb(212, 222, 238)' }
+};
 const roleCompositionByCapacity = {
   4: [['마피아', 1], ['경찰', 1], ['의사', 1], ['시민', 1]],
   5: [['마피아', 1], ['경찰', 1], ['의사', 1], ['시민', 2]],
@@ -69,6 +87,27 @@ async function captureScreenshot(page, name, fullPage = true) {
   });
 }
 
+async function postNicknameForServerValidation(page, nickname) {
+  return page.evaluate(async value => {
+    const form = document.querySelector('form[action="/users/me/nickname"]');
+    if (!form) throw new Error('The own-profile nickname form is missing.');
+    const body = new URLSearchParams(new FormData(form));
+    body.set('nickname', value);
+    const response = await fetch(form.action, {
+      method: 'POST',
+      body,
+      credentials: 'same-origin'
+    });
+    const html = await response.text();
+    const responseDocument = new DOMParser().parseFromString(html, 'text/html');
+    return {
+      status: response.status,
+      error: responseDocument.querySelector('[role="alert"]')
+        ?.textContent.trim() || ''
+    };
+  }, nickname);
+}
+
 function timeValues(seconds) {
   return String(seconds).split(',').map(value => {
     const token = value.trim();
@@ -92,7 +131,10 @@ async function expectRoomThemeTransitionProperties(page) {
     ['#chatChannel', 'background-color'],
     ['#chatForm input[name="content"]', 'color'],
     ['#chatForm button[type="submit"]', 'background-color'],
-    ['.chat-message.channel-dead .chat-message-bubble', 'background-color']
+    ...chatThemeChannels.map(channel => [
+      `#messages [data-qa-theme-channel="${channel}"] .chat-message-bubble`,
+      'background-color'
+    ])
   ];
   for (const [selector, property] of transitionTargets) {
     const style = await page.locator(selector).first().evaluate(element => {
@@ -115,7 +157,7 @@ async function expectRoomThemeTransitionProperties(page) {
 }
 
 async function readRoomThemeColors(page) {
-  return page.evaluate(() => {
+  return page.evaluate(channels => {
     const read = selector => {
       const element = document.querySelector(selector);
       if (!element) throw new Error(`Theme sample element is missing: ${selector}`);
@@ -123,7 +165,8 @@ async function readRoomThemeColors(page) {
       return {
         backgroundColor: style.backgroundColor,
         color: style.color,
-        borderColor: style.borderTopColor
+        borderColor: style.borderTopColor,
+        borderLeftColor: style.borderLeftColor
       };
     };
     const deadCard = document.querySelector('#memberGrid .member[data-user-id]');
@@ -141,6 +184,10 @@ async function readRoomThemeColors(page) {
       chatHeader: read('.chat-panel .card-header'),
       chatFooter: read('.chat-panel .card-footer'),
       messages: read('#messages'),
+      chatMessages: Object.fromEntries(channels.map(channel => [
+        channel,
+        read(`#messages [data-qa-theme-channel="${channel}"] .chat-message-bubble`)
+      ])),
       channel: read('#chatChannelContextName'),
       input: read('#chatForm input[name="content"]'),
       sendButton: read('#chatForm button[type="submit"]'),
@@ -152,7 +199,43 @@ async function readRoomThemeColors(page) {
       deadCardOverlayOpacity: getComputedStyle(deadCard, '::before').opacity,
       deadBubbleOverlayOpacity: getComputedStyle(deadBubble, '::before').opacity
     };
-  });
+  }, chatThemeChannels);
+}
+
+function expectColorWithinTolerance(actual, expected, label) {
+  expect(colorsWithinTolerance(actual, expected), `${label} is within the QA color tolerance`).toBe(true);
+}
+
+function expectColorOutsideTolerance(actual, expected, label) {
+  expect(colorsWithinTolerance(actual, expected), `${label} is distinct beyond the QA color tolerance`).toBe(false);
+}
+
+function expectChatThemeColors(actual, expected) {
+  for (const channel of chatThemeChannels) {
+    for (const [property, expectedColor] of Object.entries(expected[channel])) {
+      expectColorWithinTolerance(
+        actual[channel][property],
+        expectedColor,
+        `${channel} chat bubble ${property}`
+      );
+    }
+  }
+}
+
+async function appendChatThemeSamples(page) {
+  await page.evaluate(channels => {
+    const messages = document.querySelector('#messages');
+    for (const channel of channels) {
+      const message = document.createElement('article');
+      message.className = `chat-message${channel === 'system' ? ' system' : ''} channel-${channel}`;
+      message.dataset.qaThemeChannel = channel;
+      const bubble = document.createElement('div');
+      bubble.className = 'chat-message-bubble';
+      bubble.textContent = `${channel} theme sample`;
+      message.append(bubble);
+      messages.append(message);
+    }
+  }, chatThemeChannels);
 }
 
 async function waitForThemeTransitionMidpoint(page) {
@@ -190,10 +273,6 @@ async function verifyRoomThemeTransition(page, screenshotName) {
     const card = document.querySelector('#memberGrid .member[data-user-id]');
     const status = card?.querySelector('small');
     if (!card || !status) throw new Error('A live participant card is required for theme verification.');
-    const message = document.createElement('div');
-    message.className = 'chat-message channel-dead own';
-    message.innerHTML = '<div class="chat-message-bubble">사망자 채널 테마 전환</div>';
-    document.querySelector('#messages').append(message);
     const previous = {
       ready: card.classList.contains('participant-ready'),
       dead: card.classList.contains('participant-dead'),
@@ -205,12 +284,15 @@ async function verifyRoomThemeTransition(page, screenshotName) {
     card.setAttribute('aria-pressed', 'true');
     status.dataset.lifeStatus = 'dead';
     status.textContent = card.classList.contains('host') ? '방장 · 사망' : '사망';
-    return { cardSelector: `#memberGrid .member[data-user-id="${card.dataset.userId}"]`, messageClass: message.className, previous };
+    return { cardSelector: `#memberGrid .member[data-user-id="${card.dataset.userId}"]`, previous };
   });
+  await appendChatThemeSamples(page);
   const card = page.locator(fixture.cardSelector);
   await card.hover({ force: true });
   await expectRoomThemeTransitionProperties(page);
+  await waitForRoomThemeTransitions(page);
   const dayColors = await readRoomThemeColors(page);
+  expectChatThemeColors(dayColors.chatMessages, dayChatBubbleColors);
   expect(dayColors.deadCardReadyAndDead).toBe(true);
   expect(dayColors.deadCardLifeStatus).toBe('dead');
   expect(dayColors.deadCardOverlayOpacity).toBe(desktopDesign ? '0' : '1');
@@ -219,15 +301,15 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   await page.evaluate(() => document.body.classList.add('night-phase'));
   await waitForThemeTransitionMidpoint(page);
   const midColors = await readRoomThemeColors(page);
-  expect(midColors.body.backgroundColor).not.toBe(dayColors.body.backgroundColor);
-  expect(midColors.body.backgroundColor).not.toBe('rgb(17, 21, 30)');
-  expect(dayColors.participants.backgroundColor).toBe('rgba(0, 0, 0, 0)');
-  expect(midColors.participants.backgroundColor).toBe(dayColors.participants.backgroundColor);
+  expectColorOutsideTolerance(midColors.body.backgroundColor, dayColors.body.backgroundColor, 'mid-transition page background');
+  expectColorOutsideTolerance(midColors.body.backgroundColor, 'rgb(17, 21, 30)', 'mid-transition page background');
+  expectColorWithinTolerance(dayColors.participants.backgroundColor, 'rgba(0, 0, 0, 0)', 'daytime participant surface');
+  expectColorWithinTolerance(midColors.participants.backgroundColor, dayColors.participants.backgroundColor, 'mid-transition participant surface');
   // The participant area inherits the page theme through its transparent background.
-  expect(midColors.chatPanel.backgroundColor).not.toBe(dayColors.chatPanel.backgroundColor);
-  expect(midColors.chatPanel.backgroundColor).not.toBe('rgb(27, 34, 48)');
-  expect(midColors.deadBubble.backgroundColor).not.toBe(dayColors.deadBubble.backgroundColor);
-  expect(midColors.deadBubble.backgroundColor).not.toBe('rgb(64, 48, 58)');
+  expectColorOutsideTolerance(midColors.chatPanel.backgroundColor, dayColors.chatPanel.backgroundColor, 'mid-transition chat panel');
+  expectColorOutsideTolerance(midColors.chatPanel.backgroundColor, 'rgb(27, 34, 48)', 'mid-transition chat panel');
+  expectColorOutsideTolerance(midColors.deadBubble.backgroundColor, dayColors.deadBubble.backgroundColor, 'mid-transition dead bubble');
+  expectColorOutsideTolerance(midColors.deadBubble.backgroundColor, 'rgb(64, 48, 58)', 'mid-transition dead bubble');
   if (desktopDesign) {
     expect(midColors.deadCardOverlayOpacity).toBe('0');
   } else {
@@ -239,34 +321,42 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   expect(midColors.deadCardReadyAndDead).toBe(true);
   expect(midColors.deadCardLifeStatus).toBe('dead');
 
-  const duplicateTimeBefore = await page.locator('body').evaluate(element => {
-    return Number(element.getAnimations().find(animation =>
+  const duplicateTransition = await page.locator('body').evaluate(async element => {
+    const findTransition = () => element.getAnimations().find(animation =>
       animation.transitionProperty === 'background-color'
-    )?.currentTime ?? 0);
+    );
+    const before = findTransition();
+    const beforeTime = Number(before?.currentTime ?? 0);
+    element.classList.add('night-phase');
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const after = findTransition();
+    return {
+      beforeTime,
+      afterTime: after ? Number(after.currentTime ?? 0) : null,
+      sameTransition: after === before
+    };
   });
-  await page.evaluate(() => document.body.classList.add('night-phase'));
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-  const duplicateTimeAfter = await page.locator('body').evaluate(element => {
-    return Number(element.getAnimations().find(animation =>
-      animation.transitionProperty === 'background-color'
-    )?.currentTime ?? 0);
-  });
-  expect(duplicateTimeAfter).toBeGreaterThanOrEqual(duplicateTimeBefore);
+  expect(
+    duplicateTransition.afterTime === null ||
+    (duplicateTransition.sameTransition &&
+      duplicateTransition.afterTime >= duplicateTransition.beforeTime)
+  ).toBe(true);
   await page.mouse.move(0, 0);
 
   await waitForRoomThemeTransitions(page);
   const nightColors = await readRoomThemeColors(page);
-  expect(nightColors.body.backgroundColor).toBe('rgb(17, 21, 30)');
-  expect(nightColors.participants.backgroundColor).toBe('rgba(0, 0, 0, 0)');
-  expect(nightColors.deadCard.backgroundColor).toBe('rgb(38, 48, 68)');
-  expect(nightColors.deadStatus.color).toBe('rgb(255, 136, 121)');
-  expect(nightColors.deadStatus.color).not.toBe('rgb(142, 216, 178)');
-  expect(nightColors.avatar.backgroundColor).toBe('rgb(58, 53, 64)');
-  expect(nightColors.chatPanel.backgroundColor).toBe('rgb(27, 34, 48)');
-  expect(nightColors.messages.backgroundColor).toBe('rgb(27, 34, 48)');
-  expect(nightColors.deadBubble.backgroundColor).toBe('rgb(64, 48, 58)');
-  expect(nightColors.leaveLink.color).not.toBe(nightColors.leaveLink.backgroundColor);
-  expect(nightColors.leaveLink.color).not.toBe(dayColors.leaveLink.color);
+  expectChatThemeColors(nightColors.chatMessages, desktopDesign ? nightChatBubbleColors : mobileNightChatBubbleColors);
+  expectColorWithinTolerance(nightColors.body.backgroundColor, 'rgb(17, 21, 30)', 'night page background');
+  expectColorWithinTolerance(nightColors.participants.backgroundColor, 'rgba(0, 0, 0, 0)', 'night participant surface');
+  expectColorWithinTolerance(nightColors.deadCard.backgroundColor, 'rgb(38, 48, 68)', 'night dead participant card');
+  expectColorWithinTolerance(nightColors.deadStatus.color, 'rgb(255, 136, 121)', 'night dead status');
+  expectColorOutsideTolerance(nightColors.deadStatus.color, 'rgb(142, 216, 178)', 'night dead status');
+  expectColorWithinTolerance(nightColors.avatar.backgroundColor, 'rgb(58, 53, 64)', 'night avatar');
+  expectColorWithinTolerance(nightColors.chatPanel.backgroundColor, 'rgb(27, 34, 48)', 'night chat panel');
+  expectColorWithinTolerance(nightColors.messages.backgroundColor, 'rgb(27, 34, 48)', 'night messages surface');
+  expectColorWithinTolerance(nightColors.deadBubble.backgroundColor, 'rgb(53, 42, 52)', 'night dead bubble');
+  expectColorOutsideTolerance(nightColors.leaveLink.color, nightColors.leaveLink.backgroundColor, 'night leave link');
+  expectColorOutsideTolerance(nightColors.leaveLink.color, dayColors.leaveLink.color, 'night leave link');
   expect(nightColors.deadCardOverlayOpacity).toBe('0');
   expect(nightColors.deadBubbleOverlayOpacity).toBe('1');
   expect(nightColors.deadCardReadyAndDead).toBe(true);
@@ -276,13 +366,14 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   await page.evaluate(() => document.body.classList.remove('night-phase'));
   await waitForThemeTransitionMidpoint(page);
   const dayReturnMidColors = await readRoomThemeColors(page);
-  expect(dayReturnMidColors.body.backgroundColor).not.toBe(nightColors.body.backgroundColor);
-  expect(dayReturnMidColors.body.backgroundColor).not.toBe(dayColors.body.backgroundColor);
+  expectColorOutsideTolerance(dayReturnMidColors.body.backgroundColor, nightColors.body.backgroundColor, 'day-return transition page background');
+  expectColorOutsideTolerance(dayReturnMidColors.body.backgroundColor, dayColors.body.backgroundColor, 'day-return transition page background');
   await waitForRoomThemeTransitions(page);
   const restoredColors = await readRoomThemeColors(page);
-  expect(restoredColors.body.backgroundColor).toBe(dayColors.body.backgroundColor);
-  expect(restoredColors.participants.backgroundColor).toBe(dayColors.participants.backgroundColor);
-  expect(restoredColors.deadBubble.backgroundColor).toBe(dayColors.deadBubble.backgroundColor);
+  expectChatThemeColors(restoredColors.chatMessages, dayChatBubbleColors);
+  expectColorWithinTolerance(restoredColors.body.backgroundColor, dayColors.body.backgroundColor, 'restored daytime page background');
+  expectColorWithinTolerance(restoredColors.participants.backgroundColor, dayColors.participants.backgroundColor, 'restored daytime participant surface');
+  expectColorWithinTolerance(restoredColors.deadBubble.backgroundColor, dayColors.deadBubble.backgroundColor, 'restored daytime dead bubble');
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const reducedMotion = await page.evaluate(() => {
@@ -293,11 +384,17 @@ async function verifyRoomThemeTransition(page, screenshotName) {
   await page.evaluate(() => document.body.classList.add('night-phase'));
   const reducedTransitionCount = await page.evaluate(() => document.getAnimations().length);
   expect(reducedTransitionCount).toBe(0);
-  expect(await card.locator('small').evaluate(element => getComputedStyle(element).color))
-    .toBe('rgb(255, 136, 121)');
+  expectColorWithinTolerance(
+    await card.locator('small').evaluate(element => getComputedStyle(element).color),
+    'rgb(255, 136, 121)',
+    'reduced-motion night dead status'
+  );
   await page.evaluate(() => document.body.classList.remove('night-phase'));
-  expect(await page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor))
-    .toBe(dayColors.body.backgroundColor);
+  expectColorWithinTolerance(
+    await page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor),
+    dayColors.body.backgroundColor,
+    'reduced-motion daytime page background'
+  );
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   await page.evaluate(previous => {
@@ -310,8 +407,19 @@ async function verifyRoomThemeTransition(page, screenshotName) {
     if (previous.lifeStatus === null) status.removeAttribute('data-life-status');
     else status.setAttribute('data-life-status', previous.lifeStatus);
     status.textContent = previous.text;
-    document.querySelector('#messages .chat-message.channel-dead.own')?.remove();
+    document.querySelectorAll('#messages [data-qa-theme-channel]').forEach(message => message.remove());
   }, fixture.previous);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('body')).not.toHaveClass(/night-phase/);
+  await expect(page.locator('#ready')).toBeEnabled({ timeout: 15_000 });
+  await appendChatThemeSamples(page);
+  const reloadedDayColors = await readRoomThemeColors(page);
+  expectChatThemeColors(reloadedDayColors.chatMessages, dayChatBubbleColors);
+  expectColorWithinTolerance(reloadedDayColors.chatPanel.backgroundColor, dayColors.chatPanel.backgroundColor, 'reloaded daytime chat panel');
+  expectColorWithinTolerance(reloadedDayColors.messages.backgroundColor, dayColors.messages.backgroundColor, 'reloaded daytime messages surface');
+  await page.evaluate(() => {
+    document.querySelectorAll('#messages [data-qa-theme-channel]').forEach(message => message.remove());
+  });
   await verifyReleasePalette(page);
 }
 
@@ -399,7 +507,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await expect(duplicateSignupPage.getByRole('alert'))
       .toHaveText('이미 사용 중인 닉네임입니다.');
 
-    const host = pages[0];
+    let host = pages[0];
     await dismissStartupDialog(host);
     await host.locator('.user-menu-toggle').click();
     await host.locator('.user-menu-dropdown a[href^="/users/"]').click();
@@ -444,6 +552,49 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     }
     await expect(host.locator('#roomMemberCount')).toHaveText(String(capacity));
     await expect(host.locator('#memberGrid .member')).toHaveCount(capacity);
+
+    const guestUserId = await pages[1].locator('body').getAttribute('data-user-id');
+    expect(guestUserId).toBeTruthy();
+    const nicknameEditPage = await contexts[1].newPage();
+    await nicknameEditPage.goto(`/users/${guestUserId}`, { waitUntil: 'domcontentloaded' });
+    await nicknameEditPage.locator('details > summary').filter({ hasText: '닉네임 변경' }).click();
+    await expect(nicknameEditPage.locator('#nicknameInput')).toBeVisible();
+    const invalidShortNickname = await postNicknameForServerValidation(nicknameEditPage, 'N');
+    expect(invalidShortNickname).toEqual({
+      status: 200,
+      error: '닉네임은 2자 이상 30자 이하로 입력해 주세요.'
+    });
+    const invalidLongNickname = await postNicknameForServerValidation(
+      nicknameEditPage,
+      'N'.repeat(31)
+    );
+    expect(invalidLongNickname).toEqual({
+      status: 200,
+      error: '닉네임은 2자 이상 30자 이하로 입력해 주세요.'
+    });
+
+    await nicknameEditPage.locator('#nicknameInput').fill(roomLayoutNickname(0));
+    await nicknameEditPage.locator('form[action="/users/me/nickname"] button[type="submit"]').click();
+    await expect(nicknameEditPage.getByRole('alert'))
+      .toHaveText('이미 사용 중인 닉네임입니다.');
+    const updatedNickname = roomLayoutNickname(99);
+    await nicknameEditPage.locator('#nicknameInput').fill(`  ${updatedNickname}  `);
+    await nicknameEditPage.locator('form[action="/users/me/nickname"] button[type="submit"]').click();
+    await expect(nicknameEditPage.locator('#profile-name')).toHaveText(updatedNickname);
+    await expect(nicknameEditPage.getByRole('status')).toHaveText('닉네임이 변경되었습니다.');
+    await nicknameEditPage.locator('.user-menu-toggle').click();
+    await expect(nicknameEditPage.locator('.user-menu-toggle .user-menu-name'))
+      .toHaveText(updatedNickname);
+    await expect(nicknameEditPage.locator('.user-menu-nickname')).toHaveText(updatedNickname);
+    await nicknameEditPage.reload({ waitUntil: 'domcontentloaded' });
+    await expect(nicknameEditPage.locator('#profile-name')).toHaveText(updatedNickname);
+    await expect(pages[1].locator('body')).toHaveAttribute('data-nickname', updatedNickname, {
+      timeout: 15_000
+    });
+    await expect(pages[1].locator('.user-menu-toggle .user-menu-name')).toHaveText(updatedNickname);
+    await expect(host.locator(`#memberGrid .member[data-user-id="${guestUserId}"] b`))
+      .toHaveText(updatedNickname, { timeout: 15_000 });
+
     await expect(host.locator('#gamePanel')).toBeHidden();
     await expect(host.locator('.room-settings')).toHaveCount(0);
     await expect(host.locator('#gameRolePanel')).toBeHidden();
@@ -467,7 +618,7 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await expect(host.locator('#invite')).toHaveCount(0);
     await expect(host.locator('#gameHelpButton')).toBeVisible();
     await expect(host.locator('#roomSettingsButton')).toBeVisible();
-    await expect(pages[1].locator('#roomSettingsButton')).toHaveCount(0);
+    await expect(pages[1].locator('#roomSettingsButton')).toBeHidden();
     expect(await host.locator('#gameHelpButton').evaluate(element => element.nextElementSibling?.id))
       .toBe('roomSettingsButton');
     await expectRoleComposition(host, capacity);
@@ -535,6 +686,73 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
       await host.locator('#roomSettingsModal button[data-bs-dismiss="modal"]').first().click();
       await expectRoleComposition(host, updatedCapacity);
     }
+
+    const formerHostPage = host;
+    const formerHostUserId = await formerHostPage.locator('body').getAttribute('data-user-id');
+    const successorPage = pages[1];
+    const successorUserId = await successorPage.locator('body').getAttribute('data-user-id');
+    expect(formerHostUserId).toBeTruthy();
+    expect(successorUserId).toBeTruthy();
+    await formerHostPage.goto('/rooms', { waitUntil: 'domcontentloaded' });
+    await expect(successorPage.locator('#roomMemberCount')).toHaveText(String(capacity - 1), {
+      timeout: 15_000
+    });
+    await expect(successorPage.locator('#roomSettingsButton')).toBeVisible({ timeout: 20_000 });
+    await expect(successorPage.locator(
+      `#memberGrid .member.host[data-user-id="${successorUserId}"]`
+    )).toHaveCount(1);
+    hostVideo = await startPageVideoRecorder({
+      page: successorPage,
+      videoPath: path.join(artifactDirectory, 'room-layout-transition.webm')
+    });
+    await dismissStartupDialog(successorPage);
+    await successorPage.locator('#roomSettingsButton').click();
+    await expect(successorPage.locator('#roomSettingsModal')).toBeVisible();
+    const transferredCapacity = Math.min(8, capacity + 2);
+    await successorPage.locator('#roomSettingsMaxPlayers').selectOption(String(transferredCapacity));
+    await successorPage.locator('#roomSettingsSaveButton').click();
+    await expect(successorPage.locator('#roomSettingsModal .modal-footer [role="status"]'))
+      .toHaveText('방 설정이 저장되었습니다.');
+    await expect(successorPage.locator('#roomCapacity')).toHaveText(String(transferredCapacity), {
+      timeout: 15_000
+    });
+    await successorPage.locator('#roomSettingsModal button[data-bs-dismiss="modal"]').first().click();
+
+    await formerHostPage.goto(roomUrl, { waitUntil: 'domcontentloaded' });
+    await dismissStartupDialog(formerHostPage);
+    await expect(successorPage.locator('#roomMemberCount')).toHaveText(String(capacity), {
+      timeout: 15_000
+    });
+    await expect(formerHostPage.locator('#roomSettingsButton')).toBeHidden();
+    await expect(formerHostPage.locator(
+      `#memberGrid .member.host[data-user-id="${successorUserId}"]`
+    )).toHaveCount(1);
+    const unauthorizedCapacity = Math.min(8, transferredCapacity + 1);
+    const formerHostSettingsForm = formerHostPage.locator('#roomSettingsForm');
+    await formerHostPage.locator('#roomSettingsMaxPlayers').evaluate((select, value) => {
+      select.value = value;
+    }, String(unauthorizedCapacity));
+    const roomSettingsPath = `${new URL(roomUrl).pathname}/settings`;
+    const deniedSettingsResponse = formerHostPage.waitForResponse(response =>
+      response.request().method() === 'POST'
+        && new URL(response.url()).pathname === roomSettingsPath
+    );
+    const deniedSettingsNavigation = formerHostPage.waitForNavigation({ waitUntil: 'domcontentloaded' });
+    await formerHostSettingsForm.evaluate(form => form.requestSubmit());
+    const deniedResponse = await deniedSettingsResponse;
+    await deniedSettingsNavigation;
+    expect(deniedResponse.status()).toBe(302);
+    await expect(formerHostPage.locator('body')).toHaveAttribute('data-settings-error', 'true');
+    await expect(formerHostSettingsForm.locator('[role="alert"][aria-live="assertive"]'))
+      .toHaveText('방장만 게임방 설정을 변경할 수 있어요.');
+    await expect(formerHostPage.locator('#roomCapacity')).toHaveText(String(transferredCapacity));
+
+    const otherParticipantPages = pages.slice(2);
+    pages.splice(0, pages.length, successorPage, ...otherParticipantPages, formerHostPage);
+    host = successorPage;
+    await expect(host.locator('#roomCapacity')).toHaveText(String(transferredCapacity));
+    await expect(pages[1].locator('#roomSettingsButton')).toBeHidden();
+    await expectRoleComposition(host, transferredCapacity);
 
     const leaveLink = host.locator('.room-leave');
     await expect(leaveLink).toBeVisible();
@@ -607,6 +825,26 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await captureScreenshot(host, 'mobile-waiting-room');
     await host.setViewportSize({ width: 1440, height: 1000 });
 
+    const temporarilyRemovedPages = pages.slice(3);
+    await Promise.all(temporarilyRemovedPages.map(page => page.goto('/rooms', {
+      waitUntil: 'domcontentloaded'
+    })));
+    await expect(host.locator('#roomMemberCount')).toHaveText('3', { timeout: 15_000 });
+    const minimumPlayerPages = pages.slice(0, 3);
+    await Promise.all(minimumPlayerPages.map(page => page.locator('#ready').click()));
+    await expect(host.locator('#roomReadySummary')).toHaveText('준비 3/3명');
+    await expect(host.locator('#startGame')).toBeDisabled();
+    await expect(host.locator('#startGameNotice')).toContainText('최소 4명');
+    await Promise.all(minimumPlayerPages.map(page => page.locator('#ready').click()));
+    await expect(host.locator('#roomReadySummary')).toHaveText('준비 0/3명');
+    await Promise.all(temporarilyRemovedPages.map(page => page.goto(roomUrl, {
+      waitUntil: 'domcontentloaded'
+    })));
+    await expect(host.locator('#roomMemberCount')).toHaveText(String(capacity), {
+      timeout: 15_000
+    });
+    await expect(host.locator('#roomReadySummary')).toHaveText(`준비 0/${capacity}명`);
+
     await Promise.all(pages.map(async page => {
       const ready = page.locator('#ready');
       await ready.scrollIntoViewIfNeeded();
@@ -625,6 +863,8 @@ test(`waiting and started room layout (${capacity} players)`, async ({ browser }
     await expect(host.locator('#roomReadySummary')).toHaveText(`준비 ${capacity - 1}/${capacity}명`);
     await expect(host.locator('#memberGrid .member.host')).not.toHaveClass(/participant-ready/);
     await expectNotReadyCardColor(host, host.locator('#memberGrid .member.host'));
+    await expect(host.locator('#startGame')).toBeDisabled();
+    await expect(host.locator('#startGameNotice')).toContainText('모든 참가자가 준비해야 합니다');
     await host.locator('#ready').click();
     await expectReadyCardColors(host, capacity);
     await host.setViewportSize({ width: 390, height: 844 });

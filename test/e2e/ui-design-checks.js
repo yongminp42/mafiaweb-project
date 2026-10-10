@@ -12,7 +12,7 @@ export async function readReviewedDesignColors(page, id = 'waiting-desktop') {
   const reference = references.find(item => item.id === id);
   if (!reference) throw new Error(`BLOCKED: No reviewed design mapping for ${id}.`);
   const colors = await decodeDesignColors(page, reference);
-  const palette = { colors, tolerance: reference.colorTolerance };
+  const palette = { colors };
   cache.set(id, palette);
   return palette;
 }
@@ -28,7 +28,7 @@ async function decodeDesignColors(page, reference) {
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.drawImage(image, 0, 0);
     return Object.fromEntries(Object.entries(samples).map(([name, point]) =>
-      [name, point ? Array.from(context.getImageData(...point, 1, 1).data).slice(0, 3) : null]
+      [name, point ? Array.from(context.getImageData(...point, 1, 1).data) : null]
     ));
   }, { dataUrl: reference.dataUrl, samples: reference.samples });
 }
@@ -49,13 +49,12 @@ export async function captureDesignComparison(page, id, artifactDirectory) {
   await page.evaluate(() => document.fonts.ready);
   const expected = await decodeDesignColors(page, reference);
   const actual = await page.evaluate(() => {
-    const rgb = color => color.match(/[\d.]+/g).slice(0, 3).map(Number);
     const background = element => {
       for (let current = element; current; current = current.parentElement) {
         const color = getComputedStyle(current).backgroundColor;
-        if (color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return rgb(color);
+        if (color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return color;
       }
-      return [255, 255, 255];
+      return 'rgb(255, 255, 255)';
     };
     const left = document.querySelector('.room-left-column').getBoundingClientRect();
     const right = document.querySelector('.room-chat-column').getBoundingClientRect();

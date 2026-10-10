@@ -1,4 +1,4 @@
-import { access, stat, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -55,6 +55,7 @@ export async function inspectEnvironment({
   platform = process.platform, env = process.env, projectPath = process.cwd(),
   exists = isExecutable, version = queryVersion,
   fileExists = file => stat(file).then(info => info.isFile(), () => false),
+  readText = file => readFile(file, 'utf8').catch(() => ''),
   browserCheck = inspectNativeVideo
 } = {}) {
   const commands = platformCommands(platform);
@@ -70,6 +71,47 @@ export async function inspectEnvironment({
     }
     return null;
   };
+  const explicitDatabaseSelector = String(env.QA_MARIADB_CLIENT_PATH || '').trim();
+  let databaseClient = null;
+  let explicitDatabaseSelectorInvalid = false;
+  if (explicitDatabaseSelector) {
+    const selectedName = paths.basename(explicitDatabaseSelector).toLowerCase();
+    explicitDatabaseSelectorInvalid = !commands.databaseClients.some(name => name.toLowerCase() === selectedName)
+      || !await exists(explicitDatabaseSelector);
+    if (!explicitDatabaseSelectorInvalid) databaseClient = explicitDatabaseSelector;
+  } else {
+    databaseClient = await find(commands.databaseClients);
+    if (!databaseClient) {
+      const projectClientRoot = paths.join(projectPath, 'output', 'qa-tools', 'mariadb-client', 'bin');
+      for (const name of commands.databaseClients) {
+        const candidate = paths.join(projectClientRoot, name);
+        if (await exists(candidate)) { databaseClient = candidate; break; }
+      }
+    }
+    if (!databaseClient && commands.windows) {
+      for (const programRoot of [env.ProgramFiles, env['ProgramFiles(x86)']].filter(Boolean)) {
+        let entries = [];
+        try { entries = await readdir(programRoot, { withFileTypes: true }); } catch { /* inaccessible roots are not candidates */ }
+        const mariaDbRoots = entries.filter(entry => entry.isDirectory() && /^MariaDB/i.test(entry.name))
+          .map(entry => paths.join(programRoot, entry.name)).sort((left, right) => right.localeCompare(left));
+        for (const root of mariaDbRoots) {
+          for (const name of commands.databaseClients) {
+            const candidate = paths.join(root, 'bin', name);
+            if (await exists(candidate)) { databaseClient = candidate; break; }
+          }
+          if (databaseClient) break;
+        }
+        if (databaseClient) break;
+      }
+    }
+  }
+  const h2SchemaPath = paths.join(projectPath, 'src', 'test', 'resources', 'schema.sql');
+  const h2BuildText = await readText(paths.join(projectPath, 'build.gradle'));
+  const h2Declared = /^\s*developmentOnly\s+.*com\.h2database:h2/m.test(h2BuildText);
+  const h2SchemaAvailable = await fileExists(h2SchemaPath);
+  const h2FallbackAvailable = h2Declared && h2SchemaAvailable;
+  const databaseMode = databaseClient ? 'mariadb' : !explicitDatabaseSelectorInvalid && h2FallbackAvailable
+    ? 'isolated-h2' : 'BLOCKED';
   const javaHome = env.QA_JAVA_HOME || env.JDK17_HOME || env.JAVA_HOME;
   const java = await find([commands.windows ? 'java.exe' : 'java'],
     javaHome ? paths.join(javaHome, 'bin', commands.windows ? 'java.exe' : 'java') : null);
@@ -78,7 +120,7 @@ export async function inspectEnvironment({
     npm: await find([commands.npm]),
     java,
     powershell: await find(commands.powershell, env.QA_POWERSHELL_PATH),
-    database: await find(commands.databaseClients, env.QA_MARIADB_CLIENT_PATH),
+    database: databaseClient,
     gradleLauncher: commands.windows ? await find(['cmd.exe'], env.ComSpec) : await find(['bash'])
   };
   const versions = Object.fromEntries(await Promise.all(Object.entries(tools)
@@ -112,7 +154,11 @@ export async function inspectEnvironment({
     qaBlocked.push('A supported JDK 17+ runtime is required to launch Gradle; Gradle resolves the project Java 17 toolchain separately.');
   }
   if (!wrapperReady || !tools.gradleLauncher) qaBlocked.push('The platform Gradle wrapper or launcher is unavailable.');
-  if (!tools.database) qaBlocked.push('A compatible MariaDB/MySQL client is unavailable.');
+  if (databaseMode === 'BLOCKED') {
+    qaBlocked.push(explicitDatabaseSelectorInvalid
+      ? 'QA_MARIADB_CLIENT_PATH is invalid; explicit database-tool selections do not fall back to H2.'
+      : 'No MariaDB/MySQL client or usable isolated H2 runtime and schema are available.');
+  }
   const nativeVideo = await browserCheck();
   if (nativeVideo.status !== 'AVAILABLE') qaBlocked.push(nativeVideo.reason || 'Installed Chromium and native recording bundles are unavailable.');
   return {
@@ -120,6 +166,13 @@ export async function inspectEnvironment({
     javaHome: javaHome || null,
     javaToolchain: { languageVersion: 17, status: 'DEFERRED_TO_GRADLE' },
     wrapperPath, wrapperReady, dependencies, nativeVideo,
+    databaseMode,
+    h2Fallback: {
+      available: h2FallbackAvailable,
+      runtimeDeclared: h2Declared,
+      schemaAvailable: h2SchemaAvailable,
+      schemaPath: h2SchemaAvailable ? h2SchemaPath : null
+    },
     unitTests: { status: unitBlocked.length ? 'BLOCKED' : 'PASS', reasons: unitBlocked },
     fullQa: { status: qaBlocked.length ? 'BLOCKED' : 'PASS', reasons: qaBlocked },
     databaseConnection: 'NOT RUN (inspection only)',

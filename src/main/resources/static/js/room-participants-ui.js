@@ -6,6 +6,7 @@
       roomCapacity,
       roomStatus,
       roomSettingsButton,
+      roomSettingsModal,
       roomPlayerCount,
       roomMemberCount,
       playerMemoModalElement,
@@ -277,6 +278,9 @@
         const canUseRoomSettings = state.currentParticipant?.host === true
           || (!state.currentParticipant && isRoomHost);
         roomSettingsButton.hidden = state.gameStarted || !canUseRoomSettings;
+        if (roomSettingsButton.hidden) {
+          window.bootstrap?.Modal.getInstance?.(roomSettingsModal)?.hide();
+        }
       }
       const emptySeats = Math.max(state.capacity - participants.length, 0);
       const existingEmptySeats = Array.from(memberGrid.querySelectorAll('.member.empty-seat'));
