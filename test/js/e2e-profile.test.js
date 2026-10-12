@@ -206,7 +206,8 @@ test('E2E scopes and the six QA profiles are isolated', async () => {
   assert.ok(workerProbeHelper, 'The shared worker-probe helper must exist.');
   assert.match(workerProbeHelper, /Join-Path \$ProjectPath 'scripts\\qa\\worker-probe\.cjs'/);
   assert.match(workerProbeHelper, /'--cwd', \$ProjectPath/);
-  assert.match(workerProbeSource, /fork\(resolvedModulePath, args\.map\(String\), forkOptions\)/);
+  assert.match(workerProbeSource, /forkWorker = fork/);
+  assert.match(workerProbeSource, /forkWorker\(resolvedModulePath, args\.map\(String\), forkOptions\)/);
   assert.match(workerProbeSource, /execArgv: \[\]/);
   assert.match(workerProbeSource, /delete childEnvironment\.NODE_OPTIONS/);
   assert.match(workerProbeSource, /cwd: resolvedCwd/);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   compareDesignMeasurements,
@@ -42,16 +43,18 @@ test('reviewed image hashes detect changed references without approving the curr
   const loaded = await loadDesignReferences();
   assert.equal(loaded.references.length, 2);
   assert.equal(loaded.inventory.filter(item => item.path.endsWith('.png')).length >= 2, true);
-  const output = path.resolve('output/test_output', new Date().toISOString().slice(0, 10), 'ui-design-contract-unit');
-  await mkdir(output, { recursive: true });
-  const root = await mkdtemp(path.join(output, 'changed-reference-'));
-  await mkdir(path.join(root, 'scripts/qa'), { recursive: true });
-  await mkdir(path.join(root, 'design'), { recursive: true });
-  const contract = JSON.parse(await readFile(new URL('../../scripts/qa/ui-design-contract.json', import.meta.url), 'utf8'));
-  await writeFile(path.join(root, 'scripts/qa/ui-design-contract.json'), JSON.stringify(contract));
-  for (const item of contract.references) {
-    await writeFile(path.join(root, item.path), await readFile(path.resolve(item.path)));
+  const root = await mkdtemp(path.join(tmpdir(), 'mafia-design-reference-unit-'));
+  try {
+    await mkdir(path.join(root, 'scripts/qa'), { recursive: true });
+    await mkdir(path.join(root, 'design'), { recursive: true });
+    const contract = JSON.parse(await readFile(new URL('../../scripts/qa/ui-design-contract.json', import.meta.url), 'utf8'));
+    await writeFile(path.join(root, 'scripts/qa/ui-design-contract.json'), JSON.stringify(contract));
+    for (const item of contract.references) {
+      await writeFile(path.join(root, item.path), await readFile(path.resolve(item.path)));
+    }
+    await writeFile(path.join(root, contract.references[0].path), 'changed image');
+    await assert.rejects(loadDesignReferences(root), /BLOCKED: Missing or changed reviewed design reference/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
-  await writeFile(path.join(root, contract.references[0].path), 'changed image');
-  await assert.rejects(loadDesignReferences(root), /BLOCKED: Missing or changed reviewed design reference/);
 });

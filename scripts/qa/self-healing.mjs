@@ -163,10 +163,11 @@ export function renderSelfHealingReport(summary) {
   return `# QA 자동 수정 결과\n\n- 선택 프로필: ${summary.profile}\n- 기준 프로필: ${summary.baseProfile}\n- 최종 결과: ${summary.status}\n- 자동 수정 후 통과: ${summary.healed ? '예' : '아니오'}\n- 최초 결과: ${summary.initialVerdict}\n- 수정 횟수: ${summary.repairCount}/${summary.maxRepairAttempts} (프로필 통합 한도)\n\n각 실행의 결과는 아래 보고서에 별도로 보존됩니다. 최종 실행의 통과는 이전 실패를 덮어쓰지 않습니다.\n\n| 시도 | 실행 ID | 결과 | 보고서 |\n|---|---|---|---|\n${rows}\n\n## 수정 이력\n\n${fixes || '자동 소스 수정이 수행되지 않았습니다.'}\n`;
 }
 
-async function artifactPath(file) {
+async function artifactPath(file, projectRoot) {
   if (typeof file !== 'string' || !file) throw new Error('An artifact path is required.');
-  const root = await realpath('output/test_output');
-  const resolved = path.resolve(file);
+  const workspaceRoot = path.resolve(projectRoot);
+  const root = await realpath(path.join(workspaceRoot, 'output', 'test_output'));
+  const resolved = path.resolve(workspaceRoot, file);
   const parent = await realpath(path.dirname(resolved));
   const relative = path.relative(root, path.join(parent, path.basename(resolved)));
   if (!/^\d{4}-\d{2}-\d{2}[\\/][^\\/]+[\\/]/.test(relative) || relative.split(/[\\/]/).includes('..')) {
@@ -175,46 +176,57 @@ async function artifactPath(file) {
   return resolved;
 }
 
-async function verifyEvidence(files) {
+async function verifyEvidence(files, projectRoot) {
   for (const file of files) {
-    const resolved = await artifactPath(file);
+    const resolved = await artifactPath(file, projectRoot);
     const actual = await realpath(resolved);
     if (path.relative(actual, resolved) !== '' || !(await stat(actual)).isFile()) throw new Error(`Invalid evidence artifact: ${file}`);
   }
 }
 
-async function main(args) {
-  const [command, inputPath, outputPath, reportPath] = args;
-  if (!['decision', 'summary'].includes(command) || !inputPath || !outputPath || args.length > 4 ||
-      (command === 'decision' && reportPath)) {
-    throw new Error('Usage: node scripts/qa/self-healing.mjs decision|summary <input.json> <output.json> [summary.md]');
-  }
-  await verifyEvidence([inputPath]);
-  const input = JSON.parse(await readFile(await artifactPath(inputPath), 'utf8'));
-  let result;
-  if (command === 'decision') {
-    result = evaluateRepairDecision(input);
-    if (result.action === 'REPAIR') await verifyEvidence(input.evidencePaths);
-  } else {
-    for (const repair of input.repairs ?? []) {
-      await verifyEvidence([repair.decisionPath]);
-      repair.decision = JSON.parse(await readFile(await artifactPath(repair.decisionPath), 'utf8'));
+export async function runSelfHealingCommand(args, { projectRoot = process.cwd() } = {}) {
+  try {
+    const [command, inputPath, outputPath, reportPath] = args;
+    if (!['decision', 'summary'].includes(command) || !inputPath || !outputPath || args.length > 4 ||
+        (command === 'decision' && reportPath)) {
+      throw new Error('Usage: node scripts/qa/self-healing.mjs decision|summary <input.json> <output.json> [summary.md]');
     }
-    result = summarizeSelfHealing(input);
-    await verifyEvidence(result.attempts.map(attempt => attempt.reportPath));
-    await verifyEvidence(result.repairs.flatMap(repair => [repair.decisionPath, repair.diffPath, repair.verificationPath]));
+    await verifyEvidence([inputPath], projectRoot);
+    const input = JSON.parse(await readFile(await artifactPath(inputPath, projectRoot), 'utf8'));
+    let result;
+    if (command === 'decision') {
+      result = evaluateRepairDecision(input);
+      if (result.action === 'REPAIR') await verifyEvidence(input.evidencePaths, projectRoot);
+    } else {
+      for (const repair of input.repairs ?? []) {
+        await verifyEvidence([repair.decisionPath], projectRoot);
+        repair.decision = JSON.parse(await readFile(await artifactPath(repair.decisionPath, projectRoot), 'utf8'));
+      }
+      result = summarizeSelfHealing(input);
+      await verifyEvidence(result.attempts.map(attempt => attempt.reportPath), projectRoot);
+      await verifyEvidence(result.repairs.flatMap(repair => [repair.decisionPath, repair.diffPath, repair.verificationPath]), projectRoot);
+    }
+    await writeFile(await artifactPath(outputPath, projectRoot), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
+    if (reportPath) await writeFile(await artifactPath(reportPath, projectRoot), renderSelfHealingReport(result), { flag: 'wx' });
+    const message = `${result.action ?? result.status}: ${result.reason ?? 'Self-healing session summary saved.'}\n`;
+    const exitCode = command === 'decision'
+      ? ({ REPAIR: 0, COMPLETE: 0, STOP: 1, BLOCKED: 2, INVESTIGATE: 4 }[result.action] ?? 2)
+      : ({ PASS: 0, FAIL: 1, BLOCKED: 2, PARTIAL: 3, 'NOT RUN': 2 }[result.status] ?? 2);
+    return { result, exitCode, stdout: message, stderr: '' };
+  } catch (error) {
+    return {
+      result: null,
+      exitCode: 2,
+      stdout: '',
+      stderr: `Self-healing evaluation failed: ${error.message}\n`
+    };
   }
-  await writeFile(await artifactPath(outputPath), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
-  if (reportPath) await writeFile(await artifactPath(reportPath), renderSelfHealingReport(result), { flag: 'wx' });
-  process.stdout.write(`${result.action ?? result.status}: ${result.reason ?? 'Self-healing session summary saved.'}\n`);
-  process.exitCode = command === 'decision'
-    ? ({ REPAIR: 0, COMPLETE: 0, STOP: 1, BLOCKED: 2, INVESTIGATE: 4 }[result.action] ?? 2)
-    : ({ PASS: 0, FAIL: 1, BLOCKED: 2, PARTIAL: 3, 'NOT RUN': 2 }[result.status] ?? 2);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  main(process.argv.slice(2)).catch(error => {
-    process.stderr.write(`Self-healing evaluation failed: ${error.message}\n`);
-    process.exitCode = 2;
+  runSelfHealingCommand(process.argv.slice(2)).then(execution => {
+    if (execution.stdout) process.stdout.write(execution.stdout);
+    if (execution.stderr) process.stderr.write(execution.stderr);
+    process.exitCode = execution.exitCode;
   });
 }

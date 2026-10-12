@@ -1,15 +1,20 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MAX_GAMEPLAY_VIDEO_COVERAGE_SHORTFALL_MS, getGameplayVideoCoverage,
   pageVideoContextOptions, startPageVideoRecorder, closeVideoContexts } from '../e2e/page-video.js';
 import { ensureNativeVideoBundle } from '../../scripts/qa/ensure-native-video.mjs';
 
-const root = path.resolve('output/test_output', new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
-}).format(new Date()), 'native-video-unit-' + randomUUID());
+// These fake videos and manifests are disposable unit fixtures. Real QA runs still
+// pass their required output/test_output directory to the recorder.
+const root = path.join(tmpdir(), 'mafiagame-native-video-unit-' + randomUUID());
+
+after(async () => {
+  await rm(root, { recursive: true, force: true });
+});
 
 test('native recording options override disabled caller recording and isolate every context', () => {
   const first = pageVideoContextOptions(root, { baseURL: 'http://localhost:8080', recordVideo: undefined });

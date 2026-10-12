@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PROFILE_DEFINITIONS, PROFILE_SELECTION_ORDER } from '../e2e/qa-profile-config.js';
 import { expectedPlaywrightCases } from '../../scripts/qa/playwright-result-contract.mjs';
-import { evaluateRepairDecision, summarizeSelfHealing, renderSelfHealingReport } from '../../scripts/qa/self-healing.mjs';
+import { evaluateRepairDecision, summarizeSelfHealing, renderSelfHealingReport,
+  runSelfHealingCommand } from '../../scripts/qa/self-healing.mjs';
 
 const profile = 'smoke-self-healing';
 const runId = 'qa-initial';
@@ -130,30 +131,35 @@ test('partial passes, incomplete cleanup, missing repair chains and failed focus
 });
 
 test('CLI records actual evidence, refuses absent artifacts and preserves existing outputs', async () => {
-  const dateRoot = path.resolve('output/test_output', new Date().toISOString().slice(0, 10));
-  await mkdir(dateRoot, { recursive: true });
-  const directory = await mkdtemp(path.join(dateRoot, 'qa-self-healing-fixture-'));
-  const evidence = path.join(directory, 'observed-failure.log');
-  await writeFile(evidence, 'Fixture: actual assertion failure.\n');
-  const inputPath = path.join(directory, 'triage.json');
-  const outputPath = path.join(directory, 'decision.json');
-  await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [evidence] })));
-  const cliEnvironment = { ...process.env };
-  // Run the real CLI without Node's inherited test-runner output interception.
-  delete cliEnvironment.NODE_TEST_CONTEXT;
-  const invoke = output => spawnSync(process.execPath,
-    ['scripts/qa/self-healing.mjs', 'decision', inputPath, output], { encoding: 'utf8', env: cliEnvironment });
-  const success = invoke(outputPath);
-  assert.equal(success.status, 0, success.stderr);
-  assert.equal(JSON.parse(await readFile(outputPath, 'utf8')).action, 'REPAIR');
-  const duplicate = invoke(outputPath);
-  assert.equal(duplicate.status, 2); assert.match(duplicate.stderr, /EEXIST/,
-    JSON.stringify({ stdout: duplicate.stdout, stderr: duplicate.stderr, signal: duplicate.signal, error: duplicate.error?.code }));
-  await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [path.join(directory, 'absent.log')] })));
-  const absent = invoke(path.join(directory, 'absent-decision.json'));
-  assert.equal(absent.status, 2); assert.match(absent.stderr, /ENOENT/);
-  await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [evidence] })));
-  const escape = invoke(path.resolve('qa-decision-outside.json'));
-  assert.equal(escape.status, 2);
-  assert.match(escape.stderr, /Artifacts must stay under/);
+  const projectRoot = await mkdtemp(path.join(tmpdir(), 'mafia-self-healing-fixture-'));
+  try {
+    const directory = path.join(projectRoot, 'output/test_output', new Date().toISOString().slice(0, 10), 'self-healing-unit');
+    await mkdir(directory, { recursive: true });
+    const evidence = path.join(directory, 'observed-failure.log');
+    await writeFile(evidence, 'Fixture: actual assertion failure.\n');
+    const inputPath = path.join(directory, 'triage.json');
+    const outputPath = path.join(directory, 'decision.json');
+    await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [evidence] })));
+    const invoke = output => runSelfHealingCommand(['decision', inputPath, output], { projectRoot });
+
+    const success = await invoke(outputPath);
+    assert.equal(success.exitCode, 0, success.stderr);
+    assert.equal(JSON.parse(await readFile(outputPath, 'utf8')).action, 'REPAIR');
+
+    const duplicate = await invoke(outputPath);
+    assert.equal(duplicate.exitCode, 2);
+    assert.match(duplicate.stderr, /EEXIST/);
+
+    await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [path.join(directory, 'absent.log')] })));
+    const absent = await invoke(path.join(directory, 'absent-decision.json'));
+    assert.equal(absent.exitCode, 2);
+    assert.match(absent.stderr, /ENOENT/);
+
+    await writeFile(inputPath, JSON.stringify(triage({ evidencePaths: [evidence] })));
+    const escape = await invoke(path.join(projectRoot, 'qa-decision-outside.json'));
+    assert.equal(escape.exitCode, 2);
+    assert.match(escape.stderr, /Artifacts must stay under/);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
 });
