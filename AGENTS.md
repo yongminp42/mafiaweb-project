@@ -46,6 +46,7 @@
 
 - 사용자가 명시적으로 요청하지 않는 한 `commit`, `amend`, `reset`, `revert`, `push` 등 Git 이력이나 원격 저장소를 변경하는 작업을 수행하지 않는다.
 - 커밋과 push는 각각 사용자의 명시적인 요청이 있을 때만 수행하며, 작업 중 임의로 커밋하지 않는다.
+- **빌드 JAR 포함 의무:** 사용자가 커밋·푸시 또는 PR을 요청하면 `build.gradle`의 현재 `version`과 `build/libs/`의 산출물을 대조한다. 현재 버전의 실행용 JAR과 `-plain.jar`가 없거나 애플리케이션 소스·버전 변경보다 오래됐으면 `gradlew assemble` 또는 `gradlew.bat assemble`을 실행해 다시 만든다. 생성된 두 JAR을 관련 변경과 함께 반드시 stage·commit·push하고 PR 전체 diff에도 포함한다. `build/**` 임시 산출물 제외 규칙, 미추적 상태 또는 생성 파일이라는 이유로 현재 버전 JAR을 빼지 않는다.
 - **PR에는 base 브랜치에 아직 포함되지 않은 head 브랜치의 모든 커밋과 변경사항을 커밋 수 제한 없이 포함한다.** PR을 만들기 전에 base/head를 명시하고 `base..head` 비교로 전체 커밋과 diff를 확인한다. 최신 커밋만 골라 올리거나 일부 커밋을 임의로 제외하지 않으며, PR 본문도 포함된 전체 변경 범위를 요약한다.
 - `git push`가 성공하면 직후 현재 브랜치의 upstream을 대상으로 `git pull --ff-only`를 반드시 1회 실행한다. pull이 실패하거나 fast-forward할 수 없으면 자동으로 merge·rebase·reset하지 말고 현재 상태와 원인을 사용자에게 보고한다.
 - 이미 생성한 커밋에 변경분을 합쳐 달라는 명시적 요청은 해당 커밋을 amend하는 것으로 처리한다. amend 대상이 이미 push된 경우 원격 브랜치가 예상한 이전 커밋을 가리키는지 확인한 뒤 `--force-with-lease`로만 갱신하고, 원격이 달라졌으면 덮어쓰지 말고 사용자에게 알린다.
