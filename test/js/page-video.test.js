@@ -1,15 +1,20 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MAX_GAMEPLAY_VIDEO_COVERAGE_SHORTFALL_MS, getGameplayVideoCoverage,
   pageVideoContextOptions, startPageVideoRecorder, closeVideoContexts } from '../e2e/page-video.js';
 import { ensureNativeVideoBundle } from '../../scripts/qa/ensure-native-video.mjs';
 
-const root = path.resolve('output/test_output', new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
-}).format(new Date()), 'native-video-unit-' + randomUUID());
+// These fake videos and manifests are disposable unit fixtures. Real QA runs still
+// pass their required output/test_output directory to the recorder.
+const root = path.join(tmpdir(), 'mafiagame-native-video-unit-' + randomUUID());
+
+after(async () => {
+  await rm(root, { recursive: true, force: true });
+});
 
 test('native recording options override disabled caller recording and isolate every context', () => {
   const first = pageVideoContextOptions(root, { baseURL: 'http://localhost:8080', recordVideo: undefined });
@@ -191,7 +196,7 @@ test('only missing Playwright recording bundles trigger installation', async () 
   const oldBrowserPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
   process.env.PLAYWRIGHT_BROWSERS_PATH = 'qa-test-browser-cache';
   const cachePath = path.resolve('qa-test-browser-cache');
-  const exists = async file => file.includes('chromium-1243') && file.includes('chrome-win64') || present;
+  const exists = async file => isFixtureChromium(file) || present;
   try {
     const result = await ensureNativeVideoBundle({ execute, exists });
     assert.equal(result.installed, true);
@@ -200,6 +205,11 @@ test('only missing Playwright recording bundles trigger installation', async () 
     assert.deepEqual(calls[1].args, ['install', 'ffmpeg', '--no-remove', '--no-progress']);
     assert.equal(calls[0].browserCachePath, cachePath);
     assert.equal(calls[1].browserCachePath, cachePath);
+    present = false;
+    calls.length = 0;
+    await assert.rejects(ensureNativeVideoBundle({ execute, exists, allowInstall: false }), /read-only environment inspection/);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].args.includes('--dry-run'));
     calls.length = 0;
     assert.equal((await ensureNativeVideoBundle({ execute, exists: async () => true })).installed, false);
     assert.equal(calls.length, 1);
@@ -214,7 +224,7 @@ test('bundle installation failure and missing post-install binary remain blocked
   const stdout = 'Chrome for Testing 153.0.8010.12 (playwright chromium v1243)\n  Install location: C:/native-cache/chromium-1243\nFFmpeg (playwright ffmpeg v1011)\n  Install location: C:/native-cache/ffmpeg-1011\nWinldd (playwright winldd v1007)\n  Install location: C:/native-cache/winldd-1007\n';
   const oldBrowserPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
   process.env.PLAYWRIGHT_BROWSERS_PATH = 'qa-test-browser-cache';
-  const exists = async file => file.includes('chromium-1243') && file.includes('chrome-win64');
+  const exists = async file => isFixtureChromium(file);
   try {
   for (const code of [1, 0]) {
     await assert.rejects(ensureNativeVideoBundle({ execute: async args => ({ code: args.includes('--dry-run') ? 0 : code, stdout }), exists }), /failed|unavailable/);
@@ -223,5 +233,39 @@ test('bundle installation failure and missing post-install binary remain blocked
   } finally {
     if (oldBrowserPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
     else process.env.PLAYWRIGHT_BROWSERS_PATH = oldBrowserPath;
+  }
+});
+
+function isFixtureChromium(file) {
+  const executable = process.platform === 'win32' ? path.join('chrome-win64', 'chrome.exe')
+    : process.platform === 'darwin' ? path.join('chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium')
+    : path.join('chrome-linux', 'chrome');
+  return file.includes('chromium-1243') && file.endsWith(executable);
+}
+
+test('successful bundle installation cannot pass a failed or incomplete post-install inspection', async () => {
+  const inventory = 'Chromium (playwright chromium v1243)\n  Install location: /qa-fixture/chromium-1243\nFFmpeg (playwright ffmpeg v1011)\n  Install location: /qa-fixture/ffmpeg-1011\nWinldd (playwright winldd v1007)\n  Install location: /qa-fixture/winldd-1007\n';
+  const previousCache = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  process.env.PLAYWRIGHT_BROWSERS_PATH = 'qa-test-browser-cache';
+  try {
+    for (const postInstall of [
+      { code: 1, stdout: inventory }, { code: 0, stdout: 'unexpected inventory' },
+      { code: 0, stdout: inventory, timedOut: true },
+      { code: 0, stdout: inventory, signal: 'SIGTERM' },
+      { code: 0, stdout: inventory, spawnError: 'fixture failure' },
+      { code: 0, stdout: inventory.split('Winldd')[0] }
+    ]) {
+      let installed = false;
+      await assert.rejects(ensureNativeVideoBundle({
+        execute: async args => {
+          if (!args.includes('--dry-run')) { installed = true; return { code: 0, stdout: '' }; }
+          return installed ? postInstall : { code: 0, stdout: inventory };
+        },
+        exists: async file => isFixtureChromium(file) || installed
+      }), /post-install inspection failed/);
+    }
+  } finally {
+    if (previousCache === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+    else process.env.PLAYWRIGHT_BROWSERS_PATH = previousCache;
   }
 });

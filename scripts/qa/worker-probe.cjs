@@ -31,7 +31,8 @@ function runWorkerProbe({
   runId,
   timeoutMs = 5000,
   eventFile,
-  execPath
+  execPath,
+  forkWorker = fork
 }) {
   if (typeof modulePath !== 'string' || !modulePath.trim()) {
     return Promise.resolve({ status: 'INVALID_MODULE_PATH', exitCode: null, readyReceived: false });
@@ -211,7 +212,7 @@ function runWorkerProbe({
         silent: true
       };
       if (execPath) forkOptions.execPath = execPath;
-      child = fork(resolvedModulePath, args.map(String), forkOptions);
+      child = forkWorker(resolvedModulePath, args.map(String), forkOptions);
     } catch (error) {
       spawnError = error;
       cleanupStatus = 'NOT_CREATED';

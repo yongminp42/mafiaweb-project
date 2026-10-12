@@ -121,7 +121,7 @@
     let visibleCount = 0;
     cards.forEach(card => {
       const show = (!roomFilter || roomFilter.value === 'all' || card.dataset.status === roomFilter.value)
-        && (card.dataset.title || '').toLowerCase().includes(query);
+        && `${card.dataset.title || ''} ${card.dataset.hostName || ''}`.toLowerCase().includes(query);
       card.hidden = !show;
       if (show) visibleCount += 1;
     });
@@ -131,6 +131,11 @@
     if (roomCount) {
       roomCount.textContent = String(cards.size);
     }
+    const waitingCount = document.querySelector('#waitingCount');
+    if (waitingCount) waitingCount.textContent = String([...cards.values()].filter(card => card.dataset.status === 'WAITING').length);
+    document.querySelectorAll('[data-filter]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.filter === (roomFilter?.value || 'all')));
+    });
     [...(roomList?.querySelectorAll('.room-card') || [])].forEach((card, index) => {
       const number = card.querySelector('.room-number');
       if (number) number.textContent = String(index + 1).padStart(2, '0');
@@ -139,6 +144,15 @@
 
   roomSearch?.addEventListener('input', refreshRoomList);
   roomFilter?.addEventListener('change', refreshRoomList);
+  document.querySelectorAll('[data-filter]').forEach(button => button.addEventListener('click', () => {
+    if (roomFilter) roomFilter.value = button.dataset.filter;
+    refreshRoomList();
+  }));
+  document.querySelector('#resetSearch')?.addEventListener('click', () => {
+    if (roomSearch) roomSearch.value = '';
+    if (roomFilter) roomFilter.value = 'all';
+    refreshRoomList();
+  });
   refreshRoomList();
 
   async function loadRoomCard(roomId) {
@@ -237,11 +251,15 @@
     card.dataset.locked = String(summary.locked === true);
     const lockIndicator = card.querySelector('[data-room-lock]');
     if (lockIndicator) lockIndicator.hidden = summary.locked !== true;
+    const accessLabel = card.querySelector('[data-room-access]');
+    if (accessLabel) accessLabel.textContent = summary.locked === true ? '비밀번호 필요' : '공개방';
 
     const statusBadge = card.querySelector('[data-room-status]');
     if (statusBadge) {
       const isPlaying = status === 'PLAYING';
-      statusBadge.textContent = isPlaying ? '게임 중' : '대기 중';
+      statusBadge.textContent = statusBadge.classList.contains('room-status-badge')
+        ? (isPlaying ? 'PLAYING · 진행 중' : 'WAITING · 대기')
+        : (isPlaying ? '게임 중' : '대기 중');
       statusBadge.classList.toggle('bg-success-subtle', !isPlaying);
       statusBadge.classList.toggle('text-success-emphasis', !isPlaying);
       statusBadge.classList.toggle('bg-secondary-subtle', isPlaying);

@@ -6,6 +6,7 @@
       roomCapacity,
       roomStatus,
       roomSettingsButton,
+      roomSettingsModal,
       roomPlayerCount,
       roomMemberCount,
       playerMemoModalElement,
@@ -49,8 +50,9 @@
         const status = article.querySelector('small');
         if (status) {
           status.dataset.lifeStatus = player ? (isDead ? 'dead' : 'alive') : 'waiting';
+          const hostLabel = article.classList.contains('host') ? '방장 · ' : '';
           status.textContent = player
-            ? `${article.classList.contains('host') ? '방장 · ' : ''}${isDead ? '사망' : '생존'}`
+            ? `${hostLabel}${isDead ? '사망' : '생존'}`
             : status.dataset.baseStatus;
         }
       });
@@ -123,6 +125,8 @@
           badge.textContent = isCurrentUser
             ? `내 역할 · ${gameRoleLabels[state.currentRole]}`
             : memoRole ? `내 추정 · ${memoRoleLabels[memoRole]}` : '직업 메모 · 미정';
+          badge.setAttribute('aria-label', badge.textContent);
+          badge.textContent = isCurrentUser ? gameRoleLabels[state.currentRole] : memoRole ? `추정 ${memoRoleLabels[memoRole]}` : '미정';
           if (!memoBadge) card.append(badge);
         } else {
           memoBadge?.remove();
@@ -243,6 +247,10 @@
         article.dataset.userId = participantId;
         article.dataset.nickname = participant.nickname || '알 수 없음';
 
+        article.dataset.currentUser = String(Number(participant.userId) === userId);
+        let caption = article.querySelector('.member-caption');
+        if (!caption) { caption = document.createElement('span'); caption.className = 'member-caption'; article.append(caption); }
+        caption.textContent = participant.host ? (Number(participant.userId) === userId ? '방장 · 나' : '방장') : '참가자';
         const avatar = article.querySelector('.avatar');
         avatar.className = 'avatar' + (participant.host ? ' a1' : '');
         avatar.textContent = callbacks.getSenderInitial(participant.nickname || '?');
@@ -251,7 +259,7 @@
         const statusElement = article.querySelector('small');
         statusElement.classList.remove('fallback-role');
         const labels = [];
-        if (participant.host) labels.push('방장');
+
         labels.push(participant.ready ? '준비 완료' : '대기 중');
         statusElement.dataset.baseStatus = labels.join(' · ');
         statusElement.textContent = statusElement.dataset.baseStatus;
@@ -261,7 +269,7 @@
           ? Number(participant.userId) === userId
           : participant.nickname === nickname;
         if (isCurrentUser) {
-          name.textContent += ' · 나';
+          article.dataset.currentUser = 'true';
           state.currentParticipant = participant;
         }
       });
@@ -270,6 +278,9 @@
         const canUseRoomSettings = state.currentParticipant?.host === true
           || (!state.currentParticipant && isRoomHost);
         roomSettingsButton.hidden = state.gameStarted || !canUseRoomSettings;
+        if (roomSettingsButton.hidden) {
+          window.bootstrap?.Modal.getInstance?.(roomSettingsModal)?.hide();
+        }
       }
       const emptySeats = Math.max(state.capacity - participants.length, 0);
       const existingEmptySeats = Array.from(memberGrid.querySelectorAll('.member.empty-seat'));

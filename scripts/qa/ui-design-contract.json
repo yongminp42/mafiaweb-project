@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "referenceDirectory": "design/",
+  "references": [
+    {
+      "id": "waiting-desktop",
+      "path": "design/page-08.png",
+      "sha256": "1e4e5f338e344afe7a977370fe292206c837f3e1164f7eb9a898afff71e1ac43",
+      "sourcePdfPage": 8,
+      "viewport": "desktop",
+      "referenceWidth": 3000,
+      "referenceHeight": 2300,
+      "samples": {
+        "pageBackground": [
+          50,
+          500
+        ],
+        "chatSurface": [
+          2050,
+          1800
+        ],
+        "participantSurface": [
+          300,
+          900
+        ],
+        "readyCard": [
+          400,
+          950
+        ]
+      },
+      "layout": {
+        "left": [
+          167,
+          578,
+          1800,
+          1500
+        ],
+        "chat": [
+          2018,
+          578,
+          814,
+          1500
+        ]
+      },
+      "leftShareTolerance": 0.035
+    },
+    {
+      "id": "playing-desktop",
+      "path": "design/page-09.png",
+      "sha256": "9e6ffaf43277b4a3a1c34c5d14250103ac543f1c7d63023a1e1a85a1c93e68f1",
+      "sourcePdfPage": 9,
+      "viewport": "desktop",
+      "referenceWidth": 3000,
+      "referenceHeight": 2300,
+      "samples": {
+        "pageBackground": [
+          50,
+          500
+        ],
+        "chatSurface": [
+          2050,
+          1800
+        ],
+        "participantSurface": [
+          300,
+          900
+        ],
+        "readyCard": null
+      },
+      "layout": {
+        "left": [
+          167,
+          578,
+          1800,
+          1500
+        ],
+        "chat": [
+          2018,
+          578,
+          814,
+          1500
+        ]
+      },
+      "leftShareTolerance": 0.035
+    }
+  ],
+  "unmappedScopes": [
+    "night",
+    "mobile",
+    "other-pages"
+  ],
+  "comparisonScope": [
+    "page-background",
+    "participant-surface",
+    "chat-surface",
+    "ready-card",
+    "desktop-column-proportions"
+  ],
+  "excludedDynamicContent": [
+    "room-id",
+    "title",
+    "nickname",
+    "role",
+    "chat-text",
+    "timer",
+    "participant-count"
+  ]
+}

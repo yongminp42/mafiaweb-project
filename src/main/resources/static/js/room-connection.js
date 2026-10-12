@@ -22,6 +22,7 @@
     let socket = null;
     let shouldReconnect = true;
     let roomTopicsSubscribed = false;
+    let onlineCountVersion = 0;
     let stopHeartbeat = () => {};
     const reconnectController = createReconnectController(connect);
 
@@ -71,6 +72,7 @@
       }
 
       if (frame.command === 'CONNECTED') {
+        onlineCountVersion = 0;
         reconnectController.reset();
         state.connected = true;
         stopHeartbeat();
@@ -83,6 +85,9 @@
         sendFrame(createFrame('SUBSCRIBE', {
           id: 'room-joined', destination: destinations.joined, ack: 'auto'
         }));
+        sendFrame(createFrame('SUBSCRIBE', {
+          id: 'room-online-count', destination: '/topic/rooms/presence', ack: 'auto'
+        }));
         sendApplication(`/app/rooms/${roomId}/join`, {});
         return;
       }
@@ -94,6 +99,14 @@
             return;
           }
           const headers = frame.headers || {};
+          if (headers.subscription === 'room-online-count') {
+            const count = Number(message.onlinePlayers), version = Number(message.version) || 0;
+            if (!Number.isFinite(count) || version < onlineCountVersion) return;
+            onlineCountVersion = version;
+            const countElement = document.querySelector('#onlinePlayerCount');
+            if (countElement) countElement.textContent = String(Math.max(0, Math.trunc(count)));
+            return;
+          }
           if (message.roomId != null && Number(message.roomId) !== Number(roomId)
               && (headers.destination === destinations.game
                 || headers.destination === destinations.gameSyncState

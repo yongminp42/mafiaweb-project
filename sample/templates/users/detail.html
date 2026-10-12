@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f9">
+  <title th:text="${user.nickname + ' 프로필 | MAFIAGAME'}">프로필 | MAFIAGAME</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono&amp;family=Noto+Sans+KR:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+
+
+  <style>
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+<link rel="stylesheet" th:href="@{/css/tailwind.css}"></head>
+<body class="min-h-screen bg-[#f6f7f9] font-sans text-mafia-ink antialiased">
+  <header class="border-b border-mafia-line bg-white">
+    <nav class="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-5 sm:h-20 sm:px-8 lg:px-20" aria-label="주 메뉴">
+      <a class="inline-flex items-center gap-2.5" th:href="@{/rooms}" aria-label="MAFIAGAME 게임 로비">
+        <svg class="h-7 w-[22px] shrink-0" viewBox="0 0 22 28" fill="none" aria-hidden="true">
+          <path d="M15.8125 4.375C14.4979 3.89767 13.0767 3.79423 11.7069 4.07618C10.337 4.35812 9.07216 5.01441 8.05293 5.97209C7.03369 6.92978 6.29999 8.15134 5.93338 9.501C5.56676 10.8507 5.58159 12.2756 5.97622 13.6173C6.37085 14.959 7.12982 16.1651 8.16876 17.1013C9.20771 18.0376 10.4859 18.6674 11.8614 18.9208C13.2368 19.1741 14.6555 19.0411 15.9599 18.5365C17.2643 18.032 18.4032 17.1755 19.25 16.0625C18.0189 15.8179 16.8782 15.241 15.9517 14.3943C15.0251 13.5476 14.3481 12.4633 13.9939 11.2592C13.6397 10.055 13.622 8.77684 13.9426 7.5633C14.2631 6.34976 14.9098 5.24714 15.8125 4.375Z" fill="#F45D4D"></path>
+          <path d="M1.375 25V16.75H6.1875V11.9375H11.6875V15.375H15.8125V9.1875H20.625V25H1.375Z" fill="#252B3C"></path>
+          <path d="M3.4375 18.8125H4.8125V20.875H3.4375V18.8125ZM8.25 14.6875H9.625V16.75H8.25V14.6875ZM8.25 19.5H9.625V21.5625H8.25V19.5ZM17.875 11.9375H19.25V14H17.875V11.9375ZM17.875 16.75H19.25V18.8125H17.875V16.75ZM17.875 21.5625H19.25V23.625H17.875V21.5625Z" fill="white"></path>
+        </svg>
+        <span class="font-mono text-[17px] font-bold tracking-[-1px]">MAFIA<span class="text-mafia-coral">GAME</span></span>
+      </a>
+
+
+    <th:block th:replace="~{fragments/user-menu :: userMenu}"></th:block></nav>
+  </header>
+
+  <main class="mx-auto flex max-w-[1440px] flex-col gap-6 px-5 pb-12 pt-6 sm:px-8 sm:pt-8 lg:px-20 lg:pb-16">
+    <nav class="flex items-center justify-between text-xs" aria-label="프로필 경로">
+      <a class="rounded px-2 py-1 font-medium text-mafia-muted transition hover:bg-white hover:text-mafia-ink" th:href="@{/rooms}">← 게임 로비로</a>
+      <span class="font-mono text-mafia-coral" th:text="${'/users/' + user.id}">/users/42</span>
+    </nav>
+
+    <section class="flex flex-col gap-5 rounded-[10px] border border-mafia-line bg-white p-5 shadow-panel sm:flex-row sm:items-center sm:gap-7 sm:p-8 lg:p-9" aria-labelledby="profile-name">
+      <div class="grid h-20 w-20 shrink-0 place-items-center rounded-full border border-mafia-line bg-white text-3xl font-extrabold text-[#d3dce7] sm:h-28 sm:w-28" th:text="${#strings.substring(user.nickname, 0, 1)}">밤</div>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+          <h1 id="profile-name" class="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl" th:text="${user.nickname}">밤산책</h1>
+          <span class="rounded-sm bg-[#fff0ee] px-2.5 py-1.5 font-mono text-xs text-mafia-coral" th:text="${'LV.' + user.level}">LV.12</span>
+        </div>
+        <p class="mt-3 text-sm leading-6 text-mafia-muted sm:text-base" th:text="${user.bio}">말보다 표정을 믿습니다. 물론, 가끔은 틀리기도 해요.</p>
+        <p class="mt-2 text-xs text-mafia-muted" th:text="${'가입일 ' + user.joinedAt}">가입일 2026년 6월 18일</p>
+      </div>
+      <div class="flex items-center justify-between border-t border-mafia-line pt-3 text-xs sm:flex-col sm:items-end sm:justify-start sm:border-0 sm:pt-0"><span class="font-mono text-mafia-muted" th:text="${'/' + user.id}"></span></div>
+    </section>
+
+    <section class="flex flex-col gap-4" aria-labelledby="stats-title">
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <h2 id="stats-title" class="text-lg font-bold sm:text-xl">지금까지의 선택</h2>
+        <p class="text-xs text-mafia-muted">완료한 게임 기준</p>
+      </div>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4">
+        <article class="flex flex-col gap-2 rounded-[10px] border border-mafia-line bg-white p-5 shadow-panel sm:p-6 lg:p-7">
+          <h3 class="text-xs text-mafia-muted">총 플레이</h3>
+          <p class="font-mono text-4xl leading-tight text-mafia-ink sm:text-5xl" th:text="${user.totalGames}">128</p>
+          <p class="text-xs text-mafia-muted">완료한 게임 수</p>
+        </article>
+        <article class="flex flex-col gap-2 rounded-[10px] border border-mafia-line bg-white p-5 shadow-panel sm:p-6 lg:p-7">
+          <h3 class="text-xs text-mafia-muted">승리</h3>
+          <p class="font-mono text-4xl leading-tight text-mafia-ink sm:text-5xl" th:text="${user.wins}">72</p>
+          <p class="text-xs text-mafia-muted">소속 진영이 승리한 게임</p>
+        </article>
+        <article class="flex flex-col gap-2 rounded-[10px] border border-mafia-line bg-white p-5 shadow-panel sm:p-6 lg:p-7">
+          <h3 class="text-xs text-mafia-muted">패배</h3>
+          <p class="font-mono text-4xl leading-tight text-mafia-ink sm:text-5xl" th:text="${user.losses}">56</p>
+          <p class="text-xs text-mafia-muted">소속 진영이 패배한 게임</p>
+        </article>
+        <article class="flex flex-col gap-2 rounded-[10px] border border-mafia-line bg-white p-5 shadow-panel sm:p-6 lg:p-7">
+          <h3 class="text-xs text-mafia-muted">승률</h3>
+          <p class="font-mono text-4xl leading-tight text-mafia-ink sm:text-5xl" th:text="${user.winRate + '%'}">56.25%</p>
+          <p class="text-xs text-mafia-muted" th:text="${user.wins + '승 / ' + user.totalGames + '게임'}">72승 / 128게임</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="flex flex-col gap-5 rounded-[10px] border border-mafia-line bg-white p-5 shadow-panel sm:p-7" aria-labelledby="experience-title">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id="experience-title" class="font-bold" th:text="${'레벨 ' + user.level}">레벨 12</h2>
+          <p class="mt-1.5 text-xs text-mafia-muted" th:text="${'다음 레벨까지 ' + user.experienceToNextLevel + ' 경험치'}">다음 레벨까지 460 경험치</p>
+        </div>
+        <p class="font-mono text-sm text-mafia-coral" th:text="${user.levelProgress + ' / ' + user.experiencePerLevel + ' XP'}">1,340 / 1,800 XP</p>
+      </div>
+      <div class="h-2 overflow-hidden rounded-sm bg-[#f0f1f4]" role="progressbar" aria-label="다음 레벨까지 경험치" aria-valuenow="1340" aria-valuemin="0" aria-valuemax="1800" th:attr="aria-valuenow=${user.levelProgress},aria-valuemax=${user.experiencePerLevel}">
+        <div class="h-full rounded-sm bg-mafia-coral" style="width: 74.44%" th:style="|width: ${user.levelProgressPercent}%|"></div>
+      </div>
+      <div class="h-px bg-mafia-line" aria-hidden="true"></div>
+      <p class="text-xs leading-5 text-mafia-muted">게임을 끝까지 플레이하면 경험치가 쌓입니다. 레벨은 플레이 경험을 나타내며 게임 내 역할이나 투표에 영향을 주지 않습니다.</p>
+    </section>
+  </main>
+
+  <footer class="border-t border-mafia-line bg-white">
+    <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-5 text-xs sm:px-8 lg:px-20">
+      <span class="font-mono text-mafia-muted">MAFIAGAME · 2026</span>
+      <a class="text-mafia-muted transition hover:text-mafia-coral" th:href="@{/rooms}">게임 로비 ↗</a>
+    </div>
+  </footer>
+
+
+<script th:src="@{/webjars/bootstrap/5.3.8/dist/js/bootstrap.bundle.min.js}"></script><script th:src="@{/js/user-level.js}"></script>
+
+</body></html>

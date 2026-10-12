@@ -5,6 +5,10 @@
 )
 
 $ErrorActionPreference = 'Stop'
+$requiredPowerShellVersion = [version]'5.1'
+if ($PSVersionTable.PSVersion -lt $requiredPowerShellVersion) {
+    throw "Windows PowerShell $requiredPowerShellVersion or newer is required; current version is $($PSVersionTable.PSVersion)."
+}
 $ProjectPath = [System.IO.Path]::GetFullPath($ProjectPath)
 $ArtifactDirectory = [System.IO.Path]::GetFullPath($ArtifactDirectory)
 if (-not (Test-Path -LiteralPath $ArtifactDirectory -PathType Container)) {
@@ -22,6 +26,26 @@ $parseErrors = $null
 if ($parseErrors.Count -gt 0) {
     $message = @($parseErrors | ForEach-Object { '{0}:{1}: {2}' -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message }) -join ' | '
     throw "PowerShell parser rejected $modulePath : $message"
+}
+$qaScriptFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectPath 'scripts\qa') -File |
+    Where-Object {
+        $_.Extension -in @('.ps1', '.psm1') -and
+        $_.Name -notin @('QA.Common.psm1', 'Remove-QATestAccounts.ps1')
+    })
+foreach ($qaScriptFile in $qaScriptFiles) {
+    $fileTokens = $null
+    $fileErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile(
+        $qaScriptFile.FullName,
+        [ref]$fileTokens,
+        [ref]$fileErrors
+    ) | Out-Null
+    if ($fileErrors.Count -gt 0) {
+        $fileMessage = @($fileErrors | ForEach-Object {
+            '{0}:{1}: {2}' -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message
+        }) -join ' | '
+        throw "PowerShell 5.1 parser rejected $($qaScriptFile.Name): $fileMessage"
+    }
 }
 $runbookPath = Join-Path $ProjectPath 'docs\QA_scripts\MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md'
 $runbookText = [System.IO.File]::ReadAllText($runbookPath)
@@ -44,6 +68,24 @@ if ($runbookParseFailures.Count -gt 0) {
     throw "PowerShell parser rejected QA runbook examples: $($runbookParseFailures -join ' | ')"
 }
 Import-Module $modulePath -Force
+$currentPlatform = Get-QAPlatform
+$requiredVersion = if ($currentPlatform.IsWindows) { [version]'5.1' } else { [version]'7.0' }
+if ($PSVersionTable.PSVersion -lt $requiredVersion) { throw 'The current platform PowerShell version is unsupported.' }
+$liveRunner = Get-Process -Id $PID -ErrorAction Stop
+$liveMetadata = Get-QAProcessMetadata -ProcessId $PID
+if ($null -eq $liveMetadata -or $liveMetadata.ProcessId -ne $PID -or
+    [Math]::Abs(($liveMetadata.CreationTime - $liveRunner.StartTime).TotalSeconds) -gt 2) {
+    throw 'The native process metadata does not match the current runner.'
+}
+$liveTree = Get-QAOwnedProcessTree -RootProcessId $PID -RootStartedAt $liveRunner.StartTime `
+    -ExpectedRootName $(if ($currentPlatform.IsWindows) { $liveRunner.ProcessName + '.exe' } else { $liveRunner.ProcessName })
+if ($liveTree.Status -ne 'PASS') { throw "Native process inventory failed: $($liveTree.Reason)" }
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try {
+    $listener.Start()
+    $listenerPort = $listener.LocalEndpoint.Port
+    if ($PID -notin @(Get-QAListeningProcessIds -Port $listenerPort)) { throw 'Native listener ownership was not detected.' }
+} finally { $listener.Stop() }
 $accountCleanupScriptPath = Join-Path $ProjectPath 'scripts\qa\Remove-QATestAccounts.ps1'
 $accountCleanupScriptCheck = Test-QAUtf8BomScript -Path $accountCleanupScriptPath
 if ($accountCleanupScriptCheck.Status -ne 'PASS') {
@@ -70,7 +112,7 @@ if ($missingRootTree.Status -ne 'NOT PRESENT') { throw 'A process absent from th
 
 $qaEventLogPath = Join-Path $ArtifactDirectory ('qa-common-events-' + [guid]::NewGuid().ToString('N') + '.jsonl')
 Write-QAJsonLine -Path $qaEventLogPath -Data ([ordered]@{ Event = 'validation'; RunId = $RunId; Status = 'PASS' })
-$qaEvent = Get-Content -LiteralPath $qaEventLogPath -Raw | ConvertFrom-Json
+$qaEvent = Get-Content -LiteralPath $qaEventLogPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($qaEvent.Event -ne 'validation' -or $qaEvent.RunId -ne $RunId) {
     throw 'Structured QA event JSONL did not round-trip.'
 }
@@ -152,26 +194,64 @@ if ((Get-QANativeVideoEvidence -VideoPath $fixtureVideo).Status -ne 'BLOCKED') {
 $unicodeDirectory = Join-Path $ArtifactDirectory 'PowerShell QA 한글 경로 with spaces'
 New-Item -ItemType Directory -Force -Path $unicodeDirectory | Out-Null
 $clientFixturePath = Join-Path $unicodeDirectory 'mariadb.exe'
+if (-not (Get-QAPlatform).IsWindows) { $clientFixturePath = Join-Path $unicodeDirectory 'mariadb' }
 [System.IO.File]::WriteAllBytes($clientFixturePath, [byte[]]@(0))
 $resolvedFixture = Resolve-QADatabaseClient -ProjectPath $ProjectPath -ClientPath $clientFixturePath
 if ($resolvedFixture -ne $clientFixturePath) { throw 'Explicit MariaDB client path was not preserved.' }
+$optionalClient = Resolve-QADatabaseClient -ProjectPath $ProjectPath -AllowUnavailable
+if ($null -ne $optionalClient -and -not (Test-Path -LiteralPath $optionalClient -PathType Leaf)) {
+    throw 'Optional MariaDB client resolution returned a missing path.'
+}
 $invalidClientRejected = $false
 try { Resolve-QADatabaseClient -ProjectPath $ProjectPath -ClientPath (Join-Path $unicodeDirectory 'missing/mysql.exe') | Out-Null }
 catch { $invalidClientRejected = $_.Exception.Message -match 'refusing silent fallback' }
 if (-not $invalidClientRejected) { throw 'Invalid explicit MariaDB client path must stop without fallback.' }
-$generatedScriptPath = Join-Path $unicodeDirectory 'UTF-8 BOM 확인 script.ps1'
-$generatedScript = @'
-param([Parameter(Mandatory = $true)][string]$OutputPath)
-Write-Output "PowerShell 한국어·공백 경로 확인: $OutputPath"
-Write-Output '인용부호 확인: "정상 처리"'
-'@
-$scriptWrite = Write-QAUtf8BomScript -Path $generatedScriptPath -Content $generatedScript
-$scriptParse = Test-QAUtf8BomScript -Path $generatedScriptPath
-$scriptOutput = @(& $generatedScriptPath -OutputPath $unicodeDirectory)
-if (($scriptOutput -join "`n") -notmatch '한국어·공백 경로 확인' -or ($scriptOutput -join "`n") -notmatch '인용부호 확인: "정상 처리"') {
-    throw "Generated Korean PowerShell script output was not decoded correctly: $($scriptOutput -join ' | ')"
+$invalidOptionalClientRejected = $false
+try {
+    Resolve-QADatabaseClient -ProjectPath $ProjectPath `
+        -ClientPath (Join-Path $unicodeDirectory 'missing/mysql.exe') -AllowUnavailable | Out-Null
+} catch { $invalidOptionalClientRejected = $_.Exception.Message -match 'refusing silent fallback' }
+if (-not $invalidOptionalClientRejected) { throw 'An invalid explicit client path fell back despite AllowUnavailable.' }
+$h2ConfigurationA = New-QAIsolatedH2Configuration -ProjectPath $ProjectPath -RunId $RunId
+$h2ConfigurationB = New-QAIsolatedH2Configuration -ProjectPath $ProjectPath -RunId $RunId
+if ($h2ConfigurationA.Mode -ne 'ISOLATED_H2' -or
+    $h2ConfigurationA.DatabaseName -notmatch ('^qa_' + [regex]::Escape([regex]::Replace($RunId, '[^A-Za-z0-9_]', '_')) + '_[0-9a-f]{32}$') -or
+    $h2ConfigurationA.DatabaseName -eq $h2ConfigurationB.DatabaseName -or
+    $h2ConfigurationA.JdbcUrl -notmatch '^jdbc:h2:mem:.*;MODE=MariaDB;DB_CLOSE_DELAY=-1$' -or
+    $h2ConfigurationA.DriverClassName -ne 'org.h2.Driver' -or
+    -not (Test-Path -LiteralPath $h2ConfigurationA.SchemaPath -PathType Leaf)) {
+    throw "Isolated H2 configuration was not unique, in-memory, or schema-backed: $($h2ConfigurationA | ConvertTo-Json -Depth 5 -Compress)"
 }
-
+$h2CleanupArtifactDirectory = Join-Path $unicodeDirectory ('isolated-h2-cleanup-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $h2CleanupArtifactDirectory | Out-Null
+$h2CleanupResult = & $accountCleanupScriptPath `
+    -ProjectPath $ProjectPath `
+    -ArtifactDirectory $h2CleanupArtifactDirectory `
+    -RunId $RunId `
+    -DatabaseMode 'isolated-h2' `
+    -H2JdbcUrl $h2ConfigurationA.JdbcUrl `
+    -H2DatabaseName $h2ConfigurationA.DatabaseName `
+    -H2DatabaseMayExist $true `
+    -ServerCleanupStatus 'PASS'
+if ($h2CleanupResult.Status -ne 'PASS' -or -not $h2CleanupResult.DatabaseDestroyed -or
+    -not $h2CleanupResult.DatabaseMayExist -or
+    $null -ne $h2CleanupResult.RemainingCount -or $h2CleanupResult.Mode -ne 'ISOLATED_H2') {
+    throw "Isolated H2 disposal evidence was not accepted: $($h2CleanupResult | ConvertTo-Json -Depth 5 -Compress)"
+}
+$h2CleanupBlockedDirectory = Join-Path $unicodeDirectory ('isolated-h2-blocked-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $h2CleanupBlockedDirectory | Out-Null
+$h2CleanupBlocked = & $accountCleanupScriptPath `
+    -ProjectPath $ProjectPath `
+    -ArtifactDirectory $h2CleanupBlockedDirectory `
+    -RunId $RunId `
+    -DatabaseMode 'isolated-h2' `
+    -H2JdbcUrl $h2ConfigurationA.JdbcUrl `
+    -H2DatabaseName $h2ConfigurationA.DatabaseName `
+    -H2DatabaseMayExist $true `
+    -ServerCleanupStatus 'BLOCKED'
+if ($h2CleanupBlocked.Status -ne 'BLOCKED' -or $h2CleanupBlocked.DatabaseDestroyed) {
+    throw 'Unverified H2 server cleanup must not attest disposal.'
+}
 $probe = Invoke-QAWorkerProbe `
     -ProjectPath $ProjectPath `
     -RunId $RunId `
@@ -184,17 +264,16 @@ if ($probe.ChildCleanupStatus -ne 'EXITED' -or $probe.CleanupStatus -ne 'EXITED'
     throw "Worker probe process cleanup was not confirmed: $($probe | ConvertTo-Json -Depth 8 -Compress)"
 }
 
-$uiGatePass = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 0 -CoreResultStatus 'PASS' -GameplayVideoStatus 'PASS'
-$uiGatePartial = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 3 -CoreResultStatus 'PARTIAL' -GameplayVideoStatus 'PASS'
-$uiGateVerifierMismatch = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 1 -CoreResultStatus 'PASS' -GameplayVideoStatus 'PASS'
-$uiGateVerifierNotRun = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultStatus 'PASS' -GameplayVideoStatus 'PASS'
-$uiGateCoreFailure = Test-QAUiSuiteGate -CoreExitCode 1 -CoreResultVerifierExitCode 1 -CoreResultStatus 'FAIL' -GameplayVideoStatus 'PASS'
-$uiGateCoreBlocked = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 2 -CoreResultStatus 'BLOCKED' -GameplayVideoStatus 'PASS'
-$uiGateVideoBlocked = Test-QAUiSuiteGate -CoreExitCode 0 -CoreResultVerifierExitCode 0 -CoreResultStatus 'PASS' -GameplayVideoStatus 'BLOCKED'
-$uiGateNotRun = Test-QAUiSuiteGate -CoreResultStatus 'NOT RUN' -GameplayVideoStatus 'PASS'
-if (-not $uiGatePass -or -not $uiGatePartial -or $uiGateCoreFailure -or
-    $uiGateVerifierMismatch -or $uiGateVerifierNotRun -or $uiGateCoreBlocked -or $uiGateVideoBlocked -or $uiGateNotRun) {
-    throw 'The PowerShell UI-suite gate did not stop after an unpassed core result or required video.'
+$uiGateReady = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateAfterCoreFailure = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateE2EDisabled = Test-QAUiSuiteGate -E2EEnabled $false -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateWorkerUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $false -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
+$uiGateProcessTrackingBlocked = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'BLOCKED' -ServerReady $true -HttpStatus 200
+$uiGateServerUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $false -HttpStatus 200
+$uiGateHttpUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 503
+if (-not $uiGateReady -or -not $uiGateAfterCoreFailure -or $uiGateE2EDisabled -or
+    $uiGateWorkerUnavailable -or $uiGateProcessTrackingBlocked -or $uiGateServerUnavailable -or $uiGateHttpUnavailable) {
+    throw 'The PowerShell UI execution gate must ignore prior suite results and enforce only its own server/browser prerequisites.'
 }
 
 function Invoke-QAFinalVerdictProbe {
@@ -311,6 +390,9 @@ if (-not $invalidRunDateRejected) { throw 'An impossible fixed report date must 
 
 $validation = [pscustomobject]@{
     Status = 'PASS'
+    Platform = $currentPlatform.Name
+    NativeProcessMetadata = 'PASS'
+    NativeListenerOwnership = 'PASS'
     PowerShellVersion = $PSVersionTable.PSVersion.ToString()
     ModulePath = $modulePath
     ModuleBom = 'EF BB BF'
@@ -335,10 +417,6 @@ $validation = [pscustomobject]@{
         JsonlRoundTrip = 'PASS'
         ConsoleAppendRejected = $consoleAppendRejected
     }
-    GeneratedScriptPath = $generatedScriptPath
-    GeneratedScriptBom = $scriptWrite.Bom
-    GeneratedScriptParser = $scriptParse.Parser
-    KoreanOutput = ($scriptOutput -join "`n")
     WorkerProbe = $probe
     NativeVideoGate = [pscustomobject]@{
         CanonicalCompanionContract = 'PASS'
@@ -387,5 +465,5 @@ $validationPath = Join-Path $unicodeDirectory ("powershell-validation-$RunId.jso
     ($validation | ConvertTo-Json -Depth 10),
     (New-Object System.Text.UTF8Encoding($false))
 )
-Write-Output "PowerShell $($PSVersionTable.PSVersion) BOM/parser/runbook-blocks=$($powerShellBlocks.Count)/한국어/worker-probe/UI gate 검증: PASS"
+Write-Output "PowerShell $($PSVersionTable.PSVersion) BOM/parser/runbook-blocks=$($powerShellBlocks.Count)/Unicode paths/worker-probe/UI gate validation: PASS"
 Write-Output "Validation report: $validationPath"

@@ -3,6 +3,7 @@
 
   function createRoomChatUI({ messages, nickname, destinations }) {
     let renderedMessageCount = 0;
+    let currentNickname = nickname || '';
     const senderColorCache = new Map();
 
     function getMessageChannel(message, frame) {
@@ -28,7 +29,7 @@
       const senderName = String(message.sender || '알 수 없음').trim() || '알 수 없음';
       const isSystemMessage = String(message?.type || '').toUpperCase() === 'SYSTEM'
         || channel === 'SYSTEM';
-      const isOwnMessage = !isSystemMessage && senderName === nickname;
+      const isOwnMessage = !isSystemMessage && senderName === currentNickname;
       const normalizedChannel = ['PUBLIC', 'MAFIA', 'DEAD', 'SYSTEM'].includes(channel)
         ? channel
         : 'PUBLIC';
@@ -57,10 +58,13 @@
         : '';
       const content = document.createElement('div');
       content.className = 'chat-message-bubble';
-      content.textContent = message.content || '';
+      const text = document.createElement('div');
+      text.className = 'chat-message-text';
+      text.textContent = message.content || '';
 
       meta.append(sender, time);
-      messageBody.append(meta, content);
+      content.append(meta, text);
+      messageBody.append(content);
       item.append(avatar, messageBody);
       messages.append(item);
       renderedMessageCount += 1;
@@ -86,7 +90,13 @@
       return color;
     }
 
-    return { appendMessage, getMessageChannel, getSenderInitial };
+    function setNickname(nextNickname) {
+      if (typeof nextNickname === 'string' && nextNickname.trim() !== '') {
+        currentNickname = nextNickname;
+      }
+    }
+
+    return { appendMessage, getMessageChannel, getSenderInitial, setNickname };
   }
 
   window.MafiaRoomChatUI = { create: createRoomChatUI };

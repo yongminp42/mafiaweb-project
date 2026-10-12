@@ -1,19 +1,14 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-const PROFILE_CASES = Object.freeze({
-  smoke: Object.freeze({ playerCounts: Object.freeze([4]), capacity: 5 }),
-  regression: Object.freeze({ playerCounts: Object.freeze([4, 6, 8]), capacity: 5 }),
-  full: Object.freeze({ playerCounts: Object.freeze([4, 5, 6, 7, 8]), capacity: 8 })
-});
+import { PROFILE_DEFINITIONS } from '../../test/e2e/qa-profile-config.js';
 
 function makeCase(id, title = id) {
   return { id, title };
 }
 
 export function expectedPlaywrightCases({ profile, stage, playerCounts, capacity } = {}) {
-  const definition = PROFILE_CASES[profile];
+  const definition = PROFILE_DEFINITIONS[profile];
   if (!definition) throw new Error(`Unsupported QA profile: ${profile}`);
   if (!['core', 'ui'].includes(stage)) throw new Error(`Unsupported Playwright stage: ${stage}`);
 
@@ -25,15 +20,15 @@ export function expectedPlaywrightCases({ profile, stage, playerCounts, capacity
         `MVP ${count}인 핵심 게임 흐름 › 인증부터 한 사이클까지 동기화 검증`
       ));
     }
-    if (profile === 'full' && counts.includes(6)) {
+    if (definition.runExtendedScenarios && counts.includes(6)) {
       cases.push(makeCase('closing a waiting-room tab changes six players to the five-player role threshold'));
       cases.push(makeCase('browser deadline, reconnect grace, and expired night action'));
     }
   } else {
-    if (profile !== 'smoke') {
+    if (definition.runChatScroll) {
       cases.push(makeCase('waiting room omits the standalone game panel and chat scrolls without growing the page'));
     }
-    const selectedCapacity = Number(capacity ?? definition.capacity);
+    const selectedCapacity = Number(capacity ?? definition.uiCapacity);
     cases.push(makeCase(`waiting and started room layout (${selectedCapacity} players)`));
   }
   return cases;
@@ -54,10 +49,11 @@ function collectReportCases(report) {
       for (const test of spec.tests ?? []) {
         const attempts = Array.isArray(test.results) ? test.results : [];
         const result = attempts.at(-1);
+        const firstFailure = attempts.find(attempt => ['failed', 'timedOut'].includes(attempt.status));
         cases.push({
           id,
           title: spec.title,
-          status: result?.status ?? 'interrupted',
+          status: firstFailure?.status ?? result?.status ?? 'interrupted',
           expectedStatus: test.expectedStatus ?? 'passed',
           projectName: test.projectName ?? '',
           retryCount: Math.max(0, attempts.length - 1)
@@ -78,7 +74,7 @@ export function evaluatePlaywrightResults({
   capacity,
   suiteExitCode = 0
 } = {}) {
-  const definition = PROFILE_CASES[profile];
+  const definition = PROFILE_DEFINITIONS[profile];
   if (!definition) throw new Error(`Unsupported QA profile: ${profile}`);
   const counts = (playerCounts?.length ? playerCounts : definition.playerCounts).map(Number);
   const expected = expectedPlaywrightCases({ profile, stage, playerCounts: counts, capacity });
@@ -101,7 +97,9 @@ export function evaluatePlaywrightResults({
   const failed = requiredResults.filter(result => ['failed', 'timedOut'].includes(result.status));
   const skipped = requiredResults.filter(result => result.status === 'skipped');
   const interrupted = requiredResults.filter(result => !['passed', 'failed', 'timedOut', 'skipped'].includes(result.status));
-  const defaultCapacity = definition.capacity;
+  const retried = requiredResults.filter(result => result.retryCount > 0);
+  const invalidExpectations = requiredResults.filter(result => result.expectedStatus !== 'passed');
+  const defaultCapacity = definition.uiCapacity;
   const completeScope = counts.length === definition.playerCounts.length &&
     counts.every((count, index) => count === definition.playerCounts[index]) &&
     (stage !== 'ui' || Number(capacity ?? defaultCapacity) === defaultCapacity);
@@ -114,7 +112,8 @@ export function evaluatePlaywrightResults({
     reason = failed.length > 0
       ? '필수 사례 중 실패 또는 시간 초과가 있습니다.'
       : 'Playwright suite 또는 전역 runner가 실패했습니다.';
-  } else if (missing.length > 0 || skipped.length > 0 || interrupted.length > 0 || duplicates.length > 0) {
+  } else if (missing.length > 0 || skipped.length > 0 || interrupted.length > 0 || duplicates.length > 0 ||
+      retried.length > 0 || invalidExpectations.length > 0) {
     status = 'BLOCKED';
     reason = '필수 사례가 누락·건너뜀·중단되었거나 중복 보고되었습니다.';
   } else if (!completeScope) {
@@ -137,6 +136,8 @@ export function evaluatePlaywrightResults({
     interrupted,
     failed,
     duplicates,
+    retried,
+    invalidExpectations,
     runnerErrorCount: runnerErrors.length,
     suiteExitCode: Number(suiteExitCode)
   };

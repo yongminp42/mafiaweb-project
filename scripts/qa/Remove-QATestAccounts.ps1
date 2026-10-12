@@ -2,39 +2,90 @@
     [Parameter(Mandatory = $true)][string]$ProjectPath,
     [Parameter(Mandatory = $true)][string]$ArtifactDirectory,
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,21}$')][string]$RunId,
-    [Parameter(Mandatory = $true)][string]$DatabaseClientPath,
-    [Parameter(Mandatory = $true)][string]$DatabaseHost,
-    [Parameter(Mandatory = $true)][ValidateRange(1, 65535)][int]$DatabasePort,
-    [Parameter(Mandatory = $true)][string]$DatabaseUsername,
-    [Parameter(Mandatory = $true)][string]$DatabaseName,
+    [ValidateSet('mariadb', 'isolated-h2')][string]$DatabaseMode = 'mariadb',
+    [string]$DatabaseClientPath,
+    [string]$DatabaseHost,
+    [int]$DatabasePort,
+    [string]$DatabaseUsername,
+    [string]$DatabaseName,
+    [string]$H2JdbcUrl,
+    [string]$H2DatabaseName,
+    [bool]$H2DatabaseMayExist = $false,
+    [string]$ServerCleanupStatus = 'NOT RUN',
     [ValidateRange(0, 90)][int]$SessionGraceWaitSeconds = 0
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProjectPath = [IO.Path]::GetFullPath($ProjectPath)
+Import-Module (Join-Path $ProjectPath 'scripts/qa/QA.Common.psm1') -Force
 $ArtifactDirectory = [IO.Path]::GetFullPath($ArtifactDirectory)
 $testOutputRoot = [IO.Path]::GetFullPath((Join-Path $ProjectPath 'output\test_output')) + [IO.Path]::DirectorySeparatorChar
-if (-not $ArtifactDirectory.StartsWith($testOutputRoot, [StringComparison]::OrdinalIgnoreCase)) {
+$pathComparison = if ((Get-QAPlatform).IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+if (-not $ArtifactDirectory.StartsWith($testOutputRoot, $pathComparison)) {
     throw 'Account cleanup artifacts must be inside output/test_output.'
 }
 if (-not (Test-Path -LiteralPath $ArtifactDirectory -PathType Container)) {
     throw "Account cleanup artifact directory is missing: $ArtifactDirectory"
 }
-if (-not (Test-Path -LiteralPath $DatabaseClientPath -PathType Leaf) -or
-    [IO.Path]::GetFileName($DatabaseClientPath) -notin @('mariadb.exe', 'mysql.exe')) {
-    throw 'DatabaseClientPath must identify an existing mariadb.exe or mysql.exe.'
-}
-if (-not (Test-Path Env:DB_PASSWORD)) {
-    throw 'DB_PASSWORD is not set for the child database process.'
-}
-
 $resultPath = Join-Path $ArtifactDirectory 'test-account-cleanup.json'
 $logPath = Join-Path $ArtifactDirectory 'test-account-cleanup.log'
 foreach ($path in @($resultPath, $logPath)) {
     if (Test-Path -LiteralPath $path) {
         throw "Refusing to overwrite existing account cleanup artifact: $path"
     }
+}
+
+if ($DatabaseMode -eq 'isolated-h2') {
+    $safeRunId = [regex]::Replace($RunId, '[^A-Za-z0-9_]', '_')
+    $validDatabaseName = $H2DatabaseName -match ('^qa_' + [regex]::Escape($safeRunId) + '_[0-9a-f]{32}$')
+    $urlMatch = [regex]::Match([string]$H2JdbcUrl, '^jdbc:h2:mem:(?<name>[A-Za-z][A-Za-z0-9_]{0,127});MODE=MariaDB;DB_CLOSE_DELAY=-1$')
+    $cleanupReason = ''
+    if (-not $validDatabaseName -or -not $urlMatch.Success -or $urlMatch.Groups['name'].Value -cne $H2DatabaseName) {
+        $cleanupReason = 'The isolated H2 database identity is invalid; refusing to attest transient-data cleanup.'
+    } elseif ($H2DatabaseMayExist -and $ServerCleanupStatus -ne 'PASS') {
+        $cleanupReason = 'The QA server shutdown was not verified; the in-memory H2 database disposal cannot be confirmed.'
+    }
+    $h2CleanupStatus = if ([string]::IsNullOrWhiteSpace($cleanupReason)) { 'PASS' } else { 'BLOCKED' }
+    $h2CleanupLog = if ($h2CleanupStatus -eq 'PASS') {
+        if ($H2DatabaseMayExist) {
+            'The run-scoped in-memory H2 database was discarded when the verified QA server process exited. Row-level account counts are not available in this disposal mode.'
+        } else {
+            'The QA server was not started; no run-scoped H2 database or browser test accounts were created.'
+        }
+    } else { $cleanupReason }
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText($logPath, $h2CleanupLog + [Environment]::NewLine, $utf8)
+    $h2Result = [ordered]@{
+        Status = $h2CleanupStatus
+        Mode = 'ISOLATED_H2'
+        RunId = $RunId
+        DatabaseName = $H2DatabaseName
+        DatabaseMayExist = $H2DatabaseMayExist
+        DatabaseDestroyed = ($h2CleanupStatus -eq 'PASS')
+        ServerCleanupStatus = $ServerCleanupStatus
+        FoundCount = $null
+        DeletedCount = $null
+        RemainingCount = $null
+        Reason = $cleanupReason
+        Log = $logPath
+    }
+    [IO.File]::WriteAllText($resultPath, ($h2Result | ConvertTo-Json -Depth 8), $utf8)
+    [pscustomobject]$h2Result
+    return
+}
+
+if ([string]::IsNullOrWhiteSpace($DatabaseClientPath) -or [string]::IsNullOrWhiteSpace($DatabaseHost) -or
+    $DatabasePort -lt 1 -or $DatabasePort -gt 65535 -or [string]::IsNullOrWhiteSpace($DatabaseUsername) -or
+    [string]::IsNullOrWhiteSpace($DatabaseName)) {
+    throw 'MariaDB cleanup requires its client, endpoint, username, and schema.'
+}
+if (-not (Test-Path -LiteralPath $DatabaseClientPath -PathType Leaf) -or
+    [IO.Path]::GetFileName($DatabaseClientPath) -notin $(if ((Get-QAPlatform).IsWindows) { @('mariadb.exe', 'mysql.exe') } else { @('mariadb', 'mysql') })) {
+    throw 'DatabaseClientPath must identify a compatible client for the current operating system.'
+}
+if (-not (Test-Path Env:DB_PASSWORD)) {
+    throw 'DB_PASSWORD is not set for the child database process.'
 }
 
 $accountCleanupStatus = 'BLOCKED'
@@ -150,6 +201,7 @@ finally {
     [IO.File]::WriteAllLines($logPath, $cleanupOutput, $utf8)
     $result = [ordered]@{
         Status = $accountCleanupStatus
+        Mode = 'MARIADB'
         RunId = $RunId
         FoundCount = $accountCleanupFoundCount
         DeletedCount = $accountCleanupDeletedCount

@@ -45,7 +45,8 @@ test('waiting room omits the standalone game panel and chat scrolls without grow
     await page.locator('#signupEmail').fill(email);
     await page.locator('#signupPassword').fill(E2E_PASSWORD);
     await page.locator('#passwordConfirm').fill(E2E_PASSWORD);
-    await page.locator('#agreement').check();
+    await page.locator('#termsAgreement').check();
+    await page.locator('#privacyAgreement').check();
     await page.locator('#signupForm button[type="submit"]').click();
     await expect(page).toHaveURL(/\/login(?:\?signup)?$/);
 
@@ -56,7 +57,11 @@ test('waiting room omits the standalone game panel and chat scrolls without grow
 
     await page.goto('/rooms/new');
     await page.locator('#title').fill(`Playwright MVP UI chat-scroll ${capacity} ${RUN_ID}`);
-    await page.locator(`label[for="capacity-${capacity}"]`).click();
+    const capacityOption = page.locator('label').filter({
+      has: page.locator(`input[name="maxPlayers"][value="${capacity}"]`)
+    });
+    await capacityOption.click();
+    await expect(capacityOption.locator('input[name="maxPlayers"]')).toBeChecked();
     await page.locator('form').filter({ has: page.locator('#title') })
       .locator('button[type="submit"]').click();
     await expect(page).toHaveURL(/\/rooms\/\d+$/);
@@ -101,15 +106,15 @@ test('waiting room omits the standalone game panel and chat scrolls without grow
       const sendButton = form.querySelector('button[type="submit"]');
       return {
         footerHeight: form.getBoundingClientRect().height,
-        controlHeights: [channel, messageInput, sendButton].map(element =>
+        controlHeights: [channel, messageInput, sendButton].filter(element => element.getClientRects().length > 0).map(element =>
           element.getBoundingClientRect().height
         ),
         inputFontSize: getComputedStyle(messageInput).fontSize,
         sendFontSize: getComputedStyle(sendButton).fontSize
       };
     });
-    expect(composerLayout.footerHeight).toBe(51);
-    expect(composerLayout.controlHeights).toEqual([36, 36, 36]);
+    expect(composerLayout.footerHeight).toBe(145.5);
+    expect(composerLayout.controlHeights).toEqual([44, 44, 44]);
     expect(composerLayout.inputFontSize).toBe('12px');
     expect(composerLayout.sendFontSize).toBe(composerLayout.inputFontSize);
     if (shouldCaptureScreenshots()) {

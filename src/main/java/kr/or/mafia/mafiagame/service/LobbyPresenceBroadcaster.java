@@ -130,7 +130,7 @@ final class LobbyPresenceBroadcaster {
         while (deletedRooms.size() > MAX_TOMBSTONES) {
             Long oldestRoomId = deletedRooms.entrySet().stream()
                     .min(java.util.Comparator.comparingLong(entry -> entry.getValue().expiresAtMillis()))
-                    .map(Map.Entry::getKey)
+                    .map(entry -> java.util.Objects.requireNonNull(entry).getKey())
                     .orElse(null);
             if (oldestRoomId == null) return;
             deletedRooms.remove(oldestRoomId);

@@ -1,5 +1,5 @@
 <th:block xmlns:th="http://www.thymeleaf.org">
-  <div th:fragment="roomSettingsModal" th:if="${isHost}" class="modal fade" id="roomSettingsModal" tabindex="-1"
+  <div th:fragment="roomSettingsModal" class="modal fade" id="roomSettingsModal" tabindex="-1"
        aria-labelledby="roomSettingsModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
       <form class="modal-content" id="roomSettingsForm" th:action="@{/rooms/{roomId}/settings(roomId=${roomId})}" method="post">

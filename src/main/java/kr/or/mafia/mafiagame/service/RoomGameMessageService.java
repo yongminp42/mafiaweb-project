@@ -3,6 +3,7 @@ package kr.or.mafia.mafiagame.service;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.MessageHeaders;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 
 import kr.or.mafia.mafiagame.dto.ChatMessage;
@@ -29,73 +30,76 @@ public class RoomGameMessageService {
         this.messagingTemplate = messagingTemplate;
     }
 
-    void broadcastGameState(RoomGameState state) {
+    void broadcastGameState(@NonNull RoomGameState state) {
         messagingTemplate.convertAndSend(formatDestination(GAME_DESTINATION, state.roomId()), state);
     }
 
-    void sendGameState(String principalName, RoomGameState state) {
+    void sendGameState(@NonNull String principalName, @NonNull RoomGameState state) {
         messagingTemplate.convertAndSendToUser(principalName, "/queue/game-state", state);
     }
 
-    void sendGameState(String principalName, RoomGameState state, String sessionId) {
+    void sendGameState(@NonNull String principalName, @NonNull RoomGameState state, @NonNull String sessionId) {
         messagingTemplate.convertAndSendToUser(principalName, "/queue/game-state", state,
                 sessionHeaders(sessionId));
     }
 
-    void broadcastPhaseNotice(GamePhase previousPhase, RoomGameState state) {
+    void broadcastPhaseNotice(GamePhase previousPhase, @NonNull RoomGameState state) {
         ChatMessage notice = RoomGameMessageFactory.phaseNotice(previousPhase, state);
         if (notice != null) {
             broadcastRoomChat(notice);
         }
     }
 
-    void sendRoleAssignment(String principalName, GameRoleAssignment assignment) {
+    void sendRoleAssignment(@NonNull String principalName, @NonNull GameRoleAssignment assignment) {
         messagingTemplate.convertAndSendToUser(principalName, ROLE_DESTINATION, assignment);
     }
 
-    void sendRoleAssignment(String principalName, GameRoleAssignment assignment, String sessionId) {
+    void sendRoleAssignment(
+            @NonNull String principalName,
+            @NonNull GameRoleAssignment assignment,
+            @NonNull String sessionId) {
         messagingTemplate.convertAndSendToUser(principalName, ROLE_DESTINATION, assignment,
                 sessionHeaders(sessionId));
     }
 
-    void sendGameResult(String principalName, GameResult result) {
+    void sendGameResult(@NonNull String principalName, @NonNull GameResult result) {
         messagingTemplate.convertAndSendToUser(principalName, RESULT_DESTINATION, result);
     }
 
-    void sendGameResult(String principalName, GameResult result, String sessionId) {
+    void sendGameResult(@NonNull String principalName, @NonNull GameResult result, @NonNull String sessionId) {
         messagingTemplate.convertAndSendToUser(principalName, RESULT_DESTINATION, result,
                 sessionHeaders(sessionId));
     }
 
-    void sendInvestigationResult(String principalName, GameInvestigationResult result) {
+    void sendInvestigationResult(@NonNull String principalName, @NonNull GameInvestigationResult result) {
         messagingTemplate.convertAndSendToUser(principalName, NIGHT_RESULT_DESTINATION, result);
     }
 
-    void broadcastRoomChat(ChatMessage message) {
+    void broadcastRoomChat(@NonNull ChatMessage message) {
         messagingTemplate.convertAndSend(
                 formatDestination(CHAT_DESTINATION, message.roomId()),
                 message);
     }
 
-    void sendMafiaChat(String principalName, ChatMessage message) {
+    void sendMafiaChat(@NonNull String principalName, @NonNull ChatMessage message) {
         messagingTemplate.convertAndSendToUser(
                 principalName,
                 MAFIA_CHAT_DESTINATION,
                 message);
     }
 
-    void sendDeadChat(String principalName, ChatMessage message) {
+    void sendDeadChat(@NonNull String principalName, @NonNull ChatMessage message) {
         messagingTemplate.convertAndSendToUser(
                 principalName,
                 DEAD_CHAT_DESTINATION,
                 message);
     }
 
-    private static String formatDestination(String template, long roomId) {
+    private static @NonNull String formatDestination(@NonNull String template, long roomId) {
         return template.formatted(roomId);
     }
 
-    private static MessageHeaders sessionHeaders(String sessionId) {
+    private static MessageHeaders sessionHeaders(@NonNull String sessionId) {
         SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create();
         accessor.setSessionId(sessionId);
         return accessor.getMessageHeaders();

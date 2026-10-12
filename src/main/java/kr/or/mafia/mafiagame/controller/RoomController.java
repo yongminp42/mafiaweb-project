@@ -135,6 +135,7 @@ public class RoomController {
 
         model.addAttribute("room", room);
         model.addAttribute("members", members);
+        model.addAttribute("onlinePlayerCount", roomPresenceService.currentOnlinePlayerCount());
         model.addAttribute("isHost", isHost);
         model.addAttribute("gameRoleCompositions", GAME_ROLE_COMPOSITIONS);
         model.addAttribute("gameRoleMetadata", List.of(GameRole.values()).stream()

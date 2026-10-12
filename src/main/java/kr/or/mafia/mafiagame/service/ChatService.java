@@ -121,10 +121,11 @@ public class ChatService {
                     identity.userId(),
                     requestedChannel);
         }
+        String senderNickname = roomPresenceService.nicknameForSession(sessionId, identity.nickname());
         return new ChatMessage(
                 roomId,
                 CHAT_TYPE,
-                identity.nickname(),
+                senderNickname,
                 content,
                 requestedChannel,
                 Instant.now());

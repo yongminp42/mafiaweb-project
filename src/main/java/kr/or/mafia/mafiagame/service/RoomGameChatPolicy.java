@@ -73,7 +73,7 @@ final class RoomGameChatPolicy {
     static List<String> mafiaChatRecipients(Collection<Member> members) {
         return members.stream()
                 .filter(RoomGameChatPolicy::canUseMafiaChat)
-                .map(Member::principalName)
+                .map(member -> member == null ? null : member.principalName())
                 .filter(RoomGameChatPolicy::hasPrincipal)
                 .toList();
     }
@@ -81,7 +81,7 @@ final class RoomGameChatPolicy {
     static List<String> deadChatRecipients(Collection<Member> members) {
         return members.stream()
                 .filter(RoomGameChatPolicy::canSendDeadChat)
-                .map(Member::principalName)
+                .map(member -> member == null ? null : member.principalName())
                 .filter(RoomGameChatPolicy::hasPrincipal)
                 .toList();
     }

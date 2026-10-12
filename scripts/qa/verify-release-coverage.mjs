@@ -46,6 +46,19 @@ export function parseTap(tap) {
   return results;
 }
 
+export function isCompleteTap(tap) {
+  const lines = tap.split(/\r?\n/);
+  const plans = lines.filter(line => /^1\.\.\d+(?:\s+#.*)?$/.test(line));
+  const numbers = lines.flatMap(line => {
+    const match = line.match(/^(?:not ok|ok) (\d+) - /);
+    return match ? [Number(match[1])] : [];
+  });
+  if (plans.length !== 1 || lines.some(line => /^Bail out!/i.test(line))) return false;
+  const planned = Number(plans[0].match(/^1\.\.(\d+)/)[1]);
+  return planned > 0 && numbers.length === planned && new Set(numbers).size === planned &&
+    numbers.every((number, index) => number === index + 1);
+}
+
 export function evaluateCoverage(javaResults, jsResults, checks = RELEASE_CHECKS) {
   const worst = records => {
     const index = new Map();
@@ -87,10 +100,12 @@ async function main() {
   }
   const tapPath = path.resolve(args.get('--javascript-tap'));
   if ((await stat(tapPath)).mtimeMs < since - 2000) throw new Error('JavaScript TAP output is stale');
-  const checks = evaluateCoverage(javaResults, parseTap(await readFile(tapPath, 'utf8')));
+  const tap = await readFile(tapPath, 'utf8');
+  if (!isCompleteTap(tap)) throw new Error('JavaScript TAP output is incomplete, duplicated, or bailed out.');
+  const checks = evaluateCoverage(javaResults, parseTap(tap));
   const status = checks.every(check => check.status === 'PASS') ? 'PASS' : 'FAIL';
   await writeFile(path.resolve(args.get('--output')), JSON.stringify({ status, since: args.get('--since'), checks,
-    excluded: EXCLUDED_RELEASE_CHECKS, note: 'Common regression execution only; browser and production verification require separate evidence.' }, null, 2));
+    excluded: EXCLUDED_RELEASE_CHECKS, note: 'Common regression execution only; browser and production verification require separate evidence.' }, null, 2), { flag: 'wx' });
   for (const check of checks) console.log(`${check.id}: ${check.status}${check.missing.length ? ` missing/skipped: ${check.missing.join(', ')}` : ''}${check.failed.length ? ` failed: ${check.failed.join(', ')}` : ''}`);
   process.exitCode = status === 'PASS' ? 0 : 1;
 }

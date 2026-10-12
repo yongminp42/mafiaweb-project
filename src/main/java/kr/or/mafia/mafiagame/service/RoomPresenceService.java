@@ -280,7 +280,8 @@ public class RoomPresenceService {
                 break;
             } finally {
                 writeLock.unlock();
-                roomsToRetryAfterJoin.forEach(this::retryPendingGameReset);
+                roomsToRetryAfterJoin.forEach(roomIdToRetry ->
+                        retryPendingGameReset(Objects.requireNonNull(roomIdToRetry)));
             }
         }
 
@@ -356,6 +357,40 @@ public class RoomPresenceService {
         }
     }
 
+    public void updateNickname(long userId, String nickname) {
+        if (userId <= 0 || nickname == null || nickname.isBlank()) {
+            return;
+        }
+
+        List<Long> updatedRoomIds = new ArrayList<>();
+        List<RoomPresenceState> updatedStates = new ArrayList<>();
+        writeLock.lock();
+        try {
+            for (Map.Entry<Long, Map<String, ParticipantPresence>> roomEntry : participantsByRoom.entrySet()) {
+                boolean changed = false;
+                for (ParticipantPresence participant : roomEntry.getValue().values()) {
+                    if (participant.userId == userId && !nickname.equals(participant.nickname)) {
+                        participant.nickname = nickname;
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    updatedRoomIds.add(roomEntry.getKey());
+                    updatedStates.add(snapshot(roomEntry.getKey()));
+                }
+            }
+        } finally {
+            writeLock.unlock();
+        }
+
+        for (Long roomId : updatedRoomIds) {
+            if (roomGameService != null) {
+                roomGameService.updateNickname(roomId, userId, nickname);
+            }
+        }
+        updatedStates.forEach(this::broadcast);
+    }
+
     public Map<Long, Integer> currentCounts() {
         readLock.lock();
         try {
@@ -398,7 +433,9 @@ public class RoomPresenceService {
                     + departureGenerationByPlayer.size()
                     + roomSettingsUpdatesInFlight.size()
                     + gameStartsInFlight.size()
-                    + disconnectsDuringGameStart.values().stream().mapToInt(Set::size).sum()
+                    + disconnectsDuringGameStart.values().stream()
+                            .mapToInt(sessions -> Objects.requireNonNull(sessions).size())
+                            .sum()
                     + hostTransfersInFlight.size()
                     + roomTransitionsInFlight.size();
         } finally {
@@ -822,6 +859,29 @@ public class RoomPresenceService {
         }
     }
 
+    public String nicknameForSession(String sessionId, String fallbackNickname) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return fallbackNickname;
+        }
+
+        readLock.lock();
+        try {
+            Long roomId = roomBySession.get(sessionId);
+            String participantKey = participantKeyBySession.get(sessionId);
+            Map<String, ParticipantPresence> participants = roomId == null
+                    ? null
+                    : participantsByRoom.get(roomId);
+            ParticipantPresence participant = participants == null || participantKey == null
+                    ? null
+                    : participants.get(participantKey);
+            return participant == null || participant.nickname == null || participant.nickname.isBlank()
+                    ? fallbackNickname
+                    : participant.nickname;
+        } finally {
+            readLock.unlock();
+        }
+    }
+
     @EventListener
     public void handleConnect(SessionConnectEvent event) {
         StompHeaderAccessor headers = StompHeaderAccessor.wrap(event.getMessage());
@@ -965,7 +1025,7 @@ public class RoomPresenceService {
                     lifecycleCoordinator.scheduleDeferredRoomLeave(sessionId);
                     throw transferFailure;
                 }
-                throw transferError;
+                throw Objects.requireNonNull(transferError);
             }
             hostTransferReservationHeld = true;
         }
@@ -1187,7 +1247,7 @@ public class RoomPresenceService {
                     "WAITING".equals(roomStatusByRoom.getOrDefault(roomId, "WAITING")),
                     hostReconnected,
                     successor == null ? null : successor.userId);
-            if (!canTransfer) {
+            if (!canTransfer || successor == null) {
                 hostTransferGenerationByRoom.remove(roomId);
                 return null;
             }
@@ -1218,7 +1278,7 @@ public class RoomPresenceService {
                 if (transferFailure != null) {
                     throw transferFailure;
                 }
-                throw transferError;
+                throw Objects.requireNonNull(transferError);
             }
 
             Map<String, ParticipantPresence> currentParticipants = participantsByRoom.get(roomId);

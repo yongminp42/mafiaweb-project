@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { RELEASE_CHECKS, EXCLUDED_RELEASE_CHECKS, parseJUnit, parseTap, evaluateCoverage } from '../../scripts/qa/verify-release-coverage.mjs';
+import { RELEASE_CHECKS, EXCLUDED_RELEASE_CHECKS, parseJUnit, parseTap, isCompleteTap, evaluateCoverage } from '../../scripts/qa/verify-release-coverage.mjs';
 
 test('release coverage rejects missing, skipped, failed and errored execution evidence', () => {
   const records = parseJUnit('<testsuite name="example.Suite"><testcase name="pass()"/><testcase name="skip()"><skipped/></testcase><testcase name="fail()"><failure/></testcase><testcase name="error()"><error/></testcase></testsuite>');
@@ -16,6 +16,17 @@ test('release coverage parses real TAP outcomes and never turns skipped or dupli
   for (const outcomes of [['NOT RUN', 'FAIL', 'PASS'], ['FAIL', 'NOT RUN', 'PASS']]) {
     assert.equal(evaluateCoverage([], outcomes.map(status => ({ key: 'duplicate', status })), [{ id: 'duplicate', js: ['duplicate'] }])[0].status, 'FAIL');
   }
+});
+
+test('release coverage requires one complete ordered TAP plan and rejects truncated or bailed-out output', () => {
+  assert.equal(isCompleteTap('TAP version 13\nok 1 - first\nok 2 - second\n1..2\n# tests 2\n'), true);
+  for (const tap of [
+    'ok 1 - first\n', 'ok 1 - first\n1..2\n',
+    'ok 1 - first\nok 1 - duplicate\n1..2\n',
+    'ok 2 - out-of-order\nok 1 - first\n1..2\n',
+    'ok 1 - first\n1..1\n1..1\n', '1..0\n',
+    'ok 1 - first\n1..1\nBail out! interrupted\n'
+  ]) assert.equal(isCompleteTap(tap), false, tap);
 });
 
 test('all release tasks except the excluded multi-server work map to real common regression tests', async () => {
@@ -42,11 +53,18 @@ test('every QA profile uses the complete common suites and gates current release
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
   const section = runbook.split('## 2. JavaScript Tests')[1].split('## 3. Playwright E2E Tests')[0];
   const paths = packageJson.scripts['test:js'].split(/\s+/).filter(token => /\.(?:js|mjs)$/.test(token));
-  for (const file of paths) assert.ok(section.includes(file), `QA common JS runner omits ${file}`);
+  assert.equal(new Set(paths).size, paths.length, 'The package script must not list a JavaScript suite more than once.');
+  assert.equal(section.match(/& \$qaNpmCommand --silent run test:js/g)?.length ?? 0, 1,
+    'The runbook must invoke the shared JavaScript test script once.');
+  for (const file of paths) {
+    assert.ok(!section.includes(file), `The runbook must not duplicate the package test list: ${file}`);
+  }
   assert.match(runbook, /verify-release-coverage\.mjs/);
   assert.match(runbook, /ReleaseCoverage = \$releaseCoverageExitCode/);
   assert.match(runbook, /--since \$releaseCoverageStartedAt/);
-  assert.match(runbook, /Smoke, Regression, and Full all use the required release execution gate/);
+  assert.match(runbook, /Smoke, Regression, and Full use the same Java runner and JavaScript test files/);
+  assert.match(runbook, /Coverage runs once when current-run Java is PASS and the JavaScript TAP is complete/);
+  assert.match(runbook, /An unrelated JavaScript failure does not by itself block coverage/);
   const layout = await readFile(new URL('../e2e/room-layout.spec.js', import.meta.url), 'utf8');
   assert.match(layout, /verifyReleasePalette\(page/);
   assert.match(layout, /expectReadyCardColors\(host, capacity\)/);

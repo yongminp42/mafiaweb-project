@@ -89,6 +89,34 @@ public class RoomGameService {
         startGame(roomId, participants, Map.of());
     }
 
+    public void updateNickname(long roomId, long userId, String nickname) {
+        if (nickname == null || nickname.isBlank()) {
+            return;
+        }
+
+        GameRoom game = gamesByRoom.get(roomId);
+        if (game == null) {
+            return;
+        }
+
+        RoomGameState updatedState = null;
+        game.lock.lock();
+        try {
+            GamePlayerState player = game.players.get(userId);
+            if (player == null || nickname.equals(player.nickname)) {
+                return;
+            }
+            player.nickname = nickname;
+            updatedState = snapshot(game, System.currentTimeMillis());
+        } finally {
+            game.lock.unlock();
+        }
+
+        if (updatedState != null) {
+            broadcast(updatedState);
+        }
+    }
+
     public void startGame(
             long roomId,
             List<RoomParticipant> participants,
@@ -468,12 +496,12 @@ public class RoomGameService {
         }
     }
 
-    private List<RoomGameChatPolicy.Member> chatMembers(GameRoom game) {
+    private @NonNull List<RoomGameChatPolicy.Member> chatMembers(GameRoom game) {
         List<RoomGameChatPolicy.Member> members = new ArrayList<>();
         for (Map.Entry<Long, String> entry : game.principalNames.entrySet()) {
             GamePlayerState player = game.players.get(entry.getKey());
             if (player != null) {
-                members.add(chatMember(player, entry.getValue()));
+                members.add(Objects.requireNonNull(chatMember(player, entry.getValue())));
             }
         }
         return List.copyOf(members);
@@ -1147,7 +1175,7 @@ public class RoomGameService {
 
     private static final class GamePlayerState implements RoomGameRules.GameRulePlayer {
         private final long userId;
-        private final String nickname;
+        private String nickname;
         private GameRole role;
         private boolean alive = true;
         private boolean mafiaChatUnlocked;
