@@ -18,14 +18,13 @@ const expectedOrder = [
 ];
 const repairsPerCoverageGroupForPoolSizing = configuration.repairsPerCoverageGroupForPoolSizing;
 const fixedRepairBudgetGroups = 3; // Preflight, shared checks, and evidence verification.
-const groupedUiRepairBudgetGroups = 1; // Group all selected UI cases together.
 function expectedMaxRepairAttempts(profile) {
   if (!profile.selfHealing) return 0;
   const fullExtensionCases = profile.runExtendedScenarios && profile.playerCounts.includes(6)
     ? 2
     : 0;
   const coverageGroups = fixedRepairBudgetGroups + profile.playerCounts.length +
-    fullExtensionCases + groupedUiRepairBudgetGroups;
+    fullExtensionCases;
   return coverageGroups * repairsPerCoverageGroupForPoolSizing;
 }
 if (JSON.stringify(configuration.selectionOrder) !== JSON.stringify(expectedOrder) ||
@@ -37,15 +36,10 @@ if (!Number.isInteger(repairsPerCoverageGroupForPoolSizing) || repairsPerCoverag
 }
 export const PROFILE_SELECTION_ORDER = deepFreeze(configuration.selectionOrder);
 
-// A repair profile must execute the exact same tests and evidence as its base.
+// A repair profile must execute the exact same functional cases and evidence as its base.
 for (const name of PROFILE_SELECTION_ORDER) {
   const profile = configuration.profiles[name];
   if (!profile) throw new Error(`Missing QA profile: ${name}`);
-  if (profile.uiDesignReferenceDirectory !== 'design/' ||
-      profile.uiDesignContract !== 'scripts/qa/ui-design-contract.json' ||
-      JSON.stringify(profile.uiDesignReferenceFormats) !== JSON.stringify(['image', 'pdf'])) {
-    throw new Error(`QA profile ${name} must compare UI against the shared design/ images and PDFs.`);
-  }
   const expectedHealing = name.endsWith('-self-healing');
   if (profile.selfHealing !== expectedHealing || profile.baseProfile !== name.replace(/-self-healing$/, '')) {
     throw new Error(`Invalid QA profile repair policy: ${name}`);

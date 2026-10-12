@@ -377,23 +377,6 @@ function Get-QAOwnedProcessTree {
     }
 }
 
-function Test-QAUiSuiteGate {
-    [CmdletBinding()]
-    param(
-        [bool]$E2EEnabled = $false,
-        [bool]$WorkerAvailable = $false,
-        [string]$ProcessTrackingStatus = 'NOT RUN',
-        [bool]$ServerReady = $false,
-        [Nullable[int]]$HttpStatus
-    )
-    return $E2EEnabled -and
-        $WorkerAvailable -and
-        $ProcessTrackingStatus.Trim().ToUpperInvariant() -eq 'PASS' -and
-        $ServerReady -and
-        $null -ne $HttpStatus -and
-        [int]$HttpStatus -eq 200
-}
-
 function Get-QAFinalVerdict {
     [CmdletBinding()]
     param(
@@ -1006,4 +989,4 @@ function Save-QAWorkerProbeFailureReport {
     $Path
 }
 
-Export-ModuleMember -Function Get-QAGradleLaunch, Get-QAPlatform, Get-QAProcessInventory, Get-QAListeningProcessIds, Resolve-QADatabaseClient, New-QAIsolatedH2Configuration, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Test-QAUiSuiteGate, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport
+Export-ModuleMember -Function Get-QAGradleLaunch, Get-QAPlatform, Get-QAProcessInventory, Get-QAListeningProcessIds, Resolve-QADatabaseClient, New-QAIsolatedH2Configuration, Get-QANativeVideoEvidence, Get-QAOptionalField, Write-QAJsonLine, Get-QAProcessMetadata, Get-QAOwnedProcessTree, Get-QAFinalVerdict, Test-QAUtf8BomScript, ConvertTo-QAWindowsArgument, Invoke-QAWorkerProbe, Save-QAWorkerProbeFailureReport

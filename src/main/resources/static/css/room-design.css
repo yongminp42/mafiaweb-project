@@ -14,7 +14,7 @@ body[data-room-id] .waiting-action-panel h3 { font-size: 17px; font-weight: 700;
 body[data-room-id] .waiting-action-panel #startGameNotice { margin: 8px 0 16px; padding: 0; text-align: left; line-height: 1.7; }
 body[data-room-id] .waiting-action-panel .room-actions { margin: 0; padding: 0; border: 0; border-radius: 0; }
 body[data-room-id] .waiting-action-hint { margin-top: 16px; }
-body[data-room-id] .chat-respect-note { color: var(--room-muted); font-size: 11px; margin-top: 20px; }
+body[data-room-id] .chat-respect-note { color: var(--room-muted); font-size: 11px; margin: 10px 0 0; }
 body[data-room-id] #waitingPhaseNotice,
 body[data-room-id] #gameProgressDetail { grid-column: 1; grid-row: 3; font-size: 12px; }
 body[data-room-id] #gameProgressDetail { margin-top: 3px; }
@@ -32,7 +32,7 @@ body[data-room-id] #messages:has(.chat-message) #chatNotice { display: none; }
   body[data-room-id] > header .user-avatar-sm { background: #fff; color: #d8e1eb; border: 1px solid #d8e1eb; }
   body[data-room-id] .room-workspace { padding-top: 32px; }
   body[data-room-id] .room-workspace-layout {
-    grid-template-columns: minmax(0, 1800fr) minmax(300px, 814fr);
+    grid-template-columns: minmax(0, 1800fr) minmax(320px, 814fr);
     gap: 24px;
   }
   body[data-room-id] .room-identity { position: relative; padding-top: 30px; }
@@ -67,10 +67,6 @@ body[data-room-id] #messages:has(.chat-message) #chatNotice { display: none; }
   body[data-room-id] #memberGrid .member .memo-badge { right: 14px; bottom: 16px; font-size: 11px; background: transparent; padding: 0; }
   body[data-room-id] #memberGrid .selection-label { position: absolute; bottom: 16px; left: 14px; font-size: 11px; }
   body[data-room-id]:not(.night-phase) #memberGrid button.member[aria-pressed="true"]:not(.participant-dead) { background: #fdeae7; border-color: var(--mafia-coral); }
-  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead,
-  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead[aria-pressed="true"] { background: #fff; color: #7b8290; border-color: var(--room-line); }
-  body[data-room-id]:not(.night-phase) #memberGrid .member.host.participant-dead { background: #fff; color: #7b8290; border-color: var(--room-line); }
-  body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead::before { opacity: 0; }
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead b,
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead small { color: #7b8290; }
   body[data-room-id]:not(.night-phase) #memberGrid .member.participant-dead .avatar { background: #fff; border: 1px solid var(--room-line); color: #7b8290; }
@@ -99,7 +95,7 @@ body[data-room-id] #messages:has(.chat-message) #chatNotice { display: none; }
   body[data-room-id] .room-workspace .chat-message.channel-public { --chat-bubble-background: #f4f6f8; --chat-bubble-own-background: #f4f6f8; --chat-bubble-text: #7b8290; --chat-bubble-own-text: #7b8290; }
   body[data-room-id].night-phase .room-workspace .chat-message.channel-public { --chat-bubble-background: #263044; --chat-bubble-own-background: #3f292b; --chat-bubble-text: #edf1f9; --chat-bubble-own-text: #edf1f9; }
   body[data-room-id] .room-workspace .chat-message .chat-message-bubble { padding: 8px 10px; }
-  body[data-room-id] .room-workspace .chat-panel .card-footer { padding: 18px 20px 28px !important; border-top: 0; }
+  body[data-room-id] .room-workspace .chat-panel .card-footer { padding: 18px 20px 18px !important; border-top: 0; }
   body[data-room-id] .chat-composer { border-top: 1px solid var(--room-line); padding-top: 18px; }
   body[data-room-id] .room-workspace .chat-composer :is(input.form-control, button.btn, #chatChannel) { height: 44px; min-height: 44px; font-size: 12px; }
 }

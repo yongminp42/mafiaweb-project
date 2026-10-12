@@ -51,22 +51,6 @@ export function assertE2ENickname(nickname) {
   return value;
 }
 
-const supportedRoomLayoutModes = Object.freeze(['centered']);
-const configuredRoomLayoutMode = String(
-  process.env.ROOM_LAYOUT_MODE || PROFILE_CONFIG.roomLayoutMode
-).trim().toLowerCase();
-if (!supportedRoomLayoutModes.includes(configuredRoomLayoutMode)) {
-  throw new Error(
-    `ROOM_LAYOUT_MODE must be one of: ${supportedRoomLayoutModes.join(', ')}.`
-  );
-}
-if (configuredRoomLayoutMode !== PROFILE_CONFIG.roomLayoutMode) {
-  throw new Error(
-    `ROOM_LAYOUT_MODE=${configuredRoomLayoutMode} does not match the ${E2E_PROFILE} profile (${PROFILE_CONFIG.roomLayoutMode}).`
-  );
-}
-export const ROOM_LAYOUT_MODE = configuredRoomLayoutMode;
-
 export function parseConfiguredPlayerCounts(value) {
   if (!value || !String(value).trim()) {
     return [...PROFILE_CONFIG.playerCounts];
@@ -87,16 +71,6 @@ export function parseConfiguredPlayerCounts(value) {
   return counts;
 }
 
-export function parseConfiguredUiCapacity(value = process.env.E2E_CAPACITY) {
-  const configuredValue = value == null || !String(value).trim()
-    ? PROFILE_CONFIG.uiCapacity
-    : Number(String(value).trim());
-  if (!Number.isInteger(configuredValue) || configuredValue < 4 || configuredValue > 8) {
-    throw new Error('E2E_CAPACITY must be an integer from 4 through 8.');
-  }
-  return configuredValue;
-}
-
 export function shouldReplayPlayerCount(playerCount) {
   return PROFILE_CONFIG.replayPlayerCounts.includes(playerCount);
 }
@@ -108,26 +82,6 @@ export function representativeItems(items) {
   return items.slice(0, Math.min(2, items.length));
 }
 
-export function shouldCaptureScreenshots() {
-  return PROFILE_CONFIG.captureScreenshots;
-}
-
-export function shouldCaptureVideo() {
-  return PROFILE_CONFIG.captureVideo;
-}
-
 export function shouldCaptureCoreGameplayVideo() {
   return PROFILE_CONFIG.captureCoreVideo;
-}
-
-export function shouldVerifyNightTheme() {
-  return PROFILE_CONFIG.verifyNightTheme;
-}
-
-export function shouldVerifyNightDeadBadge() {
-  return PROFILE_CONFIG.verifyNightDeadBadge;
-}
-
-export function usesCenteredRoomLayout() {
-  return ROOM_LAYOUT_MODE === 'centered';
 }

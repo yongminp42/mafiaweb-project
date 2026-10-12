@@ -366,7 +366,7 @@ body[data-room-id] #memberGrid .member.participant-dead b {
 }
 
 .chat-composer #chatChannel {
-  min-width: 6.5rem;
+  min-width: 108px !important;
   width: 100%;
   height: 36px;
   min-height: 36px;
@@ -456,7 +456,7 @@ body[data-room-id] #memberGrid .member.participant-dead b {
 
 .room-workspace-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1800fr) minmax(300px, 814fr);
+  grid-template-columns: minmax(0, 1800fr) minmax(320px, 814fr);
   align-items: stretch;
   gap: 12px;
   min-height: 0;
@@ -905,7 +905,7 @@ body[data-room-id] #memberGrid .member.participant-dead small {
 
 .chat-composer {
   display: grid;
-  grid-template-columns: minmax(110px, auto) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(108px, max-content) minmax(0, 1fr) auto;
   gap: 7px;
   min-height: 36px;
 }
@@ -1226,13 +1226,14 @@ body[data-room-id],
   }
 
   .room-workspace .chat-composer {
-    grid-template-columns: minmax(80px, auto) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(100px, max-content) minmax(0, 1fr) auto;
     min-height: 40px;
   }
 
   .room-workspace .chat-composer #chatChannel {
     grid-column: auto;
-    max-width: 104px;
+    min-width: 100px !important;
+    max-width: none;
     height: 40px;
     min-height: 40px;
     padding-left: 6px;
@@ -1242,6 +1243,24 @@ body[data-room-id],
   body[data-room-id] .room-workspace .chat-composer > button.btn {
     height: 40px;
     font-size: 16px;
+  }
+}
+
+@media (max-width: 350px) {
+  .room-workspace .chat-composer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .room-workspace .chat-composer #chatChannel {
+    grid-column: 1 / -1;
+  }
+
+  .room-workspace .chat-composer input.form-control {
+    grid-column: 1;
+  }
+
+  .room-workspace .chat-composer > button.btn {
+    grid-column: 2;
   }
 }
 
@@ -1260,8 +1279,8 @@ body[data-room-id],
     min-height: 104px;
   }
 }
-body[data-room-id].night-phase { background: #11151e !important; color: #edf1f9; color-scheme: dark; }
-.night-phase .room-workspace {
+body[data-room-id].night-phase,
+body[data-room-id].night-phase .room-workspace {
   --room-bg: #11151e;
   --room-surface: #1b2230;
   --room-ink: #edf1f9;
@@ -1272,6 +1291,66 @@ body[data-room-id].night-phase { background: #11151e !important; color: #edf1f9;
   --mafia-ink: #edf1f9;
   --mafia-muted: #aeb9cc;
   --mafia-line: #354056;
+}
+body[data-room-id].night-phase {
+  background: var(--room-bg) !important;
+  color: var(--room-ink);
+  color-scheme: dark;
+}
+body[data-room-id].night-phase > header {
+  background-color: var(--room-surface) !important;
+  border-color: var(--room-line) !important;
+  color: var(--room-ink);
+}
+body[data-room-id].night-phase > header nav > a > span { color: var(--room-ink) !important; }
+body[data-room-id].night-phase > header nav > a .text-mafia-coral { color: var(--mafia-coral) !important; }
+body[data-room-id].night-phase > header nav > a > svg path:nth-child(1) { fill: var(--mafia-coral) !important; }
+body[data-room-id].night-phase > header nav > a > svg path:nth-child(2) { fill: var(--room-ink) !important; }
+body[data-room-id].night-phase > header :is(.text-mafia-muted, .text-secondary) { color: var(--room-muted) !important; }
+body[data-room-id].night-phase > header .text-mafia-mint { color: #8ed8b2 !important; }
+body[data-room-id].night-phase > header .user-menu-toggle {
+  background: var(--room-surface);
+  border-color: var(--room-line);
+  color: var(--room-ink);
+}
+body[data-room-id].night-phase > header .user-avatar-sm {
+  background: var(--room-soft) !important;
+  border-color: var(--room-line) !important;
+  color: var(--room-muted) !important;
+}
+body[data-room-id].night-phase > header .user-menu-dropdown {
+  background: var(--room-surface);
+  border-color: var(--room-line);
+  color: var(--room-ink);
+}
+body[data-room-id].night-phase > header .dropdown-divider { border-top-color: var(--room-line); }
+body[data-room-id].night-phase > header .dropdown-item { color: var(--room-ink); }
+body[data-room-id].night-phase > header .dropdown-item:hover { background: var(--room-soft); color: var(--room-ink); }
+body[data-room-id].night-phase #gameHelpModal { color: var(--room-ink); }
+body[data-room-id].night-phase #gameHelpModal .modal-content {
+  background: var(--room-surface);
+  border-color: var(--room-line);
+  color: var(--room-ink);
+}
+body[data-room-id].night-phase #gameHelpModal :is(.modal-header, .modal-footer) { border-color: var(--room-line); }
+body[data-room-id].night-phase #gameHelpModal .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }
+body[data-room-id].night-phase #gameHelpModal :is(.alert-light, .bg-light) {
+  background-color: var(--room-soft) !important;
+  border-color: var(--room-line) !important;
+  color: var(--room-ink) !important;
+}
+body[data-room-id].night-phase #gameHelpModal .bg-white { background-color: var(--room-surface) !important; }
+body[data-room-id].night-phase #gameHelpModal .border { border-color: var(--room-line) !important; }
+body[data-room-id].night-phase #gameHelpModal .text-secondary { color: var(--room-muted) !important; }
+body[data-room-id].night-phase #gameHelpModal .text-coral { color: var(--mafia-coral) !important; }
+body[data-room-id].night-phase #gameHelpModal .text-bg-dark {
+  background-color: var(--room-soft) !important;
+  color: var(--room-ink) !important;
+}
+body[data-room-id].night-phase #gameHelpModal .text-bg-light {
+  background-color: var(--room-line) !important;
+  border-color: var(--room-line) !important;
+  color: var(--room-ink) !important;
 }
 .night-phase .room-workspace .text-secondary { color: var(--room-muted) !important; }
 .night-phase .room-workspace .navbar-brand, .night-phase .room-workspace .brand { color: var(--room-ink); }

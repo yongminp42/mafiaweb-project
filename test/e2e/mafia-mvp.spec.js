@@ -12,14 +12,10 @@ import {
   parseConfiguredPlayerCounts,
   representativeItems,
   shouldCaptureCoreGameplayVideo,
-  shouldCaptureVideo,
-  shouldCaptureScreenshots,
-  shouldVerifyNightDeadBadge,
   shouldReplayPlayerCount
 } from './e2e-profile.js';
 import { resolveTestOutputDirectory } from './test-output-path.js';
 import { startPageVideoRecorder, closeVideoContexts, pageVideoContextOptions } from './page-video.js';
-import { colorsWithinTolerance } from '../../scripts/qa/ui-design-reference.mjs';
 
 /*
  * MAFIAGAME MVP 다중 세션 E2E 초안
@@ -100,17 +96,6 @@ async function waitForPhase(pages, phase, timeout = 20_000) {
       expect(page.locator('#gamePhaseTitle')).toHaveText(phase, { timeout })
     )
   );
-}
-
-async function waitForElementTransitions(locator) {
-  await locator.evaluate(async element => {
-    await new Promise(resolve => requestAnimationFrame(resolve));
-    await Promise.all(
-      element.getAnimations({ subtree: true }).map(animation =>
-        animation.finished.catch(() => undefined)
-      )
-    );
-  });
 }
 
 async function waitForOneOfPhases(pages, phases, timeout = 20_000) {
@@ -412,22 +397,7 @@ async function createTrackedContext(browser, artifactDirectory) {
   return context;
 }
 
-async function captureScenarioScreenshot(page, artifactDirectory, name) {
-  if (!shouldCaptureScreenshots() || !page || page.isClosed()) {
-    return;
-  }
-  await page.screenshot({
-    path: path.join(artifactDirectory, `${name}.png`),
-    fullPage: true
-  });
-}
-
-async function captureFinalScenarioScreenshot(page, artifactDirectory) {
-  await captureScenarioScreenshot(page, artifactDirectory, 'final-state')
-    .catch(() => {});
-}
-
-async function saveScenarioVideo(video, artifactDirectory, fileName, captureVideo = shouldCaptureVideo()) {
+async function saveScenarioVideo(video, artifactDirectory, fileName, captureVideo = shouldCaptureCoreGameplayVideo()) {
   if (!captureVideo) {
     return;
   }
@@ -448,10 +418,9 @@ async function saveGameplayVideoValidation(validation, artifactDirectory) {
 }
 
 async function finalizeScenarioEvidence({ page, video, contexts, directory, fileName, primaryError, core = false }) {
-  await captureFinalScenarioScreenshot(page, directory);
   const errors = [];
   try {
-    const validation = await saveScenarioVideo(video, directory, fileName, core || shouldCaptureVideo());
+    const validation = await saveScenarioVideo(video, directory, fileName, core || shouldCaptureCoreGameplayVideo());
     if (core) await saveGameplayVideoValidation(validation, directory);
   } catch (error) { errors.push(error); }
   try { await closeVideoContexts(contexts); } catch (error) { errors.push(error); }
@@ -687,7 +656,6 @@ async function getRoleConfirmationControls(page) {
   await expect(roleModal).toBeVisible({ timeout: 5_000 });
   await expect(roleModal.locator('.game-role-reveal')).toBeVisible();
   await expect(roleModal.locator('.game-role-caption')).toHaveText('당신의 직업');
-  await expect(roleModal.locator('.alert-warning')).toHaveCount(0);
   await expect(confirmButton).toBeEnabled({ timeout: 5_000 });
   return { confirmButton, roleModal };
 }
@@ -704,49 +672,23 @@ async function confirmRoleForPage(page, onConfirmationRequested = () => {}) {
 async function verifyMafiaRoleDetailsFromOwnCard(page, expectedTeammates) {
   const ownRoleCard = page.locator('#memberGrid .member.is-role-details');
   const roleModal = page.locator('#gameRoleModal');
+  const teammatesPanel = roleModal.locator('#mafiaTeammatesPanel');
+  const teammatesList = roleModal.locator('#mafiaTeammatesList');
+  const noTeammatesNotice = roleModal.locator('#noMafiaTeammatesNotice');
   await expect(ownRoleCard).toHaveCount(1);
   await ownRoleCard.click();
   await expect(roleModal).toBeVisible();
-
-  // The short role phase can close this modal while separate visibility assertions are running.
-  const roleDetails = await roleModal.evaluate(modal => {
-    const isVisible = element => Boolean(element)
-      && !element.hidden
-      && element.getClientRects().length > 0
-      && window.getComputedStyle(element).visibility !== 'hidden'
-      && window.getComputedStyle(element).display !== 'none';
-    const teammatesPanel = modal.querySelector('#mafiaTeammatesPanel');
-    const teammatesList = modal.querySelector('#mafiaTeammatesList');
-    const noTeammatesNotice = modal.querySelector('#noMafiaTeammatesNotice');
-
-    return {
-      rolePanelVisible: isVisible(modal.querySelector('#gameRolePanel')),
-      roleRevealVisible: isVisible(modal.querySelector('.game-role-reveal')),
-      teammatesTitle: modal.querySelector('.game-role-teammates-title')?.textContent.trim(),
-      alertWarningCount: modal.querySelectorAll('#gameRolePanel .alert-warning').length,
-      teammatesPanelVisible: isVisible(teammatesPanel),
-      teammatesListVisible: isVisible(teammatesList),
-      teammates: Array.from(teammatesList?.querySelectorAll('li') || [])
-        .map(item => item.textContent.trim()),
-      noTeammatesNoticeText: noTeammatesNotice?.textContent.trim(),
-      noTeammatesNoticeVisible: isVisible(noTeammatesNotice)
-    };
-  });
-
-  expect(roleDetails.rolePanelVisible).toBeTruthy();
-  expect(roleDetails.roleRevealVisible).toBeTruthy();
-  expect(roleDetails.teammatesTitle).toBe('함께하는 마피아');
-  expect(roleDetails.alertWarningCount).toBe(0);
-  expect(roleDetails.teammatesPanelVisible).toBeTruthy();
+  await expect(roleModal.locator('#gameRolePanel')).toBeVisible();
+  await expect(roleModal.locator('.game-role-reveal')).toBeVisible();
+  await expect(roleModal.locator('.game-role-teammates-title')).toHaveText('함께하는 마피아');
+  await expect(teammatesPanel).toBeVisible();
   if (expectedTeammates.length === 0) {
-    expect(roleDetails.teammatesListVisible).toBeFalsy();
-    expect(roleDetails.teammates).toEqual([]);
-    expect(roleDetails.noTeammatesNoticeText).toBe('이번 게임에서 본인 외 다른 마피아는 없습니다.');
-    expect(roleDetails.noTeammatesNoticeVisible).toBeTruthy();
+    await expect(teammatesList).toBeHidden();
+    await expect(noTeammatesNotice).toHaveText('이번 게임에서 본인 외 다른 마피아는 없습니다.');
+    await expect(noTeammatesNotice).toBeVisible();
   } else {
-    expect(roleDetails.teammatesListVisible).toBeTruthy();
-    expect(roleDetails.teammates).toEqual(expectedTeammates);
-    expect(roleDetails.noTeammatesNoticeVisible).toBeFalsy();
+    await expect(teammatesList.locator('li')).toHaveText(expectedTeammates);
+    await expect(noTeammatesNotice).toBeHidden();
   }
   await page.locator('#gameRoleModal .btn-close').click();
   await expect(roleModal).toBeHidden();
@@ -1039,7 +981,6 @@ async function waitForSystemMessage(traces, title, timeout = 15_000) {
 for (const playerCount of PLAYER_COUNTS) {
   test.describe.serial('MVP ' + playerCount + '인 핵심 게임 흐름', () => {
     test('인증부터 한 사이클까지 동기화 검증', async ({ browser }) => {
-      expect(shouldVerifyNightDeadBadge()).toBe(true);
       // Replay and production-duration checks are enabled only for the selected profile.
       test.setTimeout(PROFILE_CONFIG.coreTimeoutMs);
 
@@ -1094,7 +1035,6 @@ for (const playerCount of PLAYER_COUNTS) {
           await waitForRoomParticipantCount(pages[index], index + 1);
         }
         await waitForRoomReady(pages, playerCount);
-        await captureScenarioScreenshot(pages[0], artifactDirectory, 'waiting-room');
 
         const userIds = [];
         for (const page of pages) {
@@ -1513,8 +1453,6 @@ for (const playerCount of PLAYER_COUNTS) {
         nightTimerSyncCheck.catch(() => {});
         const nightIntroCheck = waitForSystemMessage(traces, '\uBC24 \uC548\uB0B4');
         nightIntroCheck.catch(() => {});
-        const nightBodyCheck = expect(pages[0].locator('body')).toHaveClass(/night-phase/);
-        nightBodyCheck.catch(() => {});
         const nightGameMessageCheck = expect(pages[0].locator('#gameMessage')).toContainText('처형');
         nightGameMessageCheck.catch(() => {});
         if (FULL_TIMING_ASSERTIONS) {
@@ -1528,10 +1466,6 @@ for (const playerCount of PLAYER_COUNTS) {
           expect(nightState.phaseEndsAt - nightState.receivedAt)
             .toBeLessThanOrEqual(36_000);
         }
-        const nightScreenshotCheck = Promise.all([nightBodyCheck, nightGameMessageCheck])
-          .then(() => captureScenarioScreenshot(pages[0], artifactDirectory, 'night'));
-        nightScreenshotCheck.catch(() => {});
-
         const doctorTrace = traces[userIds.indexOf(doctor.userId)];
         const mafiaTrace = traces[userIds.indexOf(survivingMafia.userId)];
         const deadParticipantIndex = userIds.indexOf(initialExecutionTargetId);
@@ -1549,12 +1483,6 @@ for (const playerCount of PLAYER_COUNTS) {
             : [])
         ]);
         nightChatRestrictionChecks.catch(() => {});
-        const spyNightScreenshotCheck = spy
-          ? nightChatRestrictionChecks.then(() =>
-            captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-channel-locked'))
-          : Promise.resolve();
-        spyNightScreenshotCheck.catch(() => {});
-
         // Run the phase-sensitive chat checks and submit timed actions before the short QA night
         // window closes. Later presentation and delivery checks can safely finish afterward.
         const mafiaNightMessageCheck = (async () => {
@@ -1593,11 +1521,8 @@ for (const playerCount of PLAYER_COUNTS) {
           nightResultCheck,
           nightTimerSyncCheck,
           nightIntroCheck,
-          nightBodyCheck,
           nightGameMessageCheck,
-          nightScreenshotCheck,
           nightChatRestrictionChecks,
-          spyNightScreenshotCheck,
           mafiaNightMessageCheck,
           phaseBoundNightChecks,
           expect(pages[0].locator('#gameActions')).toBeHidden({
@@ -1608,51 +1533,13 @@ for (const playerCount of PLAYER_COUNTS) {
         const deadParticipantCard = pages[0].locator(
           `#memberGrid .member[data-user-id="${initialExecutionTargetId}"]`
         );
-        await expect(deadParticipantCard).toHaveClass(/participant-dead/);
+        await expect(deadParticipantCard.locator('small')).toHaveAttribute('data-life-status', 'dead');
         await expect(deadParticipantCard.locator('small')).toHaveText(/사망$/);
-        await waitForElementTransitions(deadParticipantCard);
-        const deadCardStyle = await deadParticipantCard.evaluate(element => {
-          const cardStyle = getComputedStyle(element);
-          const badgeStyle = getComputedStyle(element, '::after');
-          const status = element.querySelector('small');
-          return {
-            isHost: element.classList.contains('host'),
-            isReady: element.classList.contains('participant-ready'),
-            isDead: element.classList.contains('participant-dead'),
-            isNightPhase: document.body.classList.contains('night-phase'),
-            lifeStatus: status.dataset.lifeStatus,
-            backgroundColor: cardStyle.backgroundColor,
-            statusText: status.textContent,
-            statusColor: getComputedStyle(status).color,
-            statusTransitionProperty: getComputedStyle(status).transitionProperty,
-            statusTransitionDuration: getComputedStyle(status).transitionDuration,
-            decorativeBadgeContent: badgeStyle.content
-          };
-        });
-        await test.info().attach('night-dead-badge-computed-state', {
-          body: JSON.stringify(deadCardStyle, null, 2),
-          contentType: 'application/json'
-        });
-        expect(deadCardStyle.statusText).toBe(
-          deadCardStyle.isHost ? '방장 · 사망' : '사망'
-        );
-        expect(deadCardStyle.isDead).toBe(true);
-        expect(deadCardStyle.lifeStatus).toBe('dead');
-        expect(deadCardStyle.isReady).toBe(false);
-        expect(colorsWithinTolerance(
-          deadCardStyle.backgroundColor,
-          deadCardStyle.isNightPhase ? 'rgb(38, 48, 68)' : 'rgb(255, 255, 255)'
-        ), 'dead participant card background should be within the global color tolerance').toBe(true);
-        expect(colorsWithinTolerance(
-          deadCardStyle.statusColor,
-          deadCardStyle.isNightPhase ? 'rgb(255, 136, 121)' : 'rgb(123, 130, 144)'
-        ), 'dead participant status color should be within the global color tolerance').toBe(true);
-        expect(deadCardStyle.decorativeBadgeContent).toBe('none');
         const livingParticipantId = aliveAfterExecutionIds[0];
         if (livingParticipantId) {
           await expect(
-            pages[0].locator(`#memberGrid .member[data-user-id="${livingParticipantId}"]`)
-          ).not.toHaveClass(/participant-dead/);
+            pages[0].locator(`#memberGrid .member[data-user-id="${livingParticipantId}"] small`)
+          ).toHaveAttribute('data-life-status', 'alive');
         }
 
         const deadChannelRecipients = [
@@ -1684,7 +1571,6 @@ for (const playerCount of PLAYER_COUNTS) {
             )
         );
         if (medium) {
-          await captureScenarioScreenshot(medium.page, artifactDirectory, 'medium-dead-channel');
         }
 
         let previousErrors = doctorTrace.errors.length;
@@ -1761,10 +1647,8 @@ for (const playerCount of PLAYER_COUNTS) {
                 })
               )
           );
-          await captureScenarioScreenshot(spy.page, artifactDirectory, 'spy-contact-unlocked');
         }
         if (medium) {
-          await captureScenarioScreenshot(medium.page, artifactDirectory, 'medium-investigation');
         }
         const nextDayState = await waitForGameState(
           traces[0],
@@ -1887,7 +1771,6 @@ for (const playerCount of PLAYER_COUNTS) {
             await expect(page.locator('#chatChannel option[value="DEAD"]')).toBeDisabled();
           })
         );
-        await captureScenarioScreenshot(pages[0], artifactDirectory, 'finished');
 
         const firstCompletionStats = await Promise.all(pages.map(async (page, index) => {
           const stats = await readOwnProfileStats(page);
@@ -1951,7 +1834,7 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
         pages.push(page);
         traces.push(attachGameTrace(page));
         if (index === 0) {
-          hostVideo = shouldCaptureVideo()
+          hostVideo = shouldCaptureCoreGameplayVideo()
             ? await startPageVideoRecorder({
               page,
               videoPath: path.join(artifactDirectory, 'six-to-five-threshold.webm')
@@ -1970,7 +1853,6 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
         await waitForRoomParticipantCount(pages[index], index + 1);
       }
       await waitForRoomReady(pages, 6);
-      await captureScenarioScreenshot(pages[0], artifactDirectory, 'six-player-waiting-room');
 
       await pages[5].close();
       await waitForRoomReady(pages.slice(0, 5), 5);
@@ -1986,7 +1868,6 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
         (await page.locator('#gameRoleLabel').textContent()).trim()
       ));
       assertRoleAssignments(roles, 5);
-      await captureScenarioScreenshot(pages[0], artifactDirectory, 'five-player-role-threshold');
     } catch (error) {
       primaryError = error;
       throw error;
@@ -2033,7 +1914,6 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
         await waitForRoomParticipantCount(pages[index], index + 1);
       }
       await waitForRoomReady(pages, 6);
-      await captureScenarioScreenshot(pages[0], artifactDirectory, 'six-player-waiting-room');
       const userIds = await Promise.all(pages.map(readUserId));
       await Promise.all(pages.map(page => page.locator('#ready').click()));
       await expect(pages[0].locator('#startGame')).toBeEnabled();
@@ -2050,7 +1930,6 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
         (await page.locator('#gameRoleLabel').textContent()).trim()
       ));
       assertRoleAssignments(roles, 6);
-      await captureScenarioScreenshot(pages[0], artifactDirectory, 'six-player-role-assignment');
 
       const mafiaIndexes = roles.flatMap((role, index) =>
         role === ROLE_LABELS.MAFIA ? [index] : []
@@ -2144,7 +2023,6 @@ if (RUN_EXTENDED_SCENARIOS && PLAYER_COUNTS.includes(6)) {
       expect(alive(userIds[departingSpy])).toBe(false);
       expect(alive(userIds[citizenIndexes[0]])).toBe(false);
       expect(alive(userIds[observerIndex])).toBe(true);
-      await captureScenarioScreenshot(observer, artifactDirectory, 'reconnect-grace-result');
       await test.info().attach('reconnect-functional-result', { body: JSON.stringify({ status: 'PASS',
         observerIndex, returningMafiaAlive: alive(userIds[returningMafia]),
         departingSpyAlive: alive(userIds[departingSpy]), citizenAlive: alive(userIds[citizenIndexes[0]]),

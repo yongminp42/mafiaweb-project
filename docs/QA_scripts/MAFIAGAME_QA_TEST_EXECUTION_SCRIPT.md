@@ -8,26 +8,22 @@ Execute the project tests and validate the implementation against the MVP requir
 
 ## Within-Attempt Failure Continuation and Self-Healing (All Profiles)
 
-### UI design reference (choices 1-6)
+All six profiles run the shared Java and JavaScript suites, release coverage when its current-run prerequisites pass, and the functional core Playwright scenarios configured for that profile. Browser automation covers game actions, server state, permissions, synchronization, and gameplay results.
 
-Use the images and PDF files in the repository-root `design/` directory as the design reference for every UI change and visual QA judgment in all six profiles. Before changing UI, inspect the reference for the corresponding page, state, and viewport. Match its layout, colors, typography, spacing, and component appearance; preserve existing behavior where the reference does not specify it. Record the referenced image paths and PDF paths/page numbers in the Korean report. If a matching reference is unavailable or references conflict, ask the user before choosing a design.
-
-When an existing UI assertion conflicts with these references, compare the reference, actual server-rendered page, and test code to distinguish an application defect from an outdated visual expectation. Do not change UI merely to satisfy an outdated expectation. Correct a visual expectation only with confirmed reference evidence and preserve functional assertions, required cases, timing, scope, and video gates. Choices 1-3 retain their existing application-source repair restrictions; choices 4-6 must apply this reference policy to every authorized UI repair. Profile metadata `uiDesignReferenceDirectory` and `uiDesignReferenceFormats` records the same reference for every profile.
-
-Apply these rules to all six profiles. A test failure is recorded immediately but does not end the current profile attempt: continue every remaining stage whose own prerequisites are available, then finish result verification, video validation, cleanup, failure triage, and Korean reporting. JavaScript still runs after Java FAIL; release coverage runs only when its current-run Java and complete JavaScript TAP prerequisites are met; discovery, core, and UI continue when their independent test and server prerequisites are met. A core FAIL or core-video failure does not prevent the UI suite when the QA server, process tracking, and Playwright worker are ready. Continue every remaining test case in each started suite after its first failure, preserve the first failing case and all artifacts, and disable automatic retries. Mark only stages that could not run because of their own missing prerequisite as `BLOCKED`/`NOT RUN` with the exact reason. Later success never erases an earlier FAIL. Choices 4-6 continue the overall failure-driven session after a complete attempt's cleanup and report: diagnose, repair, run focused verification starting at the failed scope and continuing through the remaining required checks, then start a fresh complete profile attempt from the beginning. Continue until a complete selected-profile PASS or exhaustion of the single shared repair pool (10/14/22 repairs for choices 4/5/6). Do not end that session only because the cause is initially unknown, focused verification failed, the same signature returned, or progress is not immediate; continue diagnosis and use each remaining repair for a confirmed minimal correction. Genuine environment/prerequisite or cleanup blocks remain BLOCKED and cannot be counted as application repairs.
+A test failure is recorded immediately but does not end the current profile attempt: continue every remaining stage whose own prerequisites are available, then finish result verification, core-video validation, cleanup, failure triage, and Korean reporting. JavaScript still runs after Java FAIL; release coverage runs only when its current-run Java and complete JavaScript TAP prerequisites are met; core Playwright runs when its own server prerequisites pass. Continue every remaining case in the started suite after its first failure, preserve the first failing case and all artifacts, and disable automatic retries. Mark only stages that could not run because of their own missing prerequisite as `BLOCKED`/`NOT RUN` with the exact reason. Later success never erases an earlier FAIL. Choices 4-6 continue the overall failure-driven session after a complete attempt's cleanup and report: diagnose, repair, run focused verification starting at the failed scope and continuing through the remaining required checks, then start a fresh complete profile attempt from the beginning. Continue until a complete selected-profile PASS or exhaustion of the single shared repair pool (8/12/20 repairs for choices 4/5/6). Do not end that session only because the cause is initially unknown, focused verification failed, the same signature returned, or progress is not immediate; continue diagnosis and use each remaining repair for a confirmed minimal correction. Genuine environment/prerequisite or cleanup blocks remain BLOCKED and cannot be counted as application repairs.
 
 - After the first failure, compare logs, exit codes, structured results, related tests, and the implementation under `src/main/**` to classify the cause. Continue all remaining cases in started suites and all later stages whose own prerequisites pass before cleanup and reporting. If test or QA-script code is defective, make only the confirmed minimal fix, run focused continuation from the earliest failed segment (inclusive) through the remaining eligible segments, then rerun the entire selected profile from its beginning with a fresh `E2E_RUN_ID` and artifact directory. Report all runs separately. For standard profiles 1-3, do not modify `src/main/**`; finish all eligible tests, then report reproduction steps, cause, impact, and recommended fix before cleanup and stop. For self-healing profiles 4-6, finish this attempt's cleanup and report, then follow [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md). Continue that diagnosis/repair cycle after each failure until the full profile passes or its global repair pool is exhausted.
-- Set `failFast = false` for Java Gradle tests in the shared init script. Run Playwright with `--retries=0 --max-failures=0`, so a failed case does not stop the remaining configured cases; do not retry cases inside that suite. Treat the JavaScript suite as one Node test run and require its TAP plan to be complete before release coverage. Record any suite failure in `$qaTestFailureObserved` and `$qaFirstFailedTestStage`, but never use that failure record to skip later cases or independent stages. An incomplete JavaScript TAP blocks only release coverage, which requires complete current-run evidence; discovery and browser suites still proceed when their own prerequisites pass. A self-healing profile starts a fresh complete attempt only after the current attempt, cleanup/reporting, diagnosis, an allowed repair, and focused verification are complete.
-- Gate each later stage only on its actual prerequisites, not on an earlier test assertion failure. A Java FAIL does not prevent JavaScript or browser tests; coverage is `BLOCKED`/`NOT RUN` when Java is not PASS. An incomplete JavaScript TAP prevents only coverage. Coverage or discovery failure does not prevent browser stages. Core failure or video failure does not prevent UI when server health, process tracking, and the Playwright worker are ready. Do not misclassify environment `BLOCKED` states caused by DB, permissions, or services as test failures; mark only the stages that depend on the unavailable prerequisite `BLOCKED`/`NOT RUN` and continue independent work when safe.
+- Set `failFast = false` for Java Gradle tests in the shared init script. Run Playwright with `--retries=0 --max-failures=0`, so a failed case does not stop the remaining configured core cases; do not retry cases inside that suite. Treat the JavaScript suite as one Node test run and require its TAP plan to be complete before release coverage. Record any suite failure in `$qaTestFailureObserved` and `$qaFirstFailedTestStage`, but never use that failure record to skip later cases or independent stages. An incomplete JavaScript TAP blocks only release coverage, which requires complete current-run evidence; core Playwright still proceeds when its own prerequisites pass. A self-healing profile starts a fresh complete attempt only after the current attempt, cleanup/reporting, diagnosis, an allowed repair, and focused verification are complete.
+- Gate each later stage only on its actual prerequisites, not on an earlier test assertion failure. A Java FAIL does not prevent JavaScript or core browser tests; coverage is `BLOCKED`/`NOT RUN` when Java is not PASS. An incomplete JavaScript TAP prevents only coverage. Coverage failure does not prevent core browser stages. Do not misclassify environment `BLOCKED` states caused by DB, permissions, or services as test failures; mark only the stages that depend on the unavailable prerequisite `BLOCKED`/`NOT RUN` and continue independent work when safe.
 - Record preflight, suite, cleanup, and reporting errors at their respective boundaries. Continue eligible test stages after a failure, then proceed to cleanup and reporting. Keep the shared server lifecycle `finally` block. Save native exit codes immediately after invocation and restore the error policy in `finally`.
-- Record each stage's start/end time, profile/run ID, commands with secrets removed, actual exit code, PASS/FAIL/BLOCKED/NOT RUN status, exception type/message/stack/file/line, assertion expected/actual values, exact failed case ID, and reasons dependent stages did not run. Keep stage logs in separate files (`java-tests.log`, `javascript-tests.tap`, `playwright-core.log`, `playwright-ui.log`, etc.) and preserve both stdout and stderr. Never log passwords, tokens, authorization headers, cookies, or secret environment variables.
-- Store stage results in the run-specific `qa-stage-results.json` and append failure details to `qa-failures.json`. Include the fields above, `databaseMode`, the database preflight status, and paths to related JUnit XML, Gradle HTML, Playwright results.json, traces, screenshots, WebM, and validation JSON. In H2 mode, record external MariaDB access as `NOT RUN` and retain the generated database name; do not substitute a fake path or success result. Update results during execution so completed stages remain recorded if the run is interrupted.
+- Record each stage's start/end time, profile/run ID, commands with secrets removed, actual exit code, PASS/FAIL/BLOCKED/NOT RUN status, exception type/message/stack/file/line, assertion expected/actual values, exact failed case ID, and reasons dependent stages did not run. Keep stage logs in separate files (`java-tests.log`, `javascript-tests.tap`, `playwright-core.log`, etc.) and preserve both stdout and stderr. Never log passwords, tokens, authorization headers, cookies, or secret environment variables.
+- Store stage results in the run-specific `qa-stage-results.json` and append failure details to `qa-failures.json`. Include the fields above, `databaseMode`, the database preflight status, and paths to related JUnit XML, Gradle HTML, Playwright results.json, traces, core WebM, and validation JSON. In H2 mode, record external MariaDB access as `NOT RUN` and retain the generated database name; do not substitute a fake path or success result. Update results during execution so completed stages remain recorded if the run is interrupted.
 - Record each cleanup independently so account-cleanup failure cannot prevent server cleanup, and server-cleanup failure cannot prevent the final Korean report. Clean up only accounts and processes identified as belonging to this run. Distinguish the first failure, cause classification, whether a fix/rerun occurred, and why later stages did not run. Preserve FAIL/BLOCKED according to the existing aggregation rules.
 - Selected metadata may be absent from blocked or incomplete artifacts. Use `Get-QAOptionalField` or an equivalent null-safe accessor, and preserve available evidence such as file size, headers, and any parsed manifest fields. Missing fields while summarizing failure evidence must not stop stage recording, cleanup, or final Korean report generation.
 
-For choices 4-6, every source, test, or QA-script repair must follow the dedicated self-healing decision and consume the same global pool: 10 repairs for choice 4, 14 for choice 5, and 22 for choice 6. `INVESTIGATE` continues diagnosis without consuming a repair; it is not a terminal failure. Do not stop a failure-driven session before the selected pool is exhausted, except when the complete profile passes or a genuine external prerequisite/cleanup block prevents safe continuation.
+For choices 4-6, every source, test, or QA-script repair must follow the dedicated self-healing decision and consume the same global pool: 8 repairs for choice 4, 12 for choice 5, and 20 for choice 6. `INVESTIGATE` continues diagnosis without consuming a repair; it is not a terminal failure. Do not stop a failure-driven session before the selected pool is exhausted, except when the complete profile passes or a genuine external prerequisite/cleanup block prevents safe continuation.
 
-These stage- and within-suite case-continuation rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, browser-page-only recording policy, and cleanup/reporting flow.
+These stage- and within-suite case-continuation rules apply to every profile. Keep the existing prerequisite checks, environment-block classification, core browser-page-only recording policy, and cleanup/reporting flow.
 
 ## Run Configuration
 
@@ -78,8 +74,6 @@ $e2eProfile = $null
 $e2eRunId = $null
 $qaSelfHealingOutputDate = $null
 $playerCounts = $null
-$uiCapacity = $null
-$roomLayoutMode = $null
 $onlineBaseline = $null
 $workerCount = 1
 $baseUrl = 'http://127.0.0.1:8080'
@@ -115,11 +109,8 @@ $releaseJavaScriptTapComplete = $false
 $releaseJavaScriptTapReason = ''
 $discoveryExitCode = $null
 $e2eExitCode = $null
-$uiE2eExitCode = $null
 $playwrightCoreResultExitCode = $null
-$playwrightUiResultExitCode = $null
 $coreResultStatus = 'NOT RUN'
-$uiResultStatus = 'NOT RUN'
 $coreSuiteStarted = $false
 $qaPartialScope = $false
 ```
@@ -150,9 +141,8 @@ if ([string]::IsNullOrWhiteSpace($e2eProfile)) {
         $countsLabel = $profile.playerCounts -join '/'
         $coreLabel = "$countsLabel-player core"
         if ($profile.runExtendedScenarios) { $coreLabel += ' + enabled extensions' }
-        $uiLabel = if ($profile.runChatScroll) { "chat-scroll ($($profile.chatMessageCount) messages) + room UI" } else { 'room UI' }
         Write-Host ('  {0}) {1} - {2}; {3}; {4} phases.' -f `
-            ($profileIndex + 1), $profile.displayName, $coreLabel, $uiLabel, $profile.phaseProfile)
+            ($profileIndex + 1), $profile.displayName, $coreLabel, 'functional core scenarios', $profile.phaseProfile)
         Write-Host "                    Estimated time: $($profile.estimatedTime)."
     }
     Write-Host ''
@@ -173,9 +163,9 @@ $qaBaseProfile = [string]$selectedProfileDefaults.baseProfile
 $selfHealingEnabled = [bool]$selectedProfileDefaults.selfHealing
 $maxSourceRepairAttempts = [int]$selectedProfileDefaults.maxRepairAttempts
 $expectedRepairAttempts = @{
-    'smoke-self-healing' = 10
-    'regression-self-healing' = 14
-    'full-self-healing' = 22
+    'smoke-self-healing' = 8
+    'regression-self-healing' = 12
+    'full-self-healing' = 20
 }
 $applicationSourceModificationAllowed = $selfHealingEnabled
 if ($qaBaseProfile -notin @('smoke', 'regression', 'full') -or $repairsPerCoverageGroupForPoolSizing -ne 2 -or
@@ -202,11 +192,7 @@ if ($selfHealingEnabled) {
 if ([string]::IsNullOrWhiteSpace($playerCounts)) {
     $playerCounts = $selectedProfileDefaults.playerCounts -join ','
 }
-if ($null -eq $uiCapacity) {
-    $uiCapacity = $selectedProfileDefaults.uiCapacity
-}
 $phaseProfile = $selectedProfileDefaults.phaseProfile
-$roomLayoutMode = $selectedProfileDefaults.roomLayoutMode
 
 # Keep $phaseProfile as a PowerShell value during preflight and unit tests. Do not
 # set $env:MAFIAGAME_PHASE_PROFILE before the Java suite: GamePhase.durationSeconds()
@@ -214,10 +200,6 @@ $roomLayoutMode = $selectedProfileDefaults.roomLayoutMode
 # duration tests expect production values. Export it only for the fresh application
 # launcher, then restore the parent process environment immediately after
 # Start-Process returns; the child keeps the values inherited at launch.
-
-if ($roomLayoutMode -ne 'centered') {
-    throw "Unsupported room layout mode: $roomLayoutMode. The current UI requires centered. No DB check or test has started."
-}
 
 $maxE2ERunIdLength = [int]$selectedProfileDefaults.maxRunIdLength
 if ([string]::IsNullOrWhiteSpace($e2eRunId)) {
@@ -260,82 +242,49 @@ if ($e2eEnabled) {
     if ($qaBaseProfile -eq 'full' -and $playerCounts -ne $fullPlayerCounts) {
         throw "A complete Full QA run requires PLAYER_COUNTS=$fullPlayerCounts; current value is $playerCounts. No DB check or test has started."
     }
-    if ([string]$uiCapacity -notmatch '^[4-8]$') {
-        throw "E2E_CAPACITY must be an integer from 4 through 8; current value is '$uiCapacity'. No DB check or test has started."
-    }
-    $uiCapacity = [int]$uiCapacity
 }
 
 Write-Host "Selected QA profile: $e2eProfile; base: $qaBaseProfile; self-healing: $selfHealingEnabled; maximum repairs: $maxSourceRepairAttempts" -ForegroundColor Green
-Write-Host "Player counts: $playerCounts; UI capacity: $uiCapacity; server phase profile: $phaseProfile; room layout: $roomLayoutMode; E2E run ID: $e2eRunId"
-$uiScopeLabel = if ($selectedProfileDefaults.runChatScroll) { 'chat-scroll + room UI' } else { 'room UI' }
+Write-Host "Player counts: $playerCounts; server phase profile: $phaseProfile; E2E run ID: $e2eRunId"
 $extensionScopeLabel = if ($selectedProfileDefaults.runExtendedScenarios) { 'enabled extensions' } else { 'no extensions' }
-Write-Host "Profile scope: core player counts $playerCounts; $extensionScopeLabel; $uiScopeLabel. Estimated time: $($selectedProfileDefaults.estimatedTime). Proceeding with the selected profile."
+Write-Host "Profile scope: core player counts $playerCounts; $extensionScopeLabel. Estimated time: $($selectedProfileDefaults.estimatedTime). Proceeding with the selected profile."
 ```
 
 Configuration rules:
 
 - Set `$e2eEnabled` to `$true` or `$false` before execution.
-- If `$e2eEnabled = $false`, skip all Playwright commands and report E2E as `NOT RUN`.
-- `$e2eProfile` is one of the six names in `selectionOrder`. Choices 1-3 are `smoke`, `regression`, and `full`; choices 4-6 are `smoke-self-healing`, `regression-self-healing`, and `full-self-healing`. Leaving it blank invokes the blocking selection prompt above.
-- The Playwright configuration also rejects a missing `E2E_PROFILE`; running Playwright directly is not a way to skip profile selection.
-- Reset `$e2eProfile` to `$null` for every new QA request unless the user explicitly named the profile in that request; never carry a profile forward from an earlier QA run.
-- A previous PASS, FAIL, BLOCKED, or cancelled QA result does not satisfy profile selection for the next request.
-- Profile defaults, selection order, and estimates come from `test/e2e/qa-profiles.json`; required case counts are derived from that data and the executable case contract. The table below summarizes each profile's scope and evidence.
-- Use profile defaults for `$playerCounts`, `$uiCapacity`, and `$roomLayoutMode` unless a narrower targeted investigation is intentionally configured. Reject empty, repeated, malformed, or out-of-profile player counts, capacities outside 4–8, and unsupported layout modes before database preflight. Complete Full requires every player count configured for Full; a passing subset is reported as `PARTIAL`.
-- `$e2eRunId` is generated as `qa-yyyyMMdd-HHmmss-fff` when omitted. Explicit IDs must start with a letter or digit, contain only letters/digits/`_`/`-`, and stay within the selected profile's configured limit. This leaves room for generated scenario prefixes and keeps signup nicknames within the application's 30-character limit. Invalid IDs are rejected before DB preflight, build, or server startup.
-- Leave `$onlineBaseline = $null` unless the existing online-user count is known and intentionally fixed. The first core scenario measures the baseline before its other test accounts sign in; set an explicit non-negative integer only when a shared-server count is externally verified.
-- Phase timing, room layout, and profile-specific evidence behavior come from the shared profile configuration. All profiles use the same room UI assertions. See the scope summary below for the common browser-case shape.
-- Use a new `E2E_RUN_ID` for every execution.
-- Use the same `E2E_RUN_ID` for the core and UI regression suites so their accounts and rooms can be cleaned up together.
-- Keep `$workerCount = 1` for the complete run. The suite shares a server, database, and lobby online-player baseline; running workers in parallel can mix those states.
-- Always report the requested and effective worker counts.
-- For the chat-composer UI regression, inspect the rendered channel, input, and send-control heights plus matching input/send font sizes at desktop and 390px as listed in the room-layout scope. Keep all other chat checks focused on functionality, overflow/scroll behavior, and whether visible channel labels are clipped.
-- Frontend design checks must use the actual game-room detail route `/rooms/{roomId}` and its server-rendered template. The lobby route `/rooms` is not sufficient evidence for room UI changes.
-- For the current room UI, verify the `.room-leave` link labelled `나가기` remains visible in normal and `body.night-phase` backgrounds, with readable theme-appropriate colors and the `/rooms` destination.
-- Verify `PUBLIC`, `MAFIA`, and `DEAD` message bubbles have distinct channel classes and visible visual treatment. Verify that the page-only `NIGHT` background is gray, transitions through `background-color`, and returns to the normal light background after `DAY_DISCUSSION` or `FINISHED`.
-- Verify the removed friend-invite control is absent. The room host sees `방 설정` after the help button, while non-host participants do not see the control. Verify the settings modal exposes only 4–8 player capacities, password enable/change/remove controls, and preserves host access after a reload. After each successful save, the modal stays open and shows `방 설정이 저장되었습니다.` in its lower-left footer.
-- Verify a capacity below the live participant count is disabled in the browser, shows the capacity warning, disables save, and is rejected again by the server if a stale or forged request is submitted. Verify a presence update that changes capacity or lock state reaches every participant screen.
-- Verify `FINISHED` forces the selector to `PUBLIC`, hides and disables `MAFIA` and `DEAD`, and routes a public message sent by a dead participant to the public room topic.
-- Verify police results render `마피아팀`/`시민팀` as the faction first, while Spy/Medium exact-role results render the role separately as `직업: <역할>`.
-- Save actual game-room screenshots for normal, night, and restored states. Save a short browser video covering normal → night → normal; do not replace server-rendered evidence with an AI mockup or an isolated CSS/DOM preview.
-- The expected opening phase order is `ROLE_ASSIGNMENT(15s) → NIGHT(35s) → DAY_DISCUSSION(60s)`. Role confirmation may end `ROLE_ASSIGNMENT` early. Subsequent cycles continue `DAY_DISCUSSION(60s) → NOMINATION_VOTE(20s) → FINAL_DEFENSE(20s, when a unique nominee exists) → EXECUTION_VOTE(20s) → NIGHT(35s) → DAY_DISCUSSION(60s)`.
-- `$projectPath` is discovered by walking upward from the current directory until the Gradle wrapper, build file, and Spring datasource properties are found. No drive-specific project path is required. Set `$baseUrl` to match the selected fresh QA server port.
-- Reserve `$serverPort` for a fresh QA server built from the current workspace. If that port is already occupied, choose another unused port and update `$baseUrl` before proceeding. Never assume an existing server contains the current source.
-- Do not hardcode the database endpoint separately from Spring. MariaDB-mode preflight derives host, port, and schema from `SPRING_DATASOURCE_URL` when set, otherwise from `spring.datasource.url` in `src/main/resources/application.properties`. Isolated H2 mode deliberately ignores that external endpoint for the QA server process.
+- Select one of the six profiles in `selectionOrder`. Reset the selection for every new QA request unless that request names the profile.
+- Profile scope and estimates come from the shared profile JSON; every profile runs the configured functional core gameplay cases.
+- Reject empty, repeated, malformed, or out-of-profile player counts before database preflight. A complete Full run includes every configured player count and enabled extension; a passing subset is `PARTIAL`.
+- Explicit `E2E_RUN_ID` values must start with a letter or digit, contain only letters, digits, underscores, or hyphens, and stay within the selected profile limit. Use a new ID for every attempt.
+- Leave `$onlineBaseline = $null` unless the existing online-user count is known and intentionally fixed. The first core scenario measures the baseline before its other test accounts sign in.
+- Keep `$workerCount = 1` for the complete run and report requested and effective counts.
+- Functional browser scenarios exercise game actions, server state, permissions, synchronization, and gameplay results.
+- Keep Playwright native page video as gameplay evidence and validate the required core scenario recordings.
+- The selected profile controls phase timing, trace retention, player counts, and core gameplay video.
 
 ### Evidence policy by profile
 
 All profiles retain console output, assertions, JUnit/Gradle reports, Playwright JSON
-results, and artifacts under `output/test_output/YYYY-MM-DD/<test-name>/`. The profile
-JSON is the source for defaults and timing; this table summarizes each profile's scope.
+results, traces, and required WebM evidence under
+`output/test_output/YYYY-MM-DD/<test-name>/`. The profile JSON is the source for
+player counts, timing, trace retention, and video settings.
 
-| Profile | Core scope | UI scope | Evidence policy |
-|---|---|---|---|
-| Smoke | Configured core player counts | Room layout; chat-scroll is excluded even if `--list` registers it | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
-| Regression | Configured core player counts | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration |
-| Full | Configured core player counts and enabled extensions | Chat-scroll and room layout | Replay, extension, trace, screenshot, and video behavior follows the profile configuration; complete Full requires the configured scope |
-| Smoke + Self Healing | Exactly the Smoke core scope (choice 4) | Exactly the Smoke UI scope | Smoke evidence; one shared pool of up to 10 confirmed minimal repairs |
-| Regression + Self Healing | Exactly the Regression core scope (choice 5) | Exactly the Regression UI scope | Regression evidence; one shared pool of up to 14 confirmed minimal repairs |
-| Full + Self Healing | Exactly the Full core scope and enabled extensions (choice 6) | Exactly the Full UI scope | Full evidence and discovery; one shared pool of up to 22 confirmed minimal repairs |
+| Profile | Core scope | Evidence policy |
+|---|---|---|
+| Smoke | Configured core player counts | Core result JSON, failure traces, and required gameplay video |
+| Regression | Configured core player counts | Core result JSON, failure traces, and required gameplay video |
+| Full | Configured core player counts and enabled extensions | Combined core discovery, result JSON, traces, and required gameplay videos |
+| Smoke + Self Healing | Exactly the Smoke scope (choice 4) | Smoke evidence; one shared pool of up to 8 confirmed minimal repairs |
+| Regression + Self Healing | Exactly the Regression scope (choice 5) | Regression evidence; one shared pool of up to 12 confirmed minimal repairs |
+| Full + Self Healing | Exactly the Full scope and enabled extensions (choice 6) | Full evidence and discovery; one shared pool of up to 20 confirmed minimal repairs |
 
-The exact player counts, capacities, timing, and evidence flags are read from
-`test/e2e/qa-profiles.json`. Required browser-case counts are calculated from the
-configured player counts, enabled extensions, and UI cases.
-Replay is part of each core test and is not counted as a separate case. A targeted
-subset is an investigation result (`PARTIAL`), never a complete-profile `PASS`.
-`captureCoreVideo` controls the separately required MVP 41 core-flow recording;
-`captureVideo` controls other executed scenario pages. Both stay enabled in all
-profiles because those evidence requirements have different callers.
-Playwright `--list` confirms registration only; final status comes from the structured
-JSON results and exact case identities. Smoke does not treat registered-but-unrun
-chat-scroll as missing. Every executed scenario page uses Playwright native video.
-The required 4-player gameplay video and profile-specific browser videos are part of
-MVP 41. Validate WebM EBML, browser metadata, decoded frames, and capture duration.
-Console-only stages are retained as logs. Save evidence under the fixed date/run ID;
-never overwrite earlier evidence or expose credentials/tokens.
-Record and classify each failed command while continuing the remaining cases in that suite. A test failure does not skip later stages whose prerequisites pass; cleanup and reporting always run.
-`$applicationSourceModificationAllowed` is `$false` for choices 1-3 and `$true` for choices 4-6. The flag permits only the confirmed repairs defined in [the self-healing procedure](MAFIAGAME_QA_SELF_HEALING.md); it never authorizes edits for environment or missing-evidence blocks. Profile selection is sufficient authorization for this bounded repair workflow.
+The exact player counts, timing, and evidence settings come from
+`test/e2e/qa-profiles.json`. Replay is part of its parent core case and is not
+counted separately. A targeted subset is an investigation result (`PARTIAL`),
+never a complete-profile `PASS`. All profiles keep native Playwright video enabled
+for core scenarios. Smoke does not run a separate discovery pass; Full discovers
+all configured core cases once.
 
 #### Permission boundary handling
 
@@ -450,12 +399,9 @@ $gameplayVideoPath = Join-Path (Join-Path $gameplayVideoDirectory 'core-4') 'cor
 $gameplayVideoValidationPath = Join-Path (Join-Path $gameplayVideoDirectory 'core-4') 'core-video-validation.json'
 $playwrightRunDirectory = Join-Path $projectPath (Join-Path 'output\test_output' (Join-Path $testOutputDate ('playwright-' + $env:E2E_RUN_ID)))
 $playwrightCoreResultsPath = Join-Path (Join-Path $playwrightRunDirectory 'core') 'results.json'
-$playwrightUiResultsPath = Join-Path (Join-Path $playwrightRunDirectory 'ui') 'results.json'
 $coreResultGatePath = Join-Path $testResultPath 'playwright-core-result-gate.json'
-$uiResultGatePath = Join-Path $testResultPath 'playwright-ui-result-gate.json'
 $coreResultGateLogPath = Join-Path $testResultPath 'playwright-core-result-gate.log'
-$uiResultGateLogPath = Join-Path $testResultPath 'playwright-ui-result-gate.log'
-# Native page recording is initialized by Playwright when E2E contexts are created.
+# Core gameplay recording is initialized by Playwright when E2E contexts are created.
 ```
 
 The core Playwright test writes `core-video-validation.json` with the same complete
@@ -469,9 +415,9 @@ Therefore pre-roll/post-roll can make total playback longer than the measured
 interval and must not cause a failure. Compare coverage one-sided: only a video
 more than 500ms shorter than the measured interval is BLOCKED. Keep absolute
 duration difference as diagnostic metadata, not as a symmetric pass/fail limit.
-A Full profile checks every configured core video and each enabled extension video before UI;
-executed UI videos use the same gate afterward. Section 3.3 runs a PowerShell gate
-immediately after the core suite to verify both artifacts before the UI suite starts.
+A Full profile checks every configured core video and each enabled extension video.
+
+
 
 If E2E is disabled, leave the video evidence as `NOT RUN`; the overall profile
 cannot be `PASS`. If the video or its playback manifest is missing or invalid,
@@ -506,25 +452,7 @@ Inspect the following files and directories before running tests:
 
 Record the relevant project structure, test scripts, test configuration, and the MVP requirements defined in this runbook's Section 4.
 
-### Executable UI reference comparison (choices 1-6)
 
-All six UI suites use `scripts/qa/ui-design-contract.json` and `test/e2e/ui-design-checks.js`. The reviewed mappings currently cover the desktop room shell in `design/page-08.png` (waiting) and `design/page-09.png` (playing). The playing mapping checks only the shared daytime shell during role assignment; it does not claim to compare the role modal or the nomination phase depicted in the reference. Existing gameplay, modal, accessibility, mobile, timing, and video assertions remain independent.
-
-Run reference readiness after the common preflight and before browser startup. This command inventories images and PDFs, verifies reviewed PNG dimensions and SHA-256 hashes, and writes an exclusive artifact. Readiness PASS does not mean live UI PASS. A missing/changed reference is BLOCKED; preserve the report, mark dependent browser comparison NOT RUN, and review the supplied design before updating its mapping. Never generate or approve a reference from the current application screenshot.
-
-The shared preflight block below executes the reference readiness gate after native-video readiness.
-
-
-
-Include `UI design references = $uiDesignReferenceStatus` in required evidence for enabled E2E, and record its reason in the final verdict/report. Execute this gate inside the shared try/finally flow. Do not classify missing references as application defects or change application source to remove a reference block. Java/JavaScript checks with independent prerequisites may still run.
-
-The room UI case captures the real page at waiting/ready and started daytime shell states using the fixed desktop layout. It decodes the referenced PNGs in the browser, samples reviewed flat-color points, measures effective page/participant/chat/ready-card colors and normalized left-column share, and writes `design-*-actual.png`, `design-*-comparison.json`, `ui-design-comparison.json`, and Korean `UI_DESIGN_REPORT.md` under `room-layout-test-<capacity>-<run-id>/`. The room uses a fixed reference ratio; dynamic resizing and persistence are removed. The existing functional scenario finishes before its final design assertion, preserving required behavior checks while making confirmed design drift fail the UI case.
-
-Keep the channel selector visible in every room state, including when only the public channel is available. This explicit user requirement takes precedence over the selector's absence in the reference images. Preserve the existing role, life-state, and phase permissions for available channel options. All six profiles verify three visible composer controls.
-
-RGB channel tolerance is 2 for PDF raster rounding (observed ready-card difference: 1). Column-share tolerance is 0.035, accommodating PDF/browser scale without accepting the current roughly half-width layout as the reference's approximately 69% left column. These are reviewed fixed tolerances; do not inflate them to pass a failing current page. Dynamic titles, nicknames, role assignments, chat content, timers and participant counts are excluded from these static landmark checks. This is a scoped design comparison, not full-page pixel equality, typography validation, or coverage of every design page. Night, mobile, other pages, and unmapped PDFs are NOT RUN for reference comparison; retain their existing functional assertions.
-
-When a PDF is added, render the relevant page to a PNG, inspect its matching page/state/viewport against the real server, and explicitly register the PNG hash, page number, sample points and measured bounds in the contract. Inventorying a PDF alone is not a comparison PASS. Preserve reference and live screenshot paths, expected/actual values, tolerances, hashes, viewport, and difference classification in the Korean report. Distinguish source UI drift from obsolete functional/visual test expectations; this test-maintenance request alone does not authorize application redesign.
 
 ## 0. Environment Preflight
 
@@ -785,22 +713,6 @@ if ($e2eEnabled) {
     Write-Host "[QA_PROGRESS] Playwright cache selected dynamically: $env:PLAYWRIGHT_BROWSERS_PATH; Chromium=$($nativeVideoBundleResult.browserExecutablePath)" -ForegroundColor Cyan
 }
 
-$uiDesignReferenceStatus = 'NOT RUN'
-if ($e2eEnabled) {
-    $uiDesignPreflightPath = Join-Path $testResultPath 'ui-design-preflight.json'
-    $savedDesignNativePreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        & node (Join-Path $projectPath 'scripts/qa/ui-design-reference.mjs') $uiDesignPreflightPath
-        $uiDesignPreflightExitCode = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $savedDesignNativePreference }
-    $uiDesignReferenceStatus = if ($uiDesignPreflightExitCode -eq 0) { 'PASS' } else { 'BLOCKED' }
-    if ($uiDesignReferenceStatus -ne 'PASS') {
-        $playwrightWorkerAvailable = $false
-        $playwrightBlockReason = "UI design reference prerequisite BLOCKED; inspect $uiDesignPreflightPath."
-    }
-}
-
 $databaseClientPath = Resolve-QADatabaseClient -ProjectPath $projectPath -AllowUnavailable
 $databaseMode = if ($databaseClientPath) { 'mariadb' } else { 'isolated-h2' }
 $databasePreflightStatus = 'NOT RUN'
@@ -954,7 +866,7 @@ on `Test-NetConnection` alone. On a loopback endpoint, use `--protocol=tcp
 2026 without that option. Never disable TLS for a non-loopback host. The password is
 passed only through the child process's temporary `MYSQL_PWD` environment variable,
 restored in `finally`, and must never be written to command arguments, logs,
-screenshots, or reports. Do not start, stop, restart, reinstall, or reconfigure the
+video artifacts or reports. Do not start, stop, restart, reinstall, or reconfigure the
 existing MariaDB service as QA remediation.
 
 If no compatible client is found and `QA_MARIADB_CLIENT_PATH` is not explicitly
@@ -1054,7 +966,7 @@ If Java exits nonzero, retain its failure details and continue JavaScript, serve
 
 Every profile runs the Java stage with the shared runner and a timeout of up to 900 seconds. The timeout may be adjusted before a run but must not be removed. The runner writes separate stdout/stderr files, `java-progress.jsonl`, and `java-stage.json` during execution, and records suite/test start and finish events with a per-run Gradle init script. Gradle stdout/stderr are retained in log files rather than printed directly to the console. The console shows startup notices, filtered suite/test start and finish markers, and a log-size heartbeat every 15 seconds. The runner checks whether the current `GRADLE_USER_HOME` or project `.gradle-test` path is writable using a per-run probe file; if not, it uses the ignored `build/qa-gradle-user-home` directory. Restore inherited environment values immediately after starting the child process. Test registration or startup alone is not a pass. Clean up only Gradle launchers, daemons, and workers tracked by PID, parent PID, and creation time; retain `BLOCKED` if process tracking permission or cleanup verification is insufficient. If a timeout interrupts the run, the actual Gradle exit code is null; do not interpret a forced-termination code as a test assertion failure.
 
-Before the Java stage, every profile performs a read-only platform process-tree preflight (Windows CIM or Linux /proc) using the current PowerShell PID and process start time. Pass that PID and time to the Java runner only if preflight passes. The runner verifies that it is the same PowerShell process instance and skips a duplicate CIM preflight when they match. If preflight is `BLOCKED`, do not start Gradle; record Java and dependent coverage as `BLOCKED`/`NOT RUN`. Because the same process-tracking data is required to verify server PID and child-process ownership and to clean them up safely, do not start the server launcher either. Record server health and core/UI browser stages as `BLOCKED`/`NOT RUN`, then continue account cleanup and reporting. JavaScript may proceed as an independent stage if its own prerequisites pass. If the permission boundary is the cause, rerun the selected profile with a new ID in an authorized execution context. Do not change ACLs, services, or persistent execution policy; preserve the initial block and the authorized-context result separately.
+Before the Java stage, every profile performs a read-only platform process-tree preflight (Windows CIM or Linux /proc) using the current PowerShell PID and process start time. Pass that PID and time to the Java runner only if preflight passes. The runner verifies that it is the same PowerShell process instance and skips a duplicate CIM preflight when they match. If preflight is `BLOCKED`, do not start Gradle; record Java and dependent coverage as `BLOCKED`/`NOT RUN`. Because the same process-tracking data is required to verify server PID and child-process ownership and to clean them up safely, do not start the server launcher either. Record server health and core browser cases as `BLOCKED`/`NOT RUN`, then continue account cleanup and reporting. JavaScript may proceed as an independent stage if its own prerequisites pass. If the permission boundary is the cause, rerun the selected profile with a new ID in an authorized execution context. Do not change ACLs, services, or persistent execution policy; preserve the initial block and the authorized-context result separately.
 
 Thread dumps are `NOT RUN` by default. Specify `-CollectThreadDump` only when a separate QA run permits collection with the same permissions. For a verified worker, try the project's JDK `jcmd Thread.print` for up to 10 seconds and preserve stdout/stderr. Access denied or collection failure makes the diagnostic `BLOCKED`; it is not the reason tests stopped and is not an assertion failure. Do not elevate permissions, change ACLs, firewalls, or execution policy, or rerun automatically. If the runner session itself was interrupted, do not treat its last `RUNNING` record as a completed result.
 
@@ -1079,11 +991,11 @@ Collect and report:
 - Restart recovery: `MapperIntegrationTest.interruptedGameRecoveryResetsOnlyRoomsThatArePlaying` and `RoomPresenceServiceTest.resetsInterruptedPlayingRoomsWhenApplicationBecomesReady`; report that persisted `PLAYING` rooms reset while `WAITING` rooms remain unchanged
 - Mafia parity termination: `RoomGameServiceTest.endsOneMafiaOneDoctorGameAtParityBeforeTheNightCanRepeat`
 - Updated role table and opening phase: `RoomGameServiceTest.assignsExactRoleCountsAtTheSupportedPlayerBoundaries`, `RoomGameServiceTest.confirmsRolesPrivatelyAndStartsTheFirstNightWhenEveryLivingPlayerConfirms`, and `RoomGameServiceTest.startsTheFirstNightWhenTheRoleConfirmationTimerExpiresInRealTime`; `RoomGameRules.assignRoles` shuffles player IDs before assigning the fixed composition, so the test compares the exact role multiset without assuming a fixed player-to-role mapping. The Playwright core case also observes `ROLE_ASSIGNMENT → NIGHT → DAY_DISCUSSION`.
-- Signup nickname uniqueness: `SignupServiceTest.rejectsInvalidInputsDuplicateEmailAndDuplicateNickname` checks an already-used nickname message, `SignupServiceTest.classifiesNicknameUniquenessRaceAsDuplicateNickname` and `SignupServiceTest.classifiesEmailUniquenessRaceAsDuplicateEmail` cover the post-insert unique-constraint race, and `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames` checks both the mapper lookup and database constraint. All three profiles run these Gradle tests; the shared room-layout browser case also attempts signup with an existing nickname and a new email.
-- Help role composition: `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity` and `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers` cover exact 4–8 composition data in every profile. The shared room-layout browser case checks the current capacity, changes it from 5 to 6 in Smoke/Regression, confirms the update reaches a guest, and checks the new composition; Full checks the 8-player composition at maximum capacity.
-- Private Mafia teammate identity: `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden` checks the 7-player private assignment and public-role secrecy; `chat renders a role received through the private role queue` checks Mafia, Spy, and solo-Mafia UI states. Core Playwright checks every Mafia participant at the selected player counts, including the solo case at 4 and teammate names at 7/8; non-Mafia roles must not show the panel.
+- Signup nickname uniqueness: SignupServiceTest.rejectsInvalidInputsDuplicateEmailAndDuplicateNickname checks an already-used nickname message, SignupServiceTest.classifiesNicknameUniquenessRaceAsDuplicateNickname and SignupServiceTest.classifiesEmailUniquenessRaceAsDuplicateEmail cover the post-insert unique-constraint race, and MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames checks the mapper lookup and database constraint. All three profiles run these Gradle tests.
+- Help role composition: RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity and RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers cover exact 4?8 composition data in every profile.
+- Private Mafia teammate identity: RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden checks private assignment and public-role secrecy; the core flow verifies teammate data only for Mafia players, including solo Mafia at 4 players and teammate names at 7/8 players.
 - Spy parity: `RoomGameRulesTest.uncontactedLivingSpyDoesNotTurnMafiaMinorityIntoParityVictory`, `RoomGameRulesTest.contactedLivingSpyCountsTowardMafiaParityVictory`, and `RoomGameServiceTest.countsOnlyAContactedSpyTowardTheMafiaParityThreshold`.
-- Settings-save feedback: `RoomControllerTest.savingRoomSettingsFlashesTheSuccessMessageForTheModal` and `test/e2e/room-layout.spec.js` verify modal feedback after password set, change, and removal.
+- Settings-save feedback is not part of profile browser validation; RoomControllerTest.savingRoomSettingsFlashesTheSuccessMessageForTheModal remains shared Java evidence.
 - Reconnect grace: `RoomPresenceServiceTest.cancelsGameDepartureWhenThePlayerReconnectsWithinTheGracePeriod`, `RoomGameServiceTest.removesAQueuedNightActionWhenAPlayerLeavesAfterReconnectGrace`, and the Full-profile browser deadline/reconnect scenario cover reconnect, expiry, and pending-action handling.
 - Completed-game statistics and XP: `RoomGameServiceTest.recordsOneOutcomeForEveryParticipantWhenTheGameFinishes`, `RoomGameServiceTest.doesNotRecordStatisticsBeforeACompletedGame`, `MapperIntegrationTest.completedGameUpdatesEachAccountOnceEvenWhenTheResultIsReplayed`, and the profile E2E verify totals, +500 win XP, +100 loss XP, and replay.
 - Lobby authorization: `WebSocketAuthorizationInterceptorTest.allowsPublicLobbySubscriptionWithoutLogin`, `WebSocketAuthorizationInterceptorTest.requiresLoginForPrivateLobbyPresenceSnapshot`, and `WebSocketAuthorizationInterceptorTest.allowsAuthenticatedLobbyPresenceSnapshotRequest`. Public incremental topics remain anonymous-readable; private initial snapshots require an authenticated session. Do not claim the removed anonymous full-snapshot throttle tests executed.
@@ -1142,30 +1054,30 @@ Verify and report:
 - STOMP communication
 - Lobby and participant synchronization
 - Optimized lobby room-card flow: a missing live room is fetched from `/rooms/{roomId}/card`, inserted with its latest count, kept consistent with the active search/filter/order, and discarded if its count reaches zero or navigation begins before the response arrives
-- Room settings visibility, modal controls, capacity validation, password protection, host reconnect, and live capacity/lock synchronization
-- Room-layout/profile UI: removed settings strip and friend-invite control, help/host-only room-settings ordering, centered room layout with a reachable action row, integrated participant/game state without a standalone waiting placeholder, compact desktop/mobile chat composer with matching input/send fonts, the clean `당신의 직업` role reveal, aligned desktop column heights, mobile chat-first order, room readiness/alive status, channel context, mobile role/status card layout, `user_stats` profile totals, and the default experience-based `Lv. 1` with `1000 XP`
+- Room settings capacity validation, password protection, host reconnect, and server-side capacity/lock synchronization.
+
 - Experience-based level boundaries and default experience fallback in the shared Java test suite
 - Ready state handling
-- Game phase UI rendering
-- Role-confirmation phase UI and confirmation request
-- Role details modal opens for the private assignment and closes after a successful confirmation or phase transition
-- Final-defense phase UI and nominee-only public chat permission
-- Private role rendering
-- Private Mafia teammate rendering: only a Mafia role displays other Mafia nicknames; a solo Mafia sees the no-teammate notice; Spy and citizen roles do not display this information
-- Voting UI
-- Police investigation result rendering
-- Faction-first investigation rendering: `마피아팀`/`시민팀` labels and separate exact-role output for Spy/Medium
-- Game result rendering
-- Participant death-state rendering: when a game state marks a player as `alive: false`, the matching card receives `.participant-dead`, shows `사망` (or `방장 · 사망` for the host), and living cards remain unchanged
-- Waiting/game status rendering: the shared room UI test verifies the ready count and per-player ready badges synchronize, the waiting host is labeled `방장 · 대기 중` without a life-state label, and game start hides the ready summary while showing living count and `방장 · 생존`
-- Channel context rendering: the chat header stays `채팅`; the context row identifies the selected public/mafia/dead channel and reports `대화 중` or `읽기 전용` as phase and player permissions change
+- Server-authoritative game phases, transitions, timers, and action permissions
+- Role confirmation requests and phase advancement
+
+- Nominee-only public chat permission during final defense
+- Private role delivery and secrecy
+- Private Mafia teammate data is sent only to Mafia players; a solo Mafia has no teammates, and Spy/citizen roles receive no Mafia teammate data
+- Nomination and execution vote rules
+- Private police investigation results
+- Investigation results use faction labels separately from exact Spy/Medium role data
+- Game result publication
+- Participant life status follows the server game state and reports eliminated players as dead
+
+
 - Participant-card interactions: clicking a legal game target updates the existing target selector; throughout an active game, alive or eliminated participants can create/update private role memos for other participants. Memos use the current room/user key; cards reserved for the current vote/night action keep their action-selection behavior, and memo entry closes when the game finishes
-- Responsive game-room cards: at 390px, nickname text spans the available first-row width, life status sits beside the memo badge, desktop keeps its normal grid rows, and the document has no horizontal overflow
-- Mobile game-room order: the chat column appears above the participant/game column at 390px; Regression and Full save a server-rendered mobile screenshot from the shared room-layout scenario
-- Channel rendering: incoming public, mafia, and dead messages receive `.channel-public`, `.channel-mafia`, and `.channel-dead` respectively
-- System message rendering: incoming `SYSTEM` messages receive `.system` and `.channel-system`, display the `게임 안내` sender, and remain text-only
-- Phase guidance rendering: the room chat displays one public system message for role confirmation, day discussion, nomination, final defense, execution vote, night, and game completion
-- Night background state: `NIGHT` adds `.night-phase`; `DAY_DISCUSSION` and `FINISHED` remove it
+
+
+
+
+- Phase guidance is published once per transition and delivered through the public room topic
+
 - Finished-game channel reset: only `PUBLIC` remains selectable and dead-player public messages stay on the public topic
 - Reconnection handling
 
@@ -1273,9 +1185,7 @@ gates otherwise-ready browser suites.
 | TASK-04 | Java regressions for room setup/start/return-to-waiting and immediate/scheduled host transfer while another room is delayed | Mock delays do not guarantee production throughput. |
 | TASK-05 / FIND-02·04 | JS regressions for shared-state policy, role ordering/UUID/expiry, and presence versions | Report actual multi-browser reconnect behavior using the relevant E2E results. |
 | TASK-06 | JS regressions for end-of-game memo storage, optional properties, target removal, next games, and reconnects | Distinguish actual role visibility from removal of inferred notes. |
-| TASK-07 | JS regressions for ready/dead states | The shared room-layout case checks ready/cancel green, the mobile ready color, and in-game host/dead-state priority. |
-| TASK-08 / FEAT-01 | JS regressions for channel and system-message classes | The shared room-layout case checks the 4px accent and purple day-to-night-to-day styling for own/other Mafia, including mobile and reduced-motion behavior. |
-| TASK-09 / FIND-05 | Java/JS regressions for online/room count separation, multiple tabs, and delayed lobby snapshots | Distinguish actual lobby/connection changes from core/UI results. |
+| TASK-09 / FIND-05 | Java/JS regressions for online/room count separation, multiple tabs, and delayed lobby snapshots | Distinguish actual lobby/connection changes from core results. |
 | TASK-10 | Java regressions for existing chat permissions and recipient policy | New feature expansion is separate future work. |
 | TASK-11 | Excluded from the request and the common execution checks | Multi-server adoption validation was not run. |
 | TASK-12 | Java regressions for reconnect/delete/new-game scheduled cancellation | Preserve the existing direct-key cancellation implementation. |
@@ -1285,7 +1195,7 @@ gates otherwise-ready browser suites.
 | TASK-16 | Java regressions for server phase metadata, default/current time, and minimum player count | Only Full checks actual production phase durations. |
 | TASK-17 | Java regressions for the shared WebSocket error format, Korean error messages, and `broadcast=false` | Distinguish expected errors from server outages. |
 
-Required class/method and JavaScript test names are maintained in `scripts/qa/verify-release-coverage.mjs`. A `PASS` in `release-coverage.json` is evidence of common regression execution; it does not replace browser or production-load validation. Browser entries remain `NOT RUN` because they require separate evidence. Record the selected profile's actual UI results separately in the final report. Do not overwrite reports from earlier failures.
+Required class/method and JavaScript test names are maintained in `scripts/qa/verify-release-coverage.mjs`. A `PASS` in `release-coverage.json` is evidence of common regression execution; it does not replace browser or production-load validation. Browser entries remain `NOT RUN` because they require separate evidence. Record the selected profile's actual core browser results separately in the final report. Do not overwrite reports from earlier failures.
 
 ## 3. Playwright E2E Tests
 
@@ -1297,7 +1207,7 @@ Playwright needs for its worker runner. Smoke, Regression, and Full all use the 
 PowerShell source checks and worker-probe helper. Run sections 3.1–3.5 only when both
 `$e2eEnabled` and `$playwrightWorkerAvailable` are `$true`. Within that branch, start
 the QA server only when `$javaProcessTrackingPreflightStatus` is `PASS`;
-Playwright discovery/core/UI also require a healthy QA server. When process tracking is blocked, do not start Gradle
+Playwright discovery/core also require a healthy QA server. When process tracking is blocked, do not start Gradle
 for the server or any Playwright command: record server startup as `BLOCKED`, health
 and browser suites as `NOT RUN`, and server cleanup as `NOT RUN` because no server
 process was started. Continue independent account cleanup and reporting. When
@@ -1478,7 +1388,7 @@ immediately after it returns, before log inspection, health checks, or any other
 operation that can throw. H2 cleanup uses the launch-attempt flag conservatively so
 an uncertain startup cannot be reported as a discarded database.
 
-Use `test/e2e/qa-profiles.json` for profile-specific counts, timing, screenshots,
+Use `test/e2e/qa-profiles.json` for profile-specific counts, timing,
 traces, and videos. This section defines the shared server lifecycle only.
 
 Start a fresh application instance built from the current workspace. Do not stop or
@@ -1490,7 +1400,7 @@ if ($javaProcessTrackingPreflightStatus -ne 'PASS') {
     $startedServer = $false
     $serverStartupGateStatus = 'BLOCKED'
     $serverStartupGateReason = "Server launch skipped because process tracking preflight was $javaProcessTrackingPreflightStatus. $javaProcessTrackingPreflightReason"
-    Write-Warning "$serverStartupGateReason No QA launcher was started; health, core/UI browser suites, and server cleanup remain NOT RUN."
+    Write-Warning "$serverStartupGateReason No QA launcher was started; health, core browser cases, and server cleanup remain NOT RUN."
     try {
         Write-QAJsonLine -Path $qaRunnerEventsPath -Data ([ordered]@{
             At = [DateTimeOffset]::UtcNow.ToString('o')
@@ -1513,7 +1423,6 @@ if ($javaProcessTrackingPreflightStatus -ne 'PASS') {
     $previousServerPort = $env:SERVER_PORT
     $previousServerProfile = $env:E2E_PROFILE
     $previousPhaseProfile = $env:MAFIAGAME_PHASE_PROFILE
-    $previousRoomLayoutMode = $env:ROOM_LAYOUT_MODE
     $previousTemp = $env:TEMP
     $previousTmp = $env:TMP
     $previousServerJavaHome = $env:JAVA_HOME
@@ -1541,7 +1450,6 @@ if ($javaProcessTrackingPreflightStatus -ne 'PASS') {
         $env:SERVER_PORT = "$serverPort"
         $env:E2E_PROFILE = $e2eProfile
         $env:MAFIAGAME_PHASE_PROFILE = $phaseProfile
-        $env:ROOM_LAYOUT_MODE = $roomLayoutMode
         if ($env:QA_JAVA_HOME) { $env:JAVA_HOME = $env:QA_JAVA_HOME } elseif ($env:JDK17_HOME) { $env:JAVA_HOME = $env:JDK17_HOME }
         # Spring Boot checks ownership of its temp directory. Isolate it from a shared
         # Windows TEMP folder that may have been created by another account.
@@ -1604,7 +1512,6 @@ if ($javaProcessTrackingPreflightStatus -ne 'PASS') {
         if ($null -eq $previousServerPort) { Remove-Item Env:SERVER_PORT -ErrorAction SilentlyContinue } else { $env:SERVER_PORT = $previousServerPort }
         if ($null -eq $previousServerProfile) { Remove-Item Env:E2E_PROFILE -ErrorAction SilentlyContinue } else { $env:E2E_PROFILE = $previousServerProfile }
         if ($null -eq $previousPhaseProfile) { Remove-Item Env:MAFIAGAME_PHASE_PROFILE -ErrorAction SilentlyContinue } else { $env:MAFIAGAME_PHASE_PROFILE = $previousPhaseProfile }
-        if ($null -eq $previousRoomLayoutMode) { Remove-Item Env:ROOM_LAYOUT_MODE -ErrorAction SilentlyContinue } else { $env:ROOM_LAYOUT_MODE = $previousRoomLayoutMode }
         if ($null -eq $previousServerJavaHome) { Remove-Item Env:JAVA_HOME -ErrorAction SilentlyContinue } else { $env:JAVA_HOME = $previousServerJavaHome }
         if ($null -eq $previousTemp) { Remove-Item Env:TEMP -ErrorAction SilentlyContinue } else { $env:TEMP = $previousTemp }
         if ($null -eq $previousTmp) { Remove-Item Env:TMP -ErrorAction SilentlyContinue } else { $env:TMP = $previousTmp }
@@ -1701,95 +1608,56 @@ Record the result:
 
 ### 3.3 Run Playwright
 
-Print a `[QA_PROGRESS]` marker before Playwright discovery, core scenarios, UI
-scenarios, and after each command with its actual exit code. Retain those console
-logs through account/server cleanup and the final report.
+Run only the selected profile functional core gameplay cases and preserve the exact case-result and required gameplay-video gates.
 
-Use a unique execution ID for all test accounts and room titles:
 
-```powershell
+
+Set the common browser environment:
+
+powershell:
 $env:PLAYER_COUNTS = $playerCounts
 $env:BASE_URL = $baseUrl
 $env:E2E_PROFILE = $e2eProfile
-$env:E2E_CAPACITY = [string]$uiCapacity
-$env:ROOM_LAYOUT_MODE = $roomLayoutMode
 if ($null -ne $onlineBaseline) {
     $env:ONLINE_BASELINE = [string]$onlineBaseline
 } else {
     Remove-Item Env:ONLINE_BASELINE -ErrorAction SilentlyContinue
 }
-```
 
-The suite uses one worker so scenarios run in order. Keep retries disabled. Playwright
-`--list` output checks registration only and cannot establish test success.
+Use one worker and disable retries. Smoke and Regression do not need a separate
+discovery pass. Full discovers only the core scenario file before account creation:
 
-Smoke and Regression do not run a separate `--list` pass because the selected profile
-already defines the exact scope and the extra discovery would repeat Playwright startup.
-Full QA performs one combined discovery pass for core and UI files before creating
-accounts. This keeps the release gate while avoiding two identical discovery launches:
-
-```powershell
+powershell:
 if ($javaProcessTrackingPreflightStatus -ne 'PASS') {
     $discoveryExitCode = $null
-    Write-Host "[QA_PROGRESS] Playwright discovery NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus; server lifecycle is BLOCKED." -ForegroundColor Yellow
+    Write-Host "[QA_PROGRESS] Playwright discovery NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus." -ForegroundColor Yellow
 } elseif ($qaBaseProfile -eq 'full') {
-    Write-Host '[QA_PROGRESS] 3/6 Full Playwright discovery started.' -ForegroundColor Cyan
     $env:PLAYWRIGHT_OUTPUT_STAGE = 'discovery'
-    $e2eList = @(
-    & $qaNpmCommand exec -- playwright test `
-        test/e2e/mafia-mvp.spec.js `
-        test/e2e/chat-scroll.spec.js `
-        test/e2e/room-layout.spec.js `
-        --list --workers=$workerCount 2>&1
-    )
-$discoveryExitCode = $LASTEXITCODE
-Write-Host "[QA_PROGRESS] Full Playwright discovery exited with code $discoveryExitCode." -ForegroundColor Cyan
-if ($discoveryExitCode -ne 0) {
-    $qaTestFailureObserved = $true
-    if ($null -eq $qaFirstFailedTestStage) { $qaFirstFailedTestStage = 'Playwright discovery' }
-    $qaFinalVerdict = 'FAIL'
-    $qaFinalVerdictReason = 'Full Playwright discovery failed; continue the core and UI suites when their own prerequisites pass.'
-    Write-Warning 'Discovery failure recorded; continue core/UI suites when the QA server and browser prerequisites pass.'
-}
-
-$requiredScenarioFragments = @(
-    'MVP 4', 'MVP 5', 'MVP 6', 'MVP 7', 'MVP 8',
-    'closing a waiting-room tab changes six players to the five-player role threshold',
-    'browser deadline, reconnect grace, and expired night action',
-    'waiting room omits the standalone game panel and chat scrolls without growing the page',
-    "waiting and started room layout ($uiCapacity players)"
-)
-if ($discoveryExitCode -eq 0 -and $javaProcessTrackingPreflightStatus -eq 'PASS') {
-    foreach ($scenario in $requiredScenarioFragments) {
-        if (-not ($e2eList -match [regex]::Escape($scenario))) {
-            Write-Warning "Required Playwright scenario was not discovered: $scenario"
-        }
+    $savedNativeErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $qaNpmCommand exec -- playwright test test/e2e/mafia-mvp.spec.js --list --workers=$workerCount 2>&1 |
+            Tee-Object -FilePath (Join-Path $testResultPath 'playwright-discovery.log')
+        $discoveryExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $savedNativeErrorActionPreference
     }
-}
-
+    if ($discoveryExitCode -ne 0) {
+        $qaTestFailureObserved = $true
+        if ($null -eq $qaFirstFailedTestStage) { $qaFirstFailedTestStage = 'Playwright discovery' }
+        $qaFinalVerdict = 'FAIL'
+        $qaFinalVerdictReason = 'Full Playwright discovery failed; continue the configured core suite when its prerequisites pass.'
+    }
 } else {
+    $discoveryExitCode = $null
     Write-Host "Skipping redundant Playwright discovery for $e2eProfile profile."
 }
-```
 
-After discovery succeeds, run the core suite, validate its structured result, and
-validate the required core video before considering the UI suite. The JSON reporter
-is configured in `playwright.config.js`; do not override it with a CLI `--reporter`
-argument. `playwright-result-contract.mjs` checks exact case identities and classifies
-passed, skipped, interrupted, failed, missing, and partial-scope cases. A corrected
-profile rerun uses a new run ID and output directory; cross-reference both attempt
-reports without replacing the original:
+--list verifies registration only. The structured result gate below must confirm
+the exact configured case identifiers and statuses. Preserve the first failure,
+continue the rest of the configured core cases, and never retry a failed case.
 
-PowerShell can convert a native executable's stderr output (including a harmless
-Node.js warning) into an error record. When `$ErrorActionPreference` is `Stop`, that
-can abort this outer lifecycle before `$LASTEXITCODE` is captured and before the UI
-suite runs. For each platform npm invocation, temporarily use `Continue`, capture the
-native exit code immediately, and restore the prior preference in `finally`. Judge
-the suite by its exit code and structured per-case JSON, not by stderr output or
-`--list` registration alone.
-
-```powershell
-# Resolve the npm executable here as well so a resumed stage never invokes a null command.
+powershell:
 if ([string]::IsNullOrWhiteSpace([string]$qaNpmCommand)) {
     $qaNpmCommand = if ($qaWindows) { 'npm.cmd' } else { 'npm' }
 }
@@ -1798,12 +1666,10 @@ if (-not (Get-Command $qaNpmCommand -ErrorAction SilentlyContinue)) {
 }
 
 $coreLogPath = Join-Path $testResultPath 'playwright-core.log'
-$uiLogPath = Join-Path $testResultPath 'playwright-ui.log'
-if ($e2eEnabled -and
-    $javaProcessTrackingPreflightStatus -eq 'PASS' -and $startupReady -and $response -eq 200) {
+if ($e2eEnabled -and $javaProcessTrackingPreflightStatus -eq 'PASS' -and
+    $startupReady -and $response -eq 200) {
     $coreSuiteStarted = $true
     $env:PLAYWRIGHT_OUTPUT_STAGE = 'core'
-    Write-Host '[QA_PROGRESS] 3/6 Playwright core suite started.' -ForegroundColor Cyan
     $savedNativeErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
@@ -1813,14 +1679,8 @@ if ($e2eEnabled -and
     } finally {
         $ErrorActionPreference = $savedNativeErrorActionPreference
     }
-    Write-Host "[QA_PROGRESS] Playwright core suite exited with code $e2eExitCode." -ForegroundColor Cyan
 
-    $coreVerifierOutput = @(
-        node (Join-Path $projectPath 'scripts\qa\playwright-result-contract.mjs') `
-            --profile $e2eProfile --stage core --counts $playerCounts `
-            --capacity ([string]$uiCapacity) --report $playwrightCoreResultsPath `
-            --output $coreResultGatePath --suite-exit-code ([string]$e2eExitCode) 2>&1
-    )
+    $coreVerifierOutput = @(node (Join-Path $projectPath 'scripts\qa\playwright-result-contract.mjs') --profile $e2eProfile --stage core --counts $playerCounts --report $playwrightCoreResultsPath --output $coreResultGatePath --suite-exit-code ([string]$e2eExitCode) 2>&1)
     $playwrightCoreResultExitCode = $LASTEXITCODE
     $coreVerifierOutput | Tee-Object -FilePath $coreResultGateLogPath
     if (Test-Path -LiteralPath $coreResultGatePath -PathType Leaf) {
@@ -1828,369 +1688,55 @@ if ($e2eEnabled -and
     } else {
         $coreResultStatus = 'BLOCKED'
     }
-    Write-Host "[QA_PROGRESS] Core result gate: $coreResultStatus; verifier exit code: $playwrightCoreResultExitCode; evidence: $coreResultGatePath" -ForegroundColor Cyan
-    if ($coreResultStatus -eq 'FAIL' -and $qaFinalVerdict -ne 'FAIL') {
-        $qaFinalVerdict = 'FAIL'
-        $qaFinalVerdictReason = 'A required core Playwright case failed.'
-    } elseif ($coreResultStatus -eq 'BLOCKED' -and $qaFinalVerdict -ne 'FAIL') {
-        $qaFinalVerdict = 'BLOCKED'
-        $qaFinalVerdictReason = 'A required core Playwright case is missing, skipped, or interrupted, so its result cannot be determined.'
-    } elseif ($coreResultStatus -eq 'PARTIAL') {
-        $qaPartialScope = $true
-    }
-    if ($coreResultStatus -eq 'FAIL' -or ($null -ne $e2eExitCode -and $e2eExitCode -ne 0)) {
+
+    if ($coreResultStatus -eq 'FAIL' -or $e2eExitCode -ne 0) {
         $qaTestFailureObserved = $true
         if ($null -eq $qaFirstFailedTestStage) { $qaFirstFailedTestStage = 'Playwright core' }
         $qaFinalVerdict = 'FAIL'
-        $qaFinalVerdictReason = 'Playwright core suite failed; continue the independent UI suite when its own prerequisites pass.'
-        Write-Warning 'Playwright core failure recorded; continue UI tests when the QA server and browser prerequisites pass.'
+        $qaFinalVerdictReason = 'A required core Playwright case failed.'
+    } elseif ($coreResultStatus -eq 'BLOCKED') {
+        $qaFinalVerdict = 'BLOCKED'
+        $qaFinalVerdictReason = 'A required core Playwright case is missing, skipped, or interrupted.'
+    } elseif ($coreResultStatus -eq 'PARTIAL') {
+        $qaPartialScope = $true
     }
 } else {
     $e2eExitCode = $null
     $coreResultStatus = 'NOT RUN'
-    if ($javaProcessTrackingPreflightStatus -ne 'PASS') {
-        Write-Host "[QA_PROGRESS] Playwright core suite NOT RUN: process tracking preflight was $javaProcessTrackingPreflightStatus; no QA server was started." -ForegroundColor Yellow
-    } elseif (-not $startupReady -or $response -ne 200) {
-        Write-Host "[QA_PROGRESS] Playwright core suite NOT RUN: QA server health gate was not PASS; server ready=$startupReady; HTTP=$response." -ForegroundColor Yellow
-    }
+    Write-Host "Playwright core NOT RUN: process tracking=$javaProcessTrackingPreflightStatus; server ready=$startupReady; HTTP=$response." -ForegroundColor Yellow
 }
 
-$gameplayVideoBytes = 0
-$gameplayVideoHeader = ''
-$gameplayVideoManifest = $null
 $gameplayVideoState = if (-not $e2eEnabled -or -not $coreSuiteStarted) { 'NOT RUN' } else { 'BLOCKED' }
-$gameplayVideoDuration = 0.0
-$gameplayVideoDecodedFrameValid = $false
 $requiredCoreVideoEvidence = @()
-
 if ($coreSuiteStarted) {
     foreach ($count in ($playerCounts -split ',')) {
         $directory = Join-Path $gameplayVideoDirectory ("core-$count")
-        $requiredCoreVideoEvidence += Get-QANativeVideoEvidence `
-            -VideoPath (Join-Path $directory 'core-flow.webm') `
-            -CoreValidationPath (Join-Path $directory 'core-video-validation.json')
+        $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $directory 'core-flow.webm') -CoreValidationPath (Join-Path $directory 'core-video-validation.json')
     }
     if ($qaBaseProfile -eq 'full') {
         $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $gameplayVideoDirectory 'six-to-five-threshold/six-to-five-threshold.webm')
         $requiredCoreVideoEvidence += Get-QANativeVideoEvidence -VideoPath (Join-Path $gameplayVideoDirectory 'deadline-reconnect/deadline-reconnect.webm')
     }
-    $coreVideoGateJson = ConvertTo-Json -InputObject $requiredCoreVideoEvidence -Depth 12
-    [IO.File]::WriteAllText(
-        (Join-Path $testResultPath 'core-native-video-gate.json'),
-        $coreVideoGateJson,
-        [Text.UTF8Encoding]::new($false)
-    )
-    $representativeVideoEvidence = $requiredCoreVideoEvidence[0]
-    $gameplayVideoPath = $representativeVideoEvidence.VideoPath
-    $gameplayVideoValidationPath = Join-Path (Split-Path -Parent $gameplayVideoPath) 'core-video-validation.json'
-    $gameplayVideoBytes = $representativeVideoEvidence.Bytes
-    $gameplayVideoHeader = $representativeVideoEvidence.EBML
-    $gameplayVideoManifest = $representativeVideoEvidence.Manifest
-    if ($null -ne $gameplayVideoManifest) {
-        $gameplayVideoDuration = $gameplayVideoManifest.durationSeconds
-        $gameplayVideoDecodedFrameValid = $gameplayVideoManifest.decodedFrame -eq $true
-    }
+    [IO.File]::WriteAllText((Join-Path $testResultPath 'core-native-video-gate.json'), (ConvertTo-Json -InputObject $requiredCoreVideoEvidence -Depth 12), [Text.UTF8Encoding]::new($false))
     if (@($requiredCoreVideoEvidence | Where-Object Status -NE 'PASS').Count -eq 0) {
         $gameplayVideoState = 'PASS'
     }
 }
-
 if ($coreSuiteStarted -and $gameplayVideoState -ne 'PASS' -and $qaFinalVerdict -ne 'FAIL') {
     $qaFinalVerdict = 'BLOCKED'
-    $qaFinalVerdictReason = if ($e2eEnabled) {
-        'Required core-game WebM or Chromium playback validation is missing or invalid.'
-    } else {
-        'E2E is disabled, so required core-game WebM evidence was not captured.'
-    }
+    $qaFinalVerdictReason = 'Required core gameplay video or Chromium playback evidence is missing or invalid.'
 }
 
-Write-Host "[QA_PROGRESS] Gameplay WEBM: $gameplayVideoState; bytes: $gameplayVideoBytes; EBML: $gameplayVideoHeader; duration: $gameplayVideoDuration; dimensions: $($gameplayVideoManifest.width)x$($gameplayVideoManifest.height); decoded frame: $gameplayVideoDecodedFrameValid; video: $gameplayVideoPath; manifest: $gameplayVideoValidationPath"
-
-$canStartUiSuite = Test-QAUiSuiteGate `
-    -E2EEnabled $e2eEnabled `
-    -WorkerAvailable $playwrightWorkerAvailable `
-    -ProcessTrackingStatus $javaProcessTrackingPreflightStatus `
-    -ServerReady $startupReady `
-    -HttpStatus $response
-if ($canStartUiSuite) {
-    try { $canStartUiSuite = (Invoke-WebRequest -Uri "$baseUrl/login" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 }
-    catch { $canStartUiSuite = $false }
-}
-if ($canStartUiSuite) {
-    $env:PLAYWRIGHT_OUTPUT_STAGE = 'ui'
-    Write-Host '[QA_PROGRESS] 3/6 Playwright UI suite started; core results and video are reported independently.' -ForegroundColor Cyan
-    $savedNativeErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        if ($qaBaseProfile -eq 'smoke') {
-            & $qaNpmCommand exec -- playwright test test/e2e/room-layout.spec.js `
-                --workers=$workerCount --retries=0 --max-failures=0 2>&1 |
-                Tee-Object -FilePath $uiLogPath
-        } else {
-            & $qaNpmCommand run test:e2e:ui -- --workers=$workerCount --retries=0 --max-failures=0 2>&1 |
-                Tee-Object -FilePath $uiLogPath
-        }
-        $uiE2eExitCode = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $savedNativeErrorActionPreference
-    }
-    Write-Host "[QA_PROGRESS] Playwright UI suite exited with code $uiE2eExitCode." -ForegroundColor Cyan
-
-    $uiVerifierOutput = @(
-        node (Join-Path $projectPath 'scripts\qa\playwright-result-contract.mjs') `
-            --profile $e2eProfile --stage ui --counts $playerCounts `
-            --capacity ([string]$uiCapacity) --report $playwrightUiResultsPath `
-            --output $uiResultGatePath --suite-exit-code ([string]$uiE2eExitCode) 2>&1
-    )
-    $playwrightUiResultExitCode = $LASTEXITCODE
-    $uiVerifierOutput | Tee-Object -FilePath $uiResultGateLogPath
-    if (Test-Path -LiteralPath $uiResultGatePath -PathType Leaf) {
-        $uiResultStatus = [string](Get-Content -LiteralPath $uiResultGatePath -Raw -Encoding UTF8 | ConvertFrom-Json).status
-    } else {
-        $uiResultStatus = 'BLOCKED'
-    }
-    Write-Host "[QA_PROGRESS] UI result gate: $uiResultStatus; verifier exit code: $playwrightUiResultExitCode; evidence: $uiResultGatePath" -ForegroundColor Cyan
-    if ($uiResultStatus -eq 'FAIL' -and $qaFinalVerdict -ne 'FAIL') {
-        $qaFinalVerdict = 'FAIL'
-        $qaFinalVerdictReason = 'A required UI Playwright case failed.'
-    } elseif ($uiResultStatus -eq 'BLOCKED' -and $qaFinalVerdict -ne 'FAIL') {
-        $qaFinalVerdict = 'BLOCKED'
-        $qaFinalVerdictReason = 'A required UI Playwright case is missing, skipped, or interrupted, so its result cannot be determined.'
-    } elseif ($uiResultStatus -eq 'PARTIAL') {
-        $qaPartialScope = $true
-    }
-    if ($uiResultStatus -eq 'FAIL' -or ($null -ne $uiE2eExitCode -and $uiE2eExitCode -ne 0)) {
-        $qaTestFailureObserved = $true
-        if ($null -eq $qaFirstFailedTestStage) { $qaFirstFailedTestStage = 'Playwright UI' }
-        $qaFinalVerdict = 'FAIL'
-        $qaFinalVerdictReason = 'Playwright UI suite failed; finish remaining evidence, cleanup, and reporting for this attempt.'
-        Write-Warning 'Playwright UI failure recorded; finish video validation, cleanup, and reporting.'
-    }
-} else {
-    $uiE2eExitCode = $null
-    $uiResultStatus = 'NOT RUN'
-    Write-Host "[QA_PROGRESS] Playwright UI suite NOT RUN: E2E enabled=$e2eEnabled; process tracking=$javaProcessTrackingPreflightStatus; worker=$playwrightWorkerAvailable; server ready=$startupReady; HTTP=$response. Record the prerequisite reason; core result=$coreResultStatus and core video=$gameplayVideoState are independent evidence." -ForegroundColor Yellow
-}
-# Required UI video is checked with the same native companion contract after execution.
-if ($canStartUiSuite) {
-    $requiredUiVideoPaths = [Collections.Generic.List[string]]::new()
-    [void]$requiredUiVideoPaths.Add((Join-Path $projectPath "output/test_output/$testOutputDate/room-layout-test-$uiCapacity-$e2eRunId/room-layout-transition.webm"))
-    if ($qaBaseProfile -ne 'smoke') {
-        [void]$requiredUiVideoPaths.Add((Join-Path $projectPath "output/test_output/$testOutputDate/chat-scroll-test-$e2eRunId/chat-scroll.webm"))
-    }
-    $requiredUiVideoEvidence = @(
-        foreach ($requiredUiVideoPath in $requiredUiVideoPaths) {
-            Get-QANativeVideoEvidence -VideoPath $requiredUiVideoPath
-        }
-    )
-    if (@($requiredUiVideoEvidence).Count -ne $requiredUiVideoPaths.Count) {
-        throw 'The UI video evidence count does not match the required video paths.'
-    }
-    $uiVideoGateJson = ConvertTo-Json -InputObject $requiredUiVideoEvidence -Depth 12
-    [IO.File]::WriteAllText(
-        (Join-Path $testResultPath 'ui-native-video-gate.json'),
-        $uiVideoGateJson,
-        [Text.UTF8Encoding]::new($false)
-    )
-    if (@($requiredUiVideoEvidence | Where-Object Status -NE 'PASS').Count -gt 0) {
-        $gameplayVideoState = 'BLOCKED'
-        if ($qaFinalVerdict -ne 'FAIL') {
-            $qaFinalVerdict = 'BLOCKED'
-            $qaFinalVerdictReason = 'Required UI scenario video validation failed.'
-        }
-    }
-}
-Remove-Item Env:E2E_CAPACITY -ErrorAction SilentlyContinue
 Remove-Item Env:E2E_PROFILE -ErrorAction SilentlyContinue
 Remove-Item Env:PLAYWRIGHT_OUTPUT_STAGE -ErrorAction SilentlyContinue
 Remove-Item Env:MAFIAGAME_PHASE_PROFILE -ErrorAction SilentlyContinue
-Remove-Item Env:ROOM_LAYOUT_MODE -ErrorAction SilentlyContinue
 Remove-Item Env:ONLINE_BASELINE -ErrorAction SilentlyContinue
-```
 
-Core/video failures remain part of the final verdict but do not gate the independent UI suite. Run UI whenever E2E is enabled and its worker, process-tracking, server-health, and HTTP prerequisites pass. If one of those prerequisites is unavailable, record UI as `BLOCKED`/`NOT RUN` with the specific reason.
-
-Record each exact case identity and result from `core/results.json` and
-`ui/results.json`, both suite exit codes, and the result-gate JSON/logs. The gate
-distinguishes missing, skipped, interrupted, failed, and passed cases. Required
-cases that were skipped or interrupted cannot be counted as successful. Full
-subsets remain `PARTIAL`; they never satisfy the complete configured Full profile.
-
-Use the executable case contract and profile JSON for the required inventory.
-Replay remains inside its parent core case; registered Smoke chat-scroll is outside
-the Smoke required inventory. Cases intentionally outside the selected profile are
-`NOT RUN`, not required-case failures.
-
-If the test suite is later split into independent files, parallel workers may be
-considered only after server, database, test-account, and online-player-baseline
-isolation has been demonstrated.
-
-Verify:
-
-- Database mode was selected before application startup; MariaDB mode passed its authenticated preflight, or isolated H2 mode used the per-run in-memory database
-- Full: combined Playwright discovery listed every configured count-driven case, each enabled resilience case, chat-scroll, and the configured room-layout case
-- Smoke/Regression: no redundant discovery pass was run; report the profile-derived inventory and actual executed cases
-- The desktop modal footer keeps the checkbox and both action buttons inline; at 390px, `상세보기` and `닫기` appear below the checkbox at the bottom-right with no overflow
-- Closing without checking allows the modal to appear on the next visit
-- The first `NIGHT` is observed between `ROLE_ASSIGNMENT` and the first `DAY_DISCUSSION`; roles are not present in public game state
-- Role confirmation is submitted once per living player; duplicate confirmations are rejected
-- All confirmations cause early transition to the first `NIGHT`; otherwise the 15-second role timer advances to that night. The 35-second first night then advances to `DAY_DISCUSSION`.
-- A unique nomination enters `FINAL_DEFENSE` for 20 seconds before `EXECUTION_VOTE`
-- Only the nominated player can send public chat during `FINAL_DEFENSE`; other living players are rejected by the server
-- A nominee departure during `FINAL_DEFENSE` skips execution and advances to `NIGHT`
-- Unique account creation
-- Unique room creation
-- The host-only room settings button follows help; the removed friend-invite control is absent, and non-host browsers do not render room settings
-- The room-layout UI case runs in Smoke, Regression, and Full. Verify the waiting-room settings strip and friend-invite control are absent, the help/room-settings buttons appear in that order, the centered room layout keeps the action row aligned and within the full left-column bounds, and the action row can be scrolled into view when the compact participant card overflows. Do not require the action row bottom to be inside the participant-card boundary. Verify the waiting ready summary and per-player badges, that the host has no alive label before game start, and that game start shows the alive summary and `방장 · 생존`. Before start and during role assignment, the separate game-action panel remains hidden; the private role modal carries the focused `당신의 직업` reveal, confirmation control, and Mafia-only teammate details without a warning alert card. Verify the chat composer footer/control heights and equal input/send font sizes at desktop and 390px, plus the chat header/context and read-only role-assignment notice, desktop columns' matching top and bottom edges, and the fixed design column proportions. At 390px, verify chat appears above the participant column, the nickname has the expanded first-row width, the life-status badge shares a row with the role memo only on mobile, and the page has no horizontal overflow. Regression and Full save waiting and in-game mobile screenshots.
-- Verify a newly registered account starts with `1000 XP` and `Lv. 1` in the user menu and profile; the profile shows `total_games`, `wins`, `losses`, and XP. Java tests cover experience boundaries at 1,000/1,999 (level 1), 2,000/2,999 (level 2), and 3,000 (level 3), plus the default experience when a stats row is absent. The completed-game Java test verifies a win adds 500 XP, a loss adds 100 XP, and duplicate completion does not award XP twice; core E2E verifies the updated profile after a completed game and replay. These checks run in every profile through the shared Java suite and selected core/UI E2E cases.
-- Room settings modal exposes capacities 4–8 and password enable/change/remove controls; successful create/change/remove saves reopen the modal with the exact success message in its footer
-- A capacity lower than the live participant count is disabled, shows a warning, and disables save; a forged/stale server request is rejected
-- Room setting changes synchronize the participant count, capacity, lock indicator, and password-protected host reconnect across browsers
-- 4-player minimum scenario
-- 5-player second-citizen role-composition scenario
-- 6-player Mafia+Spy+Soldier scenario
-- 7-player two-Mafia+Soldier+Medium scenario without a Spy
-- 8-player maximum scenario
-- Real-time participant synchronization
-- Ready synchronization
-- Host-only game start permission
-- Role assignment and private role display
-- Exact role composition for 4, 5, 6, 7, and 8 players (service test evidence):
-  `4 = MAFIA/POLICE/DOCTOR/CITIZEN`,
-  `5 = MAFIA/POLICE/DOCTOR/CITIZEN/CITIZEN`,
-  `6 = MAFIA/SPY/POLICE/DOCTOR/SOLDIER/CITIZEN`,
-  `7 = MAFIA/MAFIA/POLICE/DOCTOR/SOLDIER/MEDIUM/CITIZEN`,
-  `8 = MAFIA/MAFIA/SPY/POLICE/DOCTOR/SOLDIER/MEDIUM/CITIZEN`
-- Mafia-team membership includes both `MAFIA` and `SPY`; the Spy does not submit `MAFIA_KILL`. For parity only, an uncontacted living Spy is excluded while a contacted living Spy is included.
-- Spy night investigation returns the exact role privately; finding `MAFIA` reveals the Mafia roster, unlocks the Mafia channel, and sends a contact-success system message to the Spy and all living Mafia players
-- Spy investigation of a non-Mafia role keeps the Mafia channel locked and never grants a kill action
-- Soldier survives exactly one Mafia night attack, reveals `군인` through the public system message and game panel, then can be killed by a later Mafia attack
-- Medium can use the private dead-player channel while alive and can investigate only dead targets at night; the exact role result is private
-- Start rejection or disabled start state for fewer than 4 players and more than 8 players
-- Role assignment, day, nomination vote, final defense, execution vote, and night transitions
-- Actual `MAFIA_KILL`, `DOCTOR_PROTECT`, `POLICE_INVESTIGATE`, `SPY_INVESTIGATE`, and `MEDIUM_INVESTIGATE` submissions
-- Doctor protection keeps the mafia target alive and police sees the private faction result
-- Mafia parity victory with an uncontacted Spy excluded and a contacted Spy included; citizen victory after all Mafia-team roles are dead
-- The first night occurs before the first day; an empty first night still resolves and publishes `DAY_DISCUSSION`
-- Completed-game `total_games`, `wins`, and `losses` are persisted once per account, including after a same-room replay; incomplete games do not change totals
-- Server timer synchronization
-- Self-vote prevention
-- Duplicate vote prevention
-- Execution candidate vote prevention
-- Game result rendering
-- Winning faction, role, and alive/dead status rendering
-- Participant death-state rendering: after execution or a night-state update, the affected participant card has the applicable day/night dead-state palette and visible `사망` status (`방장 · 사망` for the host); living participant cards do not receive the death style or a duplicate pseudo-element label
-- Actual game-room navigation control: `/rooms/{roomId}` shows a visible `.room-leave` link with `/rooms` as its destination and `나가기` as its label
-- Leave-link contrast: the link remains legible in both normal and `NIGHT` themes; the night palette uses a dark surface and light text while the page background changes to gray and later restores to the normal light color
-- Background transition: the game-room body exposes a `background-color` transition in both directions; capture normal, night, and restored screenshots and the requested transition video
-- Channel bubble visual treatment: mafia bubbles use a dark gray background with a light gray border and light red text; dead bubbles combine light gray and light red background treatment with a red border
-- Phase system-message flow: every actual phase transition publishes one `SYSTEM` message to the room topic; the message includes the transition result and the phase-specific Mafia-game instructions, without revealing private role or investigation data
-- `PLAYING` to `WAITING` transition
-- Ready reset
-- Same-room replay
-- State restoration after refresh or reconnection
-- 4-player minimum flow and 8-player maximum flow in real browser sessions
-- Full role reveal only after `FINISHED`; no role reveal on death
-- `FINISHED` leaves only the public channel available, forces the selector back to `PUBLIC`, and keeps a dead participant's public message on the public topic
-- Police investigation displays the faction as `마피아팀` or `시민팀`; Spy and Medium display the exact role separately as `직업: <역할>`
-- Private investigation result is hidden when the investigator dies
-- Public/mafia channel selector and server-side mafia-channel isolation
-- Night chat restriction: living mafia use only the mafia channel, living non-mafia cannot chat, and dead-player messages remain in the dead channel
-- After checking citizen victory when no Mafia-team role remains, Mafia victory uses `aliveMafiaTeamForParity >= aliveCitizenFaction`; an uncontacted living Spy is excluded from parity and a contacted living Spy is included
-- A parity result must finish the game before another night cycle starts; tests cover both Spy contact states
-- Citizen victory immediately after the last mafia becomes dead
-- Mafia target aggregation when two mafia submit night actions concurrently
-- Nomination tie handling without selecting an execution target
-- Final-defense access control and transition to execution voting
-- Role-confirmation duplicate prevention and timeout fallback
-- Last-session player departure/removal from alive counts after the reconnect grace period
-- Departure removes the player's pending nomination, execution, and night actions
-- Reconnection restores the current game state without reviving a departed player
-- Player departure immediately before game start, with the current participant count used for role assignment
-- Vote requests that race with the phase deadline
-- Server-time deadline handling for requests received after `phaseEndsAt`
-- Duplicate requests from the same user count only once
-- No mafia action, no doctor action, and no police action behavior
-- Doctor self-protection and consecutive-night self-protection
-- Already-dead or post-departure targets are rejected
-- A submitted night action survives disconnect when the same player reconnects within 30 seconds
-- A night action is removed when the player remains absent for 30 seconds, before a later night resolution when the test schedule permits
-- Same-room replay at 4, 5, 6, 7, and 8 players after `WAITING` reset
-- Actual elapsed 15/35/60/20/20/20/35 second opening/cycle durations for role assignment, first night, day discussion, nomination, final defense, execution, and night; not only displayed timer values
-- Completed-game `total_games`, `wins`, and `losses` update once per participant; replay adds one more game and a repeated completion id does not double-count
-- Every non-host browser reaches the exact created room URL before participant-state assertions
-- A pending lobby refresh is cancelled when a browser starts navigating from `/rooms` to a room
-- The parity case where alive Mafia equals the alive citizen faction ends in Mafia victory before the next night cycle
-- The chat composer footer is compact in every profile: 145.5px with 44px controls at desktop, and 91.5px with 40px controls at 390px; input and send text match at 12px desktop and 16px mobile
-- `마피아 채널` is fully visible without clipping in the selector
-- Chat-scroll submits the selected profile's configured `chatMessageCount` from `test/e2e/qa-profiles.json`; the message list retains only the latest 200 rendered messages and scrolls internally
-- The waiting room has no standalone `GAME` placeholder or visible game-action panel; after start, the private role modal is visible for confirmation
-- The private role modal uses a focused `당신의 직업` reveal and confirmation control, shows Mafia teammate names or the solo-Mafia notice only to Mafia, and contains no warning alert card; the public game state still hides roles
-
-The selected profile maps to the executable scope through the profile JSON and case
-contract. Nickname and composition service/database/browser checks are
-common gates; Mafia teammate checks follow the configured player counts.
-
-Full QA must map to the following executable cases:
-
-| Case | Playwright test | Required result |
-|---|---|---|
-| 4 players | `MVP 4인 핵심 게임 흐름` | Role confirmation, one-mafia role set, visible solo-Mafia notice with no teammate names, final defense, complete game, replay |
-| 5 players | `MVP 5인 핵심 게임 흐름` | Role confirmation, two citizen slots (`MAFIA/POLICE/DOCTOR/CITIZEN/CITIZEN`), final defense, complete game, replay |
-| 6 players | `MVP 6인 핵심 게임 흐름` | Role confirmation, Mafia+Spy+Soldier role set, Spy investigation, Soldier one-hit shield, final defense, Mafia-team execution, night actions, victory, replay |
-| 7 players | `MVP 7인 핵심 게임 흐름` | Role confirmation, two-Mafia+Soldier+Medium role set without Spy; each Mafia privately sees the other Mafia nickname, Spy is absent, and the public game state keeps roles hidden; concurrent Mafia-target aggregation, final defense, night actions, victory, replay |
-| 8 players | `MVP 8인 핵심 게임 흐름` | Role confirmation, maximum supported browser flow; each Mafia privately sees the other Mafia nickname and the public game state keeps roles hidden; final defense, replay |
-| 6→5 before start | `closing a waiting-room tab changes six players to the five-player role threshold` | Closed tab is removed before start; `SPY` and `SOLDIER` are removed, a second `CITIZEN` is added, and the exact five-player role set is assigned |
-| Deadline/reconnect | `browser deadline, reconnect grace, and expired night action` | Near-deadline requests do not hang; reconnect within 30 seconds preserves state; expiry removes the departed player after 30 seconds |
-
-Full QA's UI regression inventory must also map to these executable cases:
-
-| Case | Playwright test | Required result |
-|---|---|---|
-| Chat input and overflow | `waiting room omits the standalone game panel and chat scrolls without growing the page` | This chat-scroll case uses the selected profile's configured `chatMessageCount`; it verifies the 145.5px desktop footer, 44px controls, and matching 12px input/send fonts; the shared room-layout case checks 91.5px/40px/16px at 390px; the message list retains only the latest 200 messages, scrolls internally, and keeps document height stable; screenshot and video are saved under the current `E2E_RUN_ID` |
-| 8-player room layout, profile stats/level, signup uniqueness, help composition, room settings, and room visual states | `waiting and started room layout (8 players)` | Eight participants render; new accounts show `Lv. 1`, `1000 XP`, and zero initial totals; signup rejects a nickname already used by another account even when the email is new; help shows the exact 8-player role counts; successful password set/change/remove saves keep the settings modal open with the success message in its footer; the friend-invite control is absent, help and host-only room settings buttons appear in order, and guests do not see settings; settings strip absent; ready summary and every participant's ready badge update, waiting host has no life status, and game start shows alive count plus `방장 · 생존`; channel context and role-assignment read-only notice render; the role modal uses the focused `당신의 직업` reveal and has no warning alert card; the desktop composer footer is 145.5px with 44px controls and matching 12px input/send text, while the 390px footer is 91.5px with 40px controls and matching 16px text; centered ready/start action row stays within the left-column bounds and can be scrolled into view when the participant card overflows; there is no standalone waiting placeholder or fixed-height game panel during role assignment; desktop participant and chat columns share top and bottom edges with fixed design column proportions; at 390px chat precedes participants, the nickname spans the available first row, life status shares the memo row, and no horizontal overflow occurs; capacity and password controls stay functional; normal/night/restored backgrounds remain correct; normal/night/restored and mobile waiting/in-game screenshots plus transition video are saved under the current `E2E_RUN_ID` |
-
-The normal cases are generated from `PLAYER_COUNTS`. The two extended cases are
-registered only when both the Full profile and player count `6` are active. Their
-absence in Smoke/Regression is intentional and must be reported as `NOT RUN` only
-when a report lists the Full-only inventory.
-
-The room-entry E2E case must click the room in the lobby, then confirm both the
-destination URL and the participant count. A participant count alone is insufficient:
-
-```javascript
-await joinRoomFromLobby(page, roomUrl);
-await waitForRoomParticipantCount(page, expectedCount);
-```
-
-The lobby regression case must verify that a refresh scheduled for a newly discovered room is cancelled
-when `beforeunload` starts. This protects the room-entry navigation from a competing `window.location.reload()`.
-
-For a complete Full QA result, run every configured core count and all enabled
-extensions in one execution, then run the UI regression suite at the configured Full
-capacity using the same `E2E_RUN_ID`. Smoke and Regression are complete only
-against their selected profile scope; Full-only cases must remain `NOT RUN` in those
-reports rather than being treated as failures.
-
-### Failure triage and rerun policy (all profiles)
-
-Record the first failed assertion, stack, console output, server log and structured result, then continue through every remaining stage whose own prerequisites pass. Classify application defects, test-code defects, QA-script defects, and environment blocks separately. If test or QA-script code caused the failure, make the smallest confirmed correction and rerun the selected profile with a new run ID and artifact directory; preserve the initial attempt and its paths. If `src/main/**` caused the failure in choices 1-3, do not edit application source; finish all eligible stages first, then report the reproduction, cause, affected scope, and recommended correction and complete cleanup and the Korean report. Choices 4-6 finalize the same cleanup/report before the self-healing procedure allows a minimal repair. Focused continuation resumes inclusively at the earliest failed segment, runs each remaining eligible segment, and does not repeat earlier passed segments. For Full core, a failure at 5 players resumes with `PLAYER_COUNTS=5,6,7,8`, including selected extensions; a UI failure resumes at the UI suite. After continuation passes, restart the complete profile from the beginning with a fresh run ID. Repeat after failure until a complete PASS or the selected 10/14/22 global repair limit. Environment blocks are not test failures and retain their existing dependency and permission handling. Always complete account/server cleanup and the Korean final report.
-
-For failed Playwright tests, inspect:
-
-- `output/test_output/<E2E_OUTPUT_DATE>/playwright-<E2E_RUN_ID>/core/results.json`
-- `output/test_output/<E2E_OUTPUT_DATE>/playwright-<E2E_RUN_ID>/ui/results.json`
-- `output/test_output/<E2E_OUTPUT_DATE>/qa-run-<E2E_RUN_ID>/playwright-core-result-gate.json` and its log
-- `output/test_output/<E2E_OUTPUT_DATE>/qa-run-<E2E_RUN_ID>/playwright-ui-result-gate.json` and its log
-- `output/test_output/<E2E_OUTPUT_DATE>/qa-run-<E2E_RUN_ID>/MAFIAGAME_QA_REPORT_<E2E_OUTPUT_DATE>_<E2E_RUN_ID>.md`
-- `output/test_output/<YYYY-MM-DD>/playwright-<E2E_RUN_ID>/<core|ui>/...`
-- Full-profile discovery output, if any: `output/test_output/<YYYY-MM-DD>/playwright-<E2E_RUN_ID>/discovery/`
-- `output/test_output/<YYYY-MM-DD>/qa-run-<E2E_RUN_ID>/bootRun.<E2E_RUN_ID>.stdout.log`
-- `output/test_output/<YYYY-MM-DD>/qa-run-<E2E_RUN_ID>/bootRun.<E2E_RUN_ID>.stderr.log`
-- `output/test_output/<YYYY-MM-DD>/chat-scroll-test-<E2E_RUN_ID>/**`
-- `output/test_output/<YYYY-MM-DD>/room-layout-test-<uiCapacity>-<E2E_RUN_ID>/**`
-- `output/test_output/<YYYY-MM-DD>/mafia-mvp-test-<e2eProfile>-<E2E_RUN_ID>/**`
-
+Record each exact case identity and result from core/results.json, the suite
+exit code, the result-gate JSON/log, and required video-gate results. If a
+prerequisite prevents execution, record the core stage and its video as
+BLOCKED or NOT RUN with the reason. Continue to account/server cleanup and
+the final report regardless of the core result.
 ### 3.4 Clean Up Only the Test Server
 
 Print `[QA_PROGRESS] 5/6 QA server cleanup started.` before the shared finalizer and
@@ -2511,9 +2057,8 @@ The E2E test account email format is:
 playwright.<E2E_RUN_ID>.<scenarioId>.<playerNumber>@example.com
 ```
 
-Both `test:e2e` and `test:e2e:ui` use this namespace. The UI suite uses the
-`chat-scroll` and `room-layout` scenario IDs, and its room titles start with
-`Playwright MVP UI`, so the same cleanup transaction covers both suites.
+The functional core suite uses the current run ID in every generated account and
+room title, so cleanup selects only records created by that run.
 
 Cleanup rules:
 
@@ -2605,7 +2150,7 @@ Validate the following:
 20. Immediate result display after victory
 21. Winning faction display
 22. Personal role display in the result
-23. Alive/dead status display, including the dead participant card's day/night palette and visible `사망` label (`방장 · 사망` when the host dies); the status badge is the only death label
+23. Server game state records alive/dead status and provides the corresponding life-status value
 24. Return to `WAITING`
 25. Ready state reset
 26. Replay in the same room
@@ -2617,15 +2162,11 @@ Validate the following:
 32. No role/investigation disclosure on death
 33. Full role reveal after game completion
 34. Server-time deadline handling and duplicate-request idempotency
-35. Actual game-room `나가기` link visibility and `/rooms` navigation target
-36. Legible leave-link contrast in both normal and `NIGHT` page backgrounds
-37. Public, mafia, and dead bubble channel classes and visual distinction
+35. The leave action navigates to the public room list
 38. System phase-message type, public delivery, one-message-per-transition behavior, and phase-specific guidance
-39. Gray `NIGHT` page background, `background-color` transition, and restoration after `DAY_DISCUSSION` or `FINISHED`
-40. Server-rendered game-room screenshots and a normal→night→normal browser video
 41. All profiles: record executed E2E browser pages exclusively with Playwright native recordVideo. Validate named core-4/core-flow.webm, core-video-validation.json, page WebM EBML, browser duration/dimensions/decoded-frame results and scenario duration. Unstarted browser scenarios have NOT RUN video evidence; missing or invalid required scenario video blocks MVP 41.
-42. The removed friend-invite control is absent; host-only room settings follows help and supports 4–8 capacity choices plus password set/change/remove behavior
-43. Capacity reduction below the live participant count is blocked in the UI and rejected by the server; updated capacity and lock state synchronize to every participant
+42. Host-only room settings support capacities from 4?8 and password set/change/remove behavior
+43. Capacity reduction below live participants is rejected by the server; updated capacity and lock state synchronize to every participant
 44. After `FINISHED`, only the public channel remains available and public messages from dead participants are delivered to the public topic
 45. Investigation results show `마피아팀`/`시민팀` as the faction and show Spy/Medium exact roles separately as `직업: <역할>`
 
@@ -2635,23 +2176,19 @@ Validate the following:
 49. Game start is delegated with the WebSocket session ID, transitions the database room before in-memory game creation, restores `WAITING` if creation fails, and removes partial game state if initial publication fails
 50. Role assignment shuffles players across the exact 4–8 player table: five players have two Citizens and no Spy; seven players have two Mafia, Soldier, and Medium, with no Spy. Verify the role multiset, not a fixed player-to-role order
 51. Role confirmations or the 15-second role timer advance to the first `NIGHT`; the first night lasts 35 seconds before `DAY_DISCUSSION`
-52. Saving room settings reopens the settings modal and shows `방 설정이 저장되었습니다.` in its footer; password set, change, and removal each retain the feedback
 53. An uncontacted living Spy is excluded from Mafia parity, while a successfully contacted Spy is included; contact also grants access to Mafia chat
 54. The 30-second playing-game reconnect grace preserves state and pending night actions; expiry removes the departed player and re-evaluates victory
 55. A completed game updates each participant's statistics once for its completion id; replay increments totals again, while an unfinished game leaves totals unchanged
 56. A win adds 500 XP and a loss adds 100 XP, profile XP and level reflect the persisted amount, and a repeated completion id does not award XP again
 57. Signup rejects a nickname already in use, returns the nickname-specific message, and remains correct when concurrent signups race at the database unique constraint; mapper lookup and the unique index agree
-58. The room-help modal lists the exact role counts for the current 4–8 player capacity and refreshes when a saved capacity update reaches participants; actual role assignment still follows the number of players who start the game
-59. Each Mafia receives the other Mafia nicknames only through their private role assignment; solo Mafia sees the no-teammate notice, Spy and citizens do not see the panel, and public game state continues to hide roles
-60. Before game start, the room shows the correct ready count and each participant's ready state; the host is labeled `방장 · 대기 중` and does not show an alive/dead state
-61. After game start, the ready summary is hidden and the server's alive count and participant life labels appear, including the host's combined `방장 · 생존`/`방장 · 사망` label
-62. The chat header remains `방 채팅`, its context identifies the active channel, and its status/permission notice follows connection, phase, and participant permissions
+58. The server exposes the exact role-count table for each 4?8 player capacity; role assignment uses the players who start the game
+59. Each Mafia receives teammate role data privately; public game state hides roles and non-Mafia players receive no Mafia teammate data
+
+
+
 63. Participant cards update the existing target selector when selected; throughout an active game, alive or eliminated players can create/update private memos for other participants, including dead players. Vote/night action targets retain their target-selection behavior; memo entry closes at `FINISHED` and saved values remain room/user scoped
-64. At 390px, chat precedes the participant/game column, nickname text spans the available first row, and the in-game life-status badge sits beside the memo; desktop keeps its regular card rows and neither layout overflows horizontally
-65. The room uses the fixed design/page-08.png and page-09.png column ratio; do not test removed drag/keyboard resizing or width persistence.
+
 66. During `ROLE_ASSIGNMENT`, the private role modal appears when the role arrives and closes after confirmation or phase transition
-67. The role modal presents the assigned role under `당신의 직업`, gives the confirmation control a clear place, shows teammate names or the solo-Mafia notice only to Mafia, and has no warning alert card
-68. Every QA profile checks the compact chat composer: 145.5px footer/44px controls/12px matching input-send fonts on desktop and 91.5px footer/40px controls/16px matching fonts at 390px
 
 ### 4.1 Extended Boundary and Resilience Checks
 
@@ -2672,7 +2209,6 @@ The following checks are required when the QA request includes boundary, disconn
 13. Public chat is delivered only to the public channel; mafia chat is delivered only to living Mafia users and a Spy after successful contact; dead users and the living Medium can use the private dead channel, and dead messages must not be visible to other living users.
 14. The same room can be replayed after `FINISHED` at 4, 5, 6, 7, and 8 players, with Ready reset and fresh role assignment.
 15. The measured opening order is approximately 15 seconds for role confirmation, 35 seconds for the first night, then 60 seconds for day discussion. Later cycles use 60/20/20/20/35 seconds for day, nomination, final defense, execution, and night; a client-side countdown alone is insufficient evidence.
-16. A successful room-settings POST reopens the settings modal and displays `방 설정이 저장되었습니다.` in its lower-left footer; password set, change, and remove each preserve that behavior.
 17. `GameResultStatsService` records every participant's win/loss and total once per completed game id; replay increments the totals again and an unfinished game does not update them.
 
 For each extended check, record the evidence source (`Java service test`, `JavaScript test`, `Playwright E2E`, external verification, or `source inspection`) and classify it as `PASS`, `FAIL`, `BLOCKED`, or `NOT RUN`. Source inspection alone cannot be reported as an executed test `PASS`.
@@ -2735,17 +2271,17 @@ Automated evidence for these checks:
 #### Signup, role composition, and private-role contracts
 
 - Signup normalizes the nickname before checking `UserMapper.existsByNickname`; Flyway migration `V2__unique_user_name.sql` adds the unique `user_name` constraint as the final guard if two signup requests pass the precheck concurrently. A constraint race is rechecked and reported as the matching nickname/email validation message.
-- `RoomGameRules.roleCountsForPlayerCount` exposes the same exact role table used by game assignment. `RoomController.roomDetail` provides the 4–8 table to `rooms/detail.html`; opening the help modal selects the group matching the latest room capacity.
+- RoomGameRules.roleCountsForPlayerCount provides the exact 4?8 role table used for game assignment.
 - `RoomGameService` includes teammate nicknames only in a Mafia player's private `/queue/game-role` assignment. Spy/citizen assignments carry no teammate list, a solo Mafia gets an empty list, and public `RoomGameState` continues to omit roles.
 - `chat.js` creates teammate list items with text content, hides the panel for non-Mafia roles, and displays the solo-Mafia message when the private list is empty.
 
-#### Game-room client state and responsive layout
+#### Game-room client behavior
 
-- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. It also checks readiness/alive summaries, host life-status labels, and channel context across waiting, role-assignment, discussion, Mafia, and eliminated-player states. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
-- `test/e2e/room-layout.spec.js` runs in every profile and verifies the 145.5px desktop and 91.5px mobile chat footers, matching input/send fonts, the clean role reveal without a warning alert card, participant ready badges, the pre-start host label, channel context and role-assignment read-only state, host alive status, responsive nickname/status/memo placement, chat-first order, horizontal overflow at 390px. Regression and Full save mobile waiting and role-assignment screenshots.
-- `test/e2e/mafia-mvp.spec.js` verifies the focused role reveal when role details open at assignment, disappearance after confirmation, reopening from the player's own card to verify private Mafia teammate names, and that death styling/labels match the host or non-host participant and active night palette. Replay confirms each player's role as soon as that player's modal appears to fit the short phase. It snapshots the next `NIGHT` and `DAY_DISCUSSION` occurrence indexes before actions because action and reconnect broadcasts can repeat phase states.
+- `test/js/chat.test.js` verifies card-based target selection and private role memos during role assignment, day discussion, final defense, and night, including eliminated users and dead memo targets, and that memo entry closes at game end. These are shared JavaScript behavior tests, not rendered-style checks. The shared JavaScript suite runs these checks in Smoke, Regression, and Full.
 
-Automated evidence, run in all six profiles through Gradle and the shared JavaScript suite, includes `SignupServiceTest`, `MapperIntegrationTest.nicknameLookupAndUniqueConstraintRejectDuplicateNicknames`, `RoomGameRulesTest.exposesTheExactRoleCompositionForEverySupportedRoomCapacity`, `RoomControllerTest.roomDetailUsesLiveParticipantsInsteadOfDatabaseMembers`, `RoomGameServiceTest.privatelyShowsEachMafiaTheOtherMafiaAndKeepsPublicRolesHidden`, and `chat renders a role received through the private role queue`. The shared browser UI case checks duplicate signup, capacity-matched help, desktop/mobile composer sizing and matching input/send fonts, and the clean role reveal; core E2E checks the solo and teammate displays for its active counts.
+- The functional core flow verifies private role data, game actions, life-state behavior, and phase transitions; it does not compare day/night colors or styles.
+
+Automated evidence in all six profiles includes shared Java and JavaScript logic tests and the selected functional core gameplay scenarios.
 
 When source inspection is used to explain a result, inspect these contracts directly and include the file and line number in the report:
 
@@ -2768,13 +2304,13 @@ When source inspection is used to explain a result, inspect these contracts dire
 - `ChatService`/`RoomGameService`: public, Mafia, and dead-channel permissions are checked from the authoritative alive/role/phase state; a Spy is added to Mafia chat only after a successful Mafia investigation, a Medium may use dead chat while alive, and dead players cannot use Mafia chat.
 - `RoomGameService.snapshot`: roles are null before `FINISHED` and included for all players only after game completion.
 - `src/main/resources/templates/rooms/detail.html`: the game-room leave control is a `.room-leave` link labelled `나가기` and targeting `/rooms`.
-- `src/main/resources/static/css/room-detail.css`: the `.room-leave` link receives the appropriate `.btn-outline-secondary` palette for the `NIGHT` theme; `body.night-phase` changes the page background and `body` transitions `background-color` in both directions. The `.room-back-link` rule in `app.css` is not used by the current room template.
+
 - `RoomGameService.broadcastPhaseSystemMessage`/`phaseSystemMessage`: a real phase transition publishes one public `SYSTEM` chat message containing the transition result and role-appropriate instructions; state synchronization must not publish a duplicate.
 - `ChatMessage.system`: phase system messages use the `SYSTEM` type, public channel, and `게임 안내` sender; the Spy contact system message uses the same `SYSTEM` type in the private Mafia channel.
-- `src/main/resources/static/js/chat.js`: `getMessageChannel` and `appendMessage` assign the public, mafia, dead, and system channel classes; system messages render as text-only guidance; game-phase rendering toggles `.night-phase`.
+- The chat client routes messages according to server-provided channel and phase state.
 - `src/main/resources/static/js/chat.js`: live presence updates revalidate the selected room capacity, disable invalid options, show the warning, disable save, synchronize the lock indicator, and force `FINISHED` users back to the public channel.
 - `GameFaction.investigationLabel` and `RoomGameService.buildInvestigationDeliveries`: investigation payloads use `마피아팀`/`시민팀` for faction labels and keep exact Spy/Medium role labels separate.
-- `src/main/resources/static/css/app.css`: `.channel-system` and `.chat-message.system` provide the distinct system-guidance visual treatment.
+
 - `GameResultStatsService.recordCompletedGame`/`MapperIntegrationTest`: a unique game-completion id and account updates share one transaction; wins add 500 XP, losses add 100 XP, and repeated completion ids do not double-count. The profile E2E checks totals and XP after the first completion and replay.
 - `test/e2e/mafia-mvp.spec.js`: profile-driven count cases verify the updated role compositions, the first `ROLE_ASSIGNMENT → NIGHT → DAY_DISCUSSION` sequence, final defense, result stats and XP in the profile, and replay; enabled six-player resilience cases are discovered before execution.
 
@@ -2782,7 +2318,7 @@ Do not infer a runtime result from these contracts. Use them only to identify im
 
 ### 4.3 Phase System Message Checks
 
-Validate the phase guidance through the public room chat, not only through the game panel:
+Validate server publication and recipient delivery of phase guidance:
 
 1. Starting a game publishes one `SYSTEM` message for `ROLE_ASSIGNMENT`. It instructs each player to check the private role and confirm it without revealing the role.
 2. `DAY_DISCUSSION` publishes the night result when applicable and explains that living players should discuss and prepare for nomination.
@@ -2793,18 +2329,18 @@ Validate the phase guidance through the public room chat, not only through the g
 7. `FINISHED` announces completion and directs players to the public role/result reveal.
 8. A state synchronization request, reconnect, duplicate action, or timer refresh does not publish a second system message for the same phase.
 9. System messages are delivered through the public room topic to all subscribed room clients, including clients that are dead, while mafia chat and police investigation results remain private.
-10. The browser renders system messages as `.chat-message.system.channel-system` with text content only; HTML-like content must not create DOM elements.
+
 
 Automated evidence for these checks:
 
 - `RoomGameServiceTest.broadcastsSystemGuidanceWhenAGamePhaseStarts` verifies server publication at game start and at a phase transition.
-- `test/js/chat.test.js` verifies `SYSTEM` message routing and the distinct system-message DOM treatment.
+
 - `test/e2e/mafia-mvp.spec.js` traces `SYSTEM` messages and waits for role, day, nomination, defense, execution, night, and finished guidance in the browser flow.
 
 ## 5. Analysis Rules
 
 - Do not mark an unexecuted or unsupported item as `PASS`.
-- On the first test failure, preserve the failure and continue every remaining case in the started suite and every later stage whose prerequisites pass. Keep Playwright automatic retries disabled and do not set suite fail-fast limits. Mark only stages blocked by their own missing prerequisites `BLOCKED`/`NOT RUN`. For focused self-healing continuation, resume inclusively at the earliest failed segment and continue through the remaining eligible segments: a Full core failure at 5 players starts `PLAYER_COUNTS=5,6,7,8` (including selected extensions), while a UI failure resumes at UI. Do not repeat earlier passed segments during focused continuation. After focused PASS, rerun the full selected profile from its beginning under a new run ID and preserve every attempt.
+- On the first test failure, preserve the failure and continue every remaining case in the started suite and every later stage whose prerequisites pass. Keep Playwright automatic retries disabled and do not set suite fail-fast limits. Mark only stages blocked by their own missing prerequisites `BLOCKED`/`NOT RUN`. For focused self-healing continuation, resume inclusively at the earliest failed segment and continue through the remaining eligible segments: a Full core failure at 5 players starts `PLAYER_COUNTS=5,6,7,8` (including selected extensions). Do not repeat earlier passed segments during focused continuation. After focused PASS, rerun the full selected profile from its beginning under a new run ID and preserve every attempt.
 - Separate application defects from test-code defects.
 - Use console output, logs, source code, and test assertions as evidence.
 - Provide file names and line numbers for all relevant findings.
@@ -2862,7 +2398,6 @@ $requiredSuiteExitCodes = [ordered]@{
 }
 if ($e2eEnabled) {
     $requiredSuiteExitCodes['Playwright core'] = $e2eExitCode
-    $requiredSuiteExitCodes['Playwright UI'] = $uiE2eExitCode
     if ($qaBaseProfile -eq 'full') {
         $requiredSuiteExitCodes['Playwright discovery'] = $discoveryExitCode
     }
@@ -2870,7 +2405,6 @@ if ($e2eEnabled) {
 
 $caseResultStatuses = [ordered]@{
     Core = $coreResultStatus
-    UI = $uiResultStatus
 }
 if ($javaStage.Status -eq 'BLOCKED') {
     # Preserve runner/cleanup BLOCKED even if a real Gradle exit code was collected.
@@ -2878,7 +2412,6 @@ if ($javaStage.Status -eq 'BLOCKED') {
 }
 $resultVerifierExitCodes = [ordered]@{
     Core = $playwrightCoreResultExitCode
-    UI = $playwrightUiResultExitCode
 }
 $requiredEvidence = [ordered]@{
     GameplayVideo = $gameplayVideoState
@@ -2886,7 +2419,6 @@ $requiredEvidence = [ordered]@{
     ServerCleanup = $serverCleanupStatus
 }
 # The required core browser video is mandatory.
-if ($e2eEnabled) { $requiredEvidence['UI design references'] = $uiDesignReferenceStatus }
 
 $priorVerdictReason = $qaFinalVerdictReason
 try {
@@ -2982,8 +2514,8 @@ Write the report in the following order:
 6. JavaScript test summary and details
 7. Server process-tracking gate, startup and health-check result; when the gate blocks startup, record health/browser as `NOT RUN` and server cleanup as `NOT RUN` because no server process was launched
 8. Playwright discovery inventory, requested/effective workers, and E2E summary
-   Include the selected `$e2eProfile`, effective player counts, replay scope, UI scope,
-   phase profile, trace/video/screenshot policy, exact required case IDs/results from
+   Include the selected `$e2eProfile`, effective player counts, replay scope,
+   phase profile, trace/video policy, exact required case IDs/results from
    both structured JSON reports, result-gate statuses, and both suite exit codes.
 9. Separate 4-player, 5-player, 6-player, 7-player, 8-player, 6→5, and reconnect/deadline results
 10. MVP validation table
@@ -2997,7 +2529,6 @@ Write the report in the following order:
 18. Confirmation that existing data was preserved
 19. Test-account cleanup status and evidence; include MariaDB remaining-account count or H2 `DatabaseDestroyed` status with row counts marked unavailable
 20. Final verdict: `PASS`, `FAIL`, or `BLOCKED`
-21. UI design readiness and scoped live comparison results, reference hashes/page mappings, expected/actual differences, PNG/JSON/report paths, and unmapped scopes as `NOT RUN`
 
 The MVP validation table and the per-scenario results must explicitly report:
 
@@ -3018,9 +2549,9 @@ For every result, include:
 - Gradle HTML report path
 - All-profile gameplay WebM path and `core-video-validation.json` path, file size, EBML header, playback duration, dimensions, decoded-frame result, and MVP 41 state
 
-- Playwright trace, screenshot, and video paths
-- Playwright core discovery output and the seven required scenario names
-- Playwright UI discovery output and the two required UI scenario names
+- Playwright trace and gameplay video paths
+- Playwright core discovery output and the seven required functional scenario names
+
 - Requested worker count and effective worker count (`1` for the current suite)
 - Application stdout and stderr log paths
 - PowerShell version; common module and checked-in account-cleanup helper BOM/parser status

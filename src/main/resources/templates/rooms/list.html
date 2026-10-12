@@ -113,7 +113,7 @@
             <input id="roomSearch" class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-mafia-muted" type="search" placeholder="방 제목 또는 방장 검색" aria-label="방 제목 또는 방장 검색">
           </label>
           <div class="flex w-full items-center gap-1.5 sm:w-auto" role="group" aria-label="방 상태 필터">
-            <button class="whitespace-nowrap rounded-md border border-transparent px-2.5 py-2 text-xs font-bold transition sm:px-3.5" type="button" data-filter="all" aria-pressed="true">전체</button>
+            <button class="whitespace-nowrap rounded-md border border-mafia-line bg-white px-2.5 py-2 text-xs font-bold text-slate-600 transition hover:border-slate-400 sm:px-3.5" type="button" data-filter="all" aria-pressed="true">전체</button>
             <button class="whitespace-nowrap rounded-md border border-mafia-line bg-white px-2.5 py-2 text-xs font-bold text-slate-600 transition hover:border-slate-400 sm:px-3.5" type="button" data-filter="WAITING" aria-pressed="false">WAITING · 대기</button>
             <button class="whitespace-nowrap rounded-md border border-mafia-line bg-white px-2.5 py-2 text-xs font-bold text-slate-600 transition hover:border-slate-400 sm:px-3.5" type="button" data-filter="PLAYING" aria-pressed="false">PLAYING · 진행</button>
           </div><select id="roomFilter" class="sr-only" aria-label="방 상태 필터"><option value="all">전체</option><option value="WAITING">대기 중</option><option value="PLAYING">게임 중</option></select>
@@ -174,24 +174,24 @@
         <div class="patch-notes-heading">
           <p class="patch-notes-eyebrow">PATCH NOTES</p>
           <h2 class="modal-title patch-notes-title" id="patchNotesTitle">새로운 소식이 도착했어요</h2>
-          <p class="patch-notes-date">2026.10.10 업데이트</p>
+          <p class="patch-notes-date">2026.10.12 업데이트</p>
         </div>
         <button class="patch-notes-close" type="button" data-bs-dismiss="modal" aria-label="패치 노트 닫기">×</button>
       </div>
       <div class="modal-body patch-notes-content">
-        <span class="patch-notes-version">v1.0.0-beta</span>
+        <span class="patch-notes-version">v1.0.1-beta</span>
         <ul class="patch-notes-summary-list">
           <li>
-            <h3>한눈에 찾고 시작하는 로비</h3>
-            <p>화면을 새롭게 정돈하고 방 검색·상태 필터와 모바일 이용성을 개선했습니다.</p>
+            <h3>로비 필터 상태가 더 또렷해졌어요</h3>
+            <p>대기·진행 필터를 적용해도 선택하지 않은 “전체” 버튼이 흰 배경으로 표시됩니다.</p>
           </li>
           <li>
-            <h3>게임 흐름을 더 유연하게</h3>
-            <p>투표·밤 행동 대상 변경, 정원 미달 시작, 방장 권한 이전과 닉네임 변경을 지원합니다.</p>
+            <h3>채팅 공간을 넓혔어요</h3>
+            <p>채팅 채널 이름이 잘리지 않도록 하고, 방의 좌우 여백을 줄여 채팅 영역을 넓혔습니다.</p>
           </li>
           <li>
-            <h3>더 또렷한 채팅과 안내</h3>
-            <p>낮·밤에 맞춰 채팅 색상이 바뀌고 회원가입 입력 오류 안내가 개선됐습니다.</p>
+            <h3>밤 화면과 안내를 다듬었어요</h3>
+            <p>밤 헤더·도움말 색상을 통일하고 PC 사망 참가자 카드 배경과 채팅 안내 문구 여백을 수정했습니다.</p>
           </li>
         </ul>
       </div>
@@ -213,10 +213,20 @@
       <div class="modal-header patch-notes-header border-0">
         <div>
           <p class="eyebrow text-white-50 mb-1">PATCH NOTES</p>
-          <h2 class="modal-title h4 mb-0" id="patchNotesDetailTitle">v1.0.0-beta</h2>
+          <h2 class="modal-title h4 mb-0" id="patchNotesDetailTitle">v1.0.1-beta</h2>
         </div>
       </div>
       <div class="modal-body p-4 patch-notes-detail-content">
+        <section class="mb-4">
+          <h3 class="h5 fw-bold">1.0.1-beta</h3>
+          <ul class="patch-notes-release-list">
+            <li>대기·진행 필터를 적용했을 때 선택하지 않은 “전체” 버튼도 흰 배경으로 표시됩니다.</li>
+            <li>채팅 채널 이름이 잘리지 않도록 표시를 개선하고, 방의 좌우 여백을 줄여 채팅 영역을 넓혔습니다.</li>
+            <li>밤 화면의 헤더와 도움말 색상을 통일했습니다.</li>
+            <li>PC 게임방의 사망 참가자 카드에 공통 사망 배경을 적용했습니다.</li>
+            <li>“서로를 존중하며 대화해 주세요.” 안내 문구 아래의 여백을 줄였습니다.</li>
+          </ul>
+        </section>
         <section class="mb-4">
           <h3 class="h5 fw-bold">1.0.0-beta</h3>
           <ul class="patch-notes-release-list">

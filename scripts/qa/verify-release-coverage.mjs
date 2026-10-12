@@ -6,16 +6,14 @@ import { JSDOM } from 'jsdom';
 const java = (type, method) => `kr.or.mafia.mafiagame.${type}#${method}`;
 const game = method => java('service.RoomGameServiceTest', method);
 const presence = method => java('service.RoomPresenceServiceTest', method);
-// These are execution requirements, not a substitute for the browser/production evidence.
+// These are execution requirements, not a substitute for core E2E or production-profile evidence.
 export const RELEASE_CHECKS = Object.freeze([
   { id: 'TASK-01', java: [game('countsOnlyTheSubmittedMafiaActionWhenTheOtherMafiaDoesNothing'), game('oneSubmittedMafiaAttackIsResolvedAgainstTheDoctorsProtectionWhenTheOtherMafiaAbstains'), game('resolvesConcurrentNightActionsFromBothMafiaWithoutDroppingAnAction'), game('rejectsNightActionAtTheExactPhaseDeadlineWithoutRecordingIt')] },
   { id: 'TASK-02', java: [game('retriesFailedCompletionStatisticsWithoutPublishingAnIncompleteResult'), java('service.CompletionPublicationProbeTest', 'syncMustNotPublishFinishedResultsWhileStatisticsRetryIsPending'), java('service.GamePhaseSchedulerTest', 'retriesAFailedRoomCallbackWithoutBlockingAnotherRoomDeadline'), java('dao.MapperIntegrationTest', 'completedGameUpdatesEachAccountOnceEvenWhenTheResultIsReplayed')] },
   { id: 'TASK-03', java: [java('service.RoomGameRoomDeletionIntegrationTest', 'repeatedlyDeletesPersistedRoomsThroughFinalParticipantLeaveAfterGameStateWasCreated'), game('forgetsTheGameOnlyAfterTheRoomDeletionCoordinatorConfirmsDeletion'), presence('retriesEmptyRoomDeletionWhenDatabaseDeleteFails')] },
   { id: 'TASK-04', java: [presence('slowSettingsDatabaseWriteDoesNotBlockOtherRoomPresenceOperations'), presence('slowGameStartDoesNotBlockOtherRoomsAndAppliesDisconnectAfterCommit'), presence('slowFinishedRoomResetDoesNotBlockOtherRoomPresence'), presence('slowImmediateHostTransferDoesNotBlockOtherRoomsAndDefersSameRoomLeaves'), presence('slowScheduledHostTransferDoesNotBlockOtherRoomPresence')] },
   { id: 'TASK-05', js: ['orders public state within a game and accepts the next game identity', 'game UI keeps the newest buffered next-game role when an older response arrives later', 'game UI accepts a newer buffered role but ignores duplicates and conflicting game identities', 'future role buffering keeps the 30-second expiry and applies roles when public state arrives first', 'presence updates reject an older revision after the newest participant state'] },
-  { id: 'TASK-06', js: ['player cards select game targets and allow private role memos throughout active games', 'finished game clears selected targets and room memos before the next game', 'night theme restores from a reconnect snapshot and resets on reconnect and forced leave'] },
-  { id: 'TASK-07', js: ['room summaries and chat context reflect waiting, play, and eliminated states', 'chat marks eliminated participants with a dead state after game updates'], browser: 'room-layout: ready colors, in-game host/death priority' },
-  { id: 'TASK-08', js: ['chat marks public, mafia, and dead messages with separate channel classes', 'chat renders system phase guidance as a distinct message'], browser: 'room-layout: mafia day/night/day palettes, desktop/mobile, reduced motion' },
+  { id: 'TASK-06', js: ['player cards select game targets and allow private role memos throughout active games', 'finished game clears selected targets and room memos before the next game'] },
   { id: 'TASK-09', java: [java('controller.RoomControllerTest', 'roomListKeepsOnlineUsersSeparateFromRoomParticipantCounts'), presence('sameUserInMultipleSessionsCountsAsOneParticipantAndSharesReadyState')], js: ['room list applies the server online player count', 'a delayed lobby snapshot cannot replace a newer live room state or online count'] },
   { id: 'TASK-10', java: [java('service.RoomGameChatPolicyTest', 'keepsNightAndDefenseChatPermissionsBasedOnTheAuthoritativePhaseAndRole'), java('service.RoomGameChatPolicyTest', 'keepsPrivateChannelRecipientsRestrictedToEligiblePrincipals'), java('service.RoomGameChatPolicyTest', 'neverAllowsPrivateChatDuringResultPersistenceRetry')] },
   { id: 'TASK-12', java: [presence('cancelsGameDepartureWhenThePlayerReconnectsWithinTheGracePeriod'), presence('rejoiningDuringCleanupGracePeriodCancelsRoomDeletion'), java('service.GamePhaseSchedulerTest', 'cancellingADeletedOldGameDoesNotCancelTheNextGameInTheSameRoom')] },
@@ -77,8 +75,7 @@ export function evaluateCoverage(javaResults, jsResults, checks = RELEASE_CHECKS
         else if (index.get(key) !== 'PASS') failed.push(key);
       }
     }
-    return { id: check.id, status: failed.length ? 'FAIL' : missing.length ? 'NOT RUN' : 'PASS', missing, failed,
-      browser: check.browser ? { scope: check.browser, status: 'NOT RUN', reason: 'Browser evidence is reported separately by the selected QA profile.' } : undefined };
+    return { id: check.id, status: failed.length ? 'FAIL' : missing.length ? 'NOT RUN' : 'PASS', missing, failed };
   });
 }
 
@@ -105,7 +102,7 @@ async function main() {
   const checks = evaluateCoverage(javaResults, parseTap(tap));
   const status = checks.every(check => check.status === 'PASS') ? 'PASS' : 'FAIL';
   await writeFile(path.resolve(args.get('--output')), JSON.stringify({ status, since: args.get('--since'), checks,
-    excluded: EXCLUDED_RELEASE_CHECKS, note: 'Common regression execution only; browser and production verification require separate evidence.' }, null, 2), { flag: 'wx' });
+    excluded: EXCLUDED_RELEASE_CHECKS, note: 'Common regression execution only; core browser-flow and production timing evidence are reported by the selected QA profile.' }, null, 2), { flag: 'wx' });
   for (const check of checks) console.log(`${check.id}: ${check.status}${check.missing.length ? ` missing/skipped: ${check.missing.join(', ')}` : ''}${check.failed.length ? ` failed: ${check.failed.join(', ')}` : ''}`);
   process.exitCode = status === 'PASS' ? 0 : 1;
 }

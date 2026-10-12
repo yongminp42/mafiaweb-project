@@ -12,9 +12,9 @@ test('Playwright output and page artifacts keep the run-start date across midnig
   try {
     const afterMidnight = new Date('2026-10-05T00:01:00.000Z');
     const playwrightPath = resolvePlaywrightOutputDirectory('ui', 'qa-midnight', afterMidnight);
-    const scenarioPath = resolveTestOutputDirectory('room-layout-test', 'qa-midnight', afterMidnight);
+    const scenarioPath = resolveTestOutputDirectory('core-gameplay-test', 'qa-midnight', afterMidnight);
     assert.match(playwrightPath, /[\\/]2026-10-04[\\/]playwright-qa-midnight[\\/]ui$/);
-    assert.match(scenarioPath, /[\\/]2026-10-04[\\/]room-layout-test-qa-midnight$/);
+    assert.match(scenarioPath, /[\\/]2026-10-04[\\/]core-gameplay-test-qa-midnight$/);
   } finally {
     if (previousDate === undefined) delete process.env.E2E_OUTPUT_DATE;
     else process.env.E2E_OUTPUT_DATE = previousDate;

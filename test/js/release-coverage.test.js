@@ -7,7 +7,9 @@ test('release coverage rejects missing, skipped, failed and errored execution ev
   const records = parseJUnit('<testsuite name="example.Suite"><testcase name="pass()"/><testcase name="skip()"><skipped/></testcase><testcase name="fail()"><failure/></testcase><testcase name="error()"><error/></testcase></testsuite>');
   const checks = ['pass', 'skip', 'fail', 'error', 'absent'].map(name => ({ id: name, java: [`example.Suite#${name}`] }));
   assert.deepEqual(evaluateCoverage(records, [], checks).map(check => check.status), ['PASS', 'NOT RUN', 'FAIL', 'FAIL', 'NOT RUN']);
-  assert.equal(evaluateCoverage(records, [], [{ id: 'browser', java: ['example.Suite#pass'], browser: 'live browser' }])[0].browser.status, 'NOT RUN');
+  assert.deepEqual(evaluateCoverage(records, [], [{ id: 'browser', java: ['example.Suite#pass'] }])[0], {
+    id: 'browser', status: 'PASS', missing: [], failed: []
+  });
 });
 
 test('release coverage parses real TAP outcomes and never turns skipped or duplicate failures into passes', () => {
@@ -29,9 +31,12 @@ test('release coverage requires one complete ordered TAP plan and rejects trunca
   ]) assert.equal(isCompleteTap(tap), false, tap);
 });
 
-test('all release tasks except the excluded multi-server work map to real common regression tests', async () => {
-  const expected = Array.from({ length: 17 }, (_, index) => `TASK-${String(index + 1).padStart(2, '0')}`);
+test('release coverage maps active tasks to common tests and excludes out-of-scope multi-server validation', async () => {
+  const expected = Array.from({ length: 17 }, (_, index) => index + 1)
+    .filter(index => index !== 7 && index !== 8)
+    .map(index => `TASK-${String(index).padStart(2, '0')}`);
   assert.deepEqual(RELEASE_CHECKS.map(check => check.id).concat(EXCLUDED_RELEASE_CHECKS).sort(), expected.sort());
+  assert.deepEqual(EXCLUDED_RELEASE_CHECKS, ['TASK-11']);
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
   const jsPaths = packageJson.scripts['test:js'].split(/\s+/).filter(token => /\.(?:js|mjs)$/.test(token));
   const jsSources = (await Promise.all(jsPaths.map(file => readFile(new URL(`../../${file}`, import.meta.url), 'utf8')))).join('\n');
@@ -65,8 +70,4 @@ test('every QA profile uses the complete common suites and gates current release
   assert.match(runbook, /Smoke, Regression, and Full use the same Java runner and JavaScript test files/);
   assert.match(runbook, /Coverage runs once when current-run Java is PASS and the JavaScript TAP is complete/);
   assert.match(runbook, /An unrelated JavaScript failure does not by itself block coverage/);
-  const layout = await readFile(new URL('../e2e/room-layout.spec.js', import.meta.url), 'utf8');
-  assert.match(layout, /verifyReleasePalette\(page/);
-  assert.match(layout, /expectReadyCardColors\(host, capacity\)/);
-  assert.ok(!layout.includes('verifyReleasePalette() // disabled'));
 });

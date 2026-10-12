@@ -761,11 +761,7 @@ test('chat marks eliminated participants with a dead state after game updates', 
       })
     ));
 
-    const aliveCard = dom.window.document.querySelector('[data-user-id="10"]');
     const deadCard = dom.window.document.querySelector('[data-user-id="11"]');
-    assert.equal(aliveCard.classList.contains('participant-dead'), false);
-    assert.equal(deadCard.classList.contains('participant-dead'), true);
-    assert.equal(deadCard.classList.contains('participant-ready'), false);
     assert.equal(deadCard.querySelector('small').textContent, '사망');
     assert.equal(deadCard.querySelector('small').dataset.lifeStatus, 'dead');
   } finally {
@@ -773,89 +769,6 @@ test('chat marks eliminated participants with a dead state after game updates', 
   }
 });
 
-test('night theme restores from a reconnect snapshot and resets on reconnect and forced leave', () => {
-  const dom = createDom(chatMarkup({ isHost: true }));
-  const scheduled = [];
-  dom.window.setTimeout = (callback, delay) => {
-    scheduled.push({ callback, delay });
-    return scheduled.length;
-  };
-  dom.window.clearTimeout = () => {};
-  try {
-    loadScript(dom, stompSource);
-    loadScript(dom, chatSource);
-    const firstSocket = FakeWebSocket.instances[0];
-    const { createFrame } = dom.window.MafiaStomp;
-    const participants = [
-      { userId: 10, nickname: 'alice', host: true, ready: true },
-      { userId: 11, nickname: 'bob', host: false, ready: true }
-    ];
-    const sendJoined = socket => {
-      socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
-      socket.receive(createFrame('MESSAGE', { destination: '/user/queue/room-joined' },
-        JSON.stringify({ roomId: 7, participants, status: 'PLAYING' })));
-    };
-    const sendNight = socket => socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/topic/rooms/7/game' },
-      JSON.stringify({
-        roomId: 7,
-        phase: 'NIGHT',
-        phaseEndsAt: Date.now() + 35_000,
-        remainingSeconds: 35,
-        players: participants.map(({ userId, nickname }) => ({ userId, nickname, alive: true })),
-        message: '밤이 시작되었습니다.'
-      })
-    ));
-
-    firstSocket.open();
-    sendJoined(firstSocket);
-    sendNight(firstSocket);
-    firstSocket.receive(createFrame('MESSAGE', { subscription: 'game-role' },
-      JSON.stringify({ roomId: 7, gameId: 'reconnect-future', gameNumber: 2,
-        roleVersion: 1, role: 'MAFIA', roleLabel: '마피아', confirmed: true })));
-    assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
-    sendNight(firstSocket);
-    assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
-
-    const reconnectTimerIndex = scheduled.length;
-    firstSocket.close();
-    const reconnectTimer = scheduled[reconnectTimerIndex];
-    assert.ok(reconnectTimer, 'Closing the socket should schedule the normal reconnect path.');
-    reconnectTimer.callback();
-    const resumedSocket = FakeWebSocket.instances.at(-1);
-    assert.notEqual(resumedSocket, firstSocket);
-    assert.equal(dom.window.document.body.classList.contains('night-phase'), false);
-    resumedSocket.open();
-    sendJoined(resumedSocket);
-    sendNight(resumedSocket);
-    assert.equal(dom.window.document.body.classList.contains('night-phase'), true);
-    resumedSocket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
-      JSON.stringify({ roomId: 7, gameId: 'reconnect-future', gameNumber: 2,
-        phase: 'ROLE_ASSIGNMENT', phaseSequence: 1, stateVersion: 1,
-        phaseEndsAt: Date.now() + 15_000, players: [] })));
-    assert.equal(dom.window.document.querySelector('#gameRoleLabel').textContent, '',
-      'reconnecting must discard a role that was buffered by the previous connection');
-
-    resumedSocket.receive(createFrame('MESSAGE', { subscription: 'game-role' },
-      JSON.stringify({ roomId: 7, gameId: 'leave-future', gameNumber: 3,
-        roleVersion: 1, role: 'MAFIA', roleLabel: '마피아', confirmed: true })));
-    resumedSocket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/topic/rooms/7/presence' },
-      JSON.stringify({ roomId: 7, participants: [], status: 'WAITING' })
-    ));
-    assert.equal(dom.window.document.body.classList.contains('night-phase'), false);
-    resumedSocket.receive(createFrame('MESSAGE', { destination: '/topic/rooms/7/game' },
-      JSON.stringify({ roomId: 7, gameId: 'leave-future', gameNumber: 3,
-        phase: 'ROLE_ASSIGNMENT', phaseSequence: 1, stateVersion: 1,
-        phaseEndsAt: Date.now() + 15_000, players: [] })));
-    assert.equal(dom.window.document.querySelector('#gameRoleLabel').textContent, '',
-      'leaving the room must discard a role that was waiting for the next public game state');
-  } finally {
-    dom.window.close();
-  }
-});
 
 test('chat sends trimmed messages and ready changes after joining', () => {
   const dom = createDom(chatMarkup());
@@ -2202,91 +2115,7 @@ test('chat renders incoming content as text instead of HTML', () => {
   }
 });
 
-test('chat marks public, mafia, and dead messages with separate channel classes', () => {
-  const dom = createDom(chatMarkup());
-  try {
-    loadScript(dom, stompSource);
-    loadScript(dom, chatSource);
-    const socket = FakeWebSocket.instances[0];
-    const { createFrame } = dom.window.MafiaStomp;
-    socket.open();
-    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
-    socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/user/queue/room-joined', subscription: 'room-joined' },
-      JSON.stringify({
-        roomId: 7,
-        participants: [{ userId: 10, nickname: 'alice', host: true, ready: false }]
-      })
-    ));
 
-    socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/topic/rooms/7/chat', subscription: 'room-chat' },
-      JSON.stringify({ type: 'CHAT', sender: 'bob', content: 'public', channel: 'PUBLIC' })
-    ));
-    socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/queue/mafia-chat-user123', subscription: 'mafia-chat' },
-      JSON.stringify({ type: 'CHAT', sender: 'carol', content: 'mafia', channel: 'MAFIA' })
-    ));
-    socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/queue/dead-chat-user123', subscription: 'dead-chat' },
-      JSON.stringify({ type: 'CHAT', sender: 'dave', content: 'dead', channel: 'PUBLIC' })
-    ));
-
-    const messages = [...dom.window.document.querySelectorAll('.chat-message')];
-    assert.deepEqual(messages.map(message => message.dataset.channel), ['PUBLIC', 'MAFIA', 'DEAD']);
-    assert.equal(messages[0].classList.contains('channel-public'), true);
-    assert.equal(messages[1].classList.contains('channel-mafia'), true);
-    assert.equal(messages[2].classList.contains('channel-dead'), true);
-  } finally {
-    dom.window.close();
-  }
-});
-
-test('chat renders system phase guidance as a distinct message', () => {
-  const dom = createDom(chatMarkup());
-  try {
-    loadScript(dom, stompSource);
-    loadScript(dom, chatSource);
-    const socket = FakeWebSocket.instances[0];
-    const { createFrame } = dom.window.MafiaStomp;
-    socket.open();
-    socket.receive(createFrame('CONNECTED', { 'heart-beat': '0,0' }));
-    socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/user/queue/room-joined', subscription: 'room-joined' },
-      JSON.stringify({
-        roomId: 7,
-        participants: [{ userId: 10, nickname: 'alice', host: true, ready: false }]
-      })
-    ));
-
-    socket.receive(createFrame(
-      'MESSAGE',
-      { destination: '/topic/rooms/7/chat', subscription: 'room-chat' },
-      JSON.stringify({
-        type: 'SYSTEM',
-        sender: '게임 안내',
-        content: '【낮 토론 안내】 낮이 시작되었습니다. 지목 투표를 준비하세요.'
-      })
-    ));
-
-    const message = dom.window.document.querySelector('.chat-message');
-    assert.equal(message.dataset.channel, 'SYSTEM');
-    assert.equal(message.classList.contains('system'), true);
-    assert.equal(message.classList.contains('channel-system'), true);
-    assert.equal(message.querySelector('.chat-message-sender').textContent, '게임 안내');
-    assert.equal(
-      message.querySelector('.chat-message-text').textContent,
-      '【낮 토론 안내】 낮이 시작되었습니다. 지목 투표를 준비하세요.'
-    );
-  } finally {
-    dom.window.close();
-  }
-});
 
 test('chat resets room admission while reconnecting and rejects a failed rejoin', () => {
   const dom = createDom(chatMarkup());

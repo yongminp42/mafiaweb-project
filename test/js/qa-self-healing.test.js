@@ -22,7 +22,7 @@ test('choices 4-6 inherit every executable scope and evidence setting from choic
   assert.deepEqual(PROFILE_SELECTION_ORDER, [
     'smoke', 'regression', 'full', 'smoke-self-healing', 'regression-self-healing', 'full-self-healing'
   ]);
-  const expectedRepairBudgets = { smoke: 10, regression: 14, full: 22 };
+  const expectedRepairBudgets = { smoke: 8, regression: 12, full: 20 };
   for (const base of ['smoke', 'regression', 'full']) {
     const healing = `${base}-self-healing`;
     const omitMetadata = definition => Object.fromEntries(Object.entries(definition)
@@ -32,10 +32,8 @@ test('choices 4-6 inherit every executable scope and evidence setting from choic
     assert.equal(PROFILE_DEFINITIONS[base].maxRepairAttempts, 0);
     assert.equal(PROFILE_DEFINITIONS[healing].selfHealing, true);
     assert.equal(PROFILE_DEFINITIONS[healing].maxRepairAttempts, expectedRepairBudgets[base]);
-    for (const stage of ['core', 'ui']) {
-      assert.deepEqual(expectedPlaywrightCases({ profile: healing, stage }),
-        expectedPlaywrightCases({ profile: base, stage }));
-    }
+    assert.deepEqual(expectedPlaywrightCases({ profile: healing, stage: 'core' }),
+      expectedPlaywrightCases({ profile: base, stage: 'core' }));
   }
 });
 
@@ -47,8 +45,8 @@ test('only a finalized confirmed failure in a self-healing profile permits a sou
   assert.match(decision.reason, /focused continuation from the failed scope through every remaining eligible stage/);
   assert.match(decision.reason, /restart the complete profile from the beginning under a fresh run ID/);
   assert.equal(evaluateRepairDecision(triage({ repairCount: 3 })).action, 'REPAIR');
-  assert.equal(evaluateRepairDecision(triage({ repairCount: 9 })).action, 'REPAIR');
-  assert.equal(evaluateRepairDecision(triage({ repairCount: 10 })).action, 'STOP');
+  assert.equal(evaluateRepairDecision(triage({ repairCount: 7 })).action, 'REPAIR');
+  assert.equal(evaluateRepairDecision(triage({ repairCount: 8 })).action, 'STOP');
   for (const standard of ['smoke', 'regression', 'full']) {
     const result = evaluateRepairDecision(triage({ profile: standard }));
     assert.equal(result.action, 'STOP');
@@ -58,7 +56,7 @@ test('only a finalized confirmed failure in a self-healing profile permits a sou
     { verdict: 'BLOCKED' }, { testFailure: false }, { cleanupComplete: false },
     { completeScope: false }, { cause: 'environment' }, { cause: 'unknown' },
     { confirmed: false }, { preservesTestContract: false }, { evidencePaths: [] },
-    { repairCount: 10 },
+    { repairCount: 8 },
     { previousFailureSignatures: ['case-A: source assertion'] }
   ]) assert.notEqual(evaluateRepairDecision(triage(override)).action, 'REPAIR');
   assert.equal(evaluateRepairDecision(triage({

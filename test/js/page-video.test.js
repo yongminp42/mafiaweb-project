@@ -76,9 +76,9 @@ test('initial document setup is included in capture timing; application routes a
     setup.push('navigate');
     f.advance(1_000);
   };
-  f.page.screenshot = async () => { setup.push('paint'); f.advance(1_000); };
+  f.page.evaluate = async () => { setup.push('frame'); f.advance(1_000); };
   const recorder = await startPageVideoRecorder({ ...f, videoPath: path.join(root, 'initial-document.webm') });
-  assert.deepEqual(setup, ['navigate', 'paint']);
+  assert.deepEqual(setup, ['navigate', 'frame']);
   f.advance(3_000);
   const result = await recorder.stop();
   assert.equal(result.captureElapsedMs, 5_000);
@@ -106,9 +106,9 @@ test('evidence attachment failure preserves the functional error and still close
   const calls = [];
   const videoError = new Error('video failed');
   const attachmentError = new Error('attachment failed');
-  const finalize = new Function('captureFinalScenarioScreenshot', 'saveScenarioVideo', 'shouldCaptureVideo',
+  const finalize = new Function('saveScenarioVideo', 'shouldCaptureCoreGameplayVideo',
     'saveGameplayVideoValidation', 'closeVideoContexts', 'test', 'console', `${body}; return finalizeScenarioEvidence;`)(
-      async () => {}, async () => { throw videoError; }, () => true, async () => {},
+      async () => { throw videoError; }, () => true, async () => {},
       async () => { calls.push('cleanup'); }, { info: () => ({ attach: async () => { throw attachmentError; } }) },
       { error: (...args) => { calls.push(args); } });
   await finalize({ primaryError: new Error('original assertion failed'), contexts: [] });

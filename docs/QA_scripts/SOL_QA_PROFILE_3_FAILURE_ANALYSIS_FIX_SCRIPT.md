@@ -1,8 +1,6 @@
 # SOL 작업 지시: QA 프로필 3 실패 심층 분석 및 수정
 
-## UI design reference
-
-For any UI repair, use the images and PDF files under the repository-root `design/` directory as the design reference. Inspect the matching page, state, and viewport before editing. Compare conflicting visual assertions with those references and the actual server-rendered page to distinguish application defects from outdated visual expectations. Record image paths and PDF paths/page numbers in the Korean report. Preserve functional behavior, required cases, timing, scope, and video gates; do not change UI merely to satisfy an outdated expectation. If a matching reference is missing or references conflict, ask the user before choosing a design. This policy follows AGENTS.md and the shared choices 1-6 QA policy.
+> 과거 실행을 기록한 문서다. 현재 프로필은 기능 중심 core 시나리오만 실행하며 별도 UI 시각검사 단계는 없다. 이 문서를 현재 실행 절차로 사용하지 않는다.
 
 이 문서는 2026-10-05 실패에 대한 별도 수정 작업 지시다. 일반 QA 프로필 3 실행만으로 앱 수정 권한이 생기지 않으며, 현재 실행에는 공통 QA 스크립트와 프로필 정책을 적용한다. 검사 전에 `node scripts/qa/inspect-environment.mjs`로 Windows/Linux 개발환경을 확인한다.
 
@@ -35,7 +33,7 @@ For any UI repair, use the images and PDF files under the repository-root `desig
 - 6인 core는 지명 단계 제목을 모든 페이지가 표시한 시점에 화면 타이머가 5개 페이지에서 1초, 한 페이지에서 20초로 관찰돼 허용 오차 2초를 넘었다. 현재 UI는 `src/main/resources/static/js/room-game-ui.js`에서 해당 클라이언트의 `sharedState.gameState.phaseEndsAt`과 `Date.now()`로 타이머를 그린다. 보고서만으로 서버 상태 생성과 클라이언트 상태 적용 중 최초 원인은 확정되지 않았다.
 - `deadline/reconnect` 사례는 의도적으로 Mafia 및 Spy 페이지를 닫은 뒤 `test/e2e/page-video.js`가 녹화 페이지도 닫혔다며 finalizer에서 실패했다. `reconnect-grace-result.png`와 필수 WebM이 없어서 기능 결과는 미확정이다.
 - lifecycle gate는 `captureSource`가 companion `.webm.validation.json`에 있는데 다른 `core-video-validation.json`에서 찾는 것으로 보고됐다. 실제 산출물 스키마와 gate 입력을 확인해 수정한다.
-- UI suite는 core 필수 실패 때문에 `NOT RUN`이다. 이번 수정 후에도 core 실패가 남으면 UI suite를 강제로 실행하거나 PASS로 기록하지 않는다.
+- historical visual stage는 core 필수 실패 때문에 `NOT RUN`이다. 이번 수정 후에도 core 실패가 남으면 historical visual stage를 강제로 실행하거나 PASS로 기록하지 않는다.
 
 ## 작업 순서
 
@@ -88,7 +86,7 @@ For any UI repair, use the images and PDF files under the repository-root `desig
 
 - 관련 JavaScript/Java 수정은 AGENTS.md의 검증 규칙에 따라 관련 Gradle 및 JS 회귀 명령을 실제 실행하고 출력·로그를 확인한다.
 - 사용자가 요청한 QA 프로필 3 재실행은 `docs/QA_scripts/MAFIAGAME_QA_TEST_EXECUTION_SCRIPT.md` 전체 절차를 따른다. DB는 실제 대상 주소/포트/스키마로 인증된 읽기 전용 `SELECT 1`을 확인하고, 권한 차단을 서비스 중지로 오인하거나 ACL/방화벽을 변경하지 않는다.
-- Full의 필수 core 사례와 필수 WebM 각각의 정확한 식별자/구조화 결과를 확인한다. Core 또는 필수 영상이 실패/차단이면 UI suite를 시작하지 않는다. Core 전부와 필수 영상이 통과한 뒤에만 절차에 따라 UI suite를 실행한다.
+- Full의 필수 core 사례와 필수 WebM 각각의 정확한 식별자/구조화 결과를 확인한다. 이 문서는 과거 실행 기록을 다루므로, 현재 프로필에 존재하지 않는 historical visual stage를 실행하지 않는다.
 - 실행에서 시작한 Spring Boot PID와 Gradle 트리만 공통 `finally` 정리로 종료하고 포트 해제를 확인한다. 기존/식별 불가 프로세스를 종료하지 않는다. 이번 테스트 계정만 정리하고 실행 후 0개 여부를 보고한다.
 - 완료 조건은 (a) 타이머 불일치가 증거 기반 수정으로 재현되지 않음, (b) 사망 카드 검증이 의도된 계약과 일치, (c) deadline/reconnect 기능 결과와 필수 전체 WebM 검증이 분리되어 유효함, (d) video lifecycle gate가 실제 산출물을 정확히 판정, (e) 보고서와 구조화 결과가 서로 일치함이다. 환경 차단이나 재현 불능 항목은 명확히 `BLOCKED`/`NOT RUN`으로 남긴다.
 

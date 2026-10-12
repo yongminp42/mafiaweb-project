@@ -264,43 +264,26 @@ if ($probe.ChildCleanupStatus -ne 'EXITED' -or $probe.CleanupStatus -ne 'EXITED'
     throw "Worker probe process cleanup was not confirmed: $($probe | ConvertTo-Json -Depth 8 -Compress)"
 }
 
-$uiGateReady = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
-$uiGateAfterCoreFailure = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
-$uiGateE2EDisabled = Test-QAUiSuiteGate -E2EEnabled $false -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
-$uiGateWorkerUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $false -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 200
-$uiGateProcessTrackingBlocked = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'BLOCKED' -ServerReady $true -HttpStatus 200
-$uiGateServerUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $false -HttpStatus 200
-$uiGateHttpUnavailable = Test-QAUiSuiteGate -E2EEnabled $true -WorkerAvailable $true -ProcessTrackingStatus 'PASS' -ServerReady $true -HttpStatus 503
-if (-not $uiGateReady -or -not $uiGateAfterCoreFailure -or $uiGateE2EDisabled -or
-    $uiGateWorkerUnavailable -or $uiGateProcessTrackingBlocked -or $uiGateServerUnavailable -or $uiGateHttpUnavailable) {
-    throw 'The PowerShell UI execution gate must ignore prior suite results and enforce only its own server/browser prerequisites.'
-}
-
 function Invoke-QAFinalVerdictProbe {
     param(
         [AllowNull()][object]$CoreStatus = 'PASS',
-        [AllowNull()][object]$UiStatus = 'PASS',
         [AllowNull()][object]$CoreVerifier = 0,
-        [AllowNull()][object]$UiVerifier = 0,
         [int]$SuiteExitCode = 0,
         [string]$GameplayVideo = 'PASS',
         [string]$AccountCleanup = 'PASS',
         [string]$ServerCleanup = 'PASS',
         [bool]$PartialScope = $false,
-        [switch]$OmitCoreVerifier,
-        [switch]$OmitUiVerifier
+        [switch]$OmitCoreVerifier
     )
     $suiteCodes = [ordered]@{
         Java = $SuiteExitCode
         JavaScript = 0
         ReleaseCoverage = 0
         'Playwright core' = 0
-        'Playwright UI' = 0
     }
-    $caseStatuses = [ordered]@{ Core = $CoreStatus; UI = $UiStatus }
+    $caseStatuses = [ordered]@{ Core = $CoreStatus }
     $verifierCodes = [ordered]@{}
     if (-not $OmitCoreVerifier) { $verifierCodes['Core'] = $CoreVerifier }
-    if (-not $OmitUiVerifier) { $verifierCodes['UI'] = $UiVerifier }
     $evidence = [ordered]@{
         GameplayVideo = $GameplayVideo
         AccountCleanup = $AccountCleanup
@@ -317,13 +300,12 @@ function Invoke-QAFinalVerdictProbe {
 $finalVerdictPass = Invoke-QAFinalVerdictProbe
 $finalVerdictFailedCase = Invoke-QAFinalVerdictProbe -CoreStatus 'FAIL' -CoreVerifier 2
 $finalVerdictBlockedCase = Invoke-QAFinalVerdictProbe -CoreStatus 'BLOCKED'
-$finalVerdictNotRunCase = Invoke-QAFinalVerdictProbe -UiStatus 'NOT RUN'
+$finalVerdictNotRunCase = Invoke-QAFinalVerdictProbe -CoreStatus 'NOT RUN'
 $finalVerdictPartial = Invoke-QAFinalVerdictProbe -CoreStatus 'PARTIAL' -CoreVerifier 3
 $finalVerdictCoreMismatch = Invoke-QAFinalVerdictProbe -CoreStatus 'PASS' -CoreVerifier 2
-$finalVerdictUiMismatch = Invoke-QAFinalVerdictProbe -UiStatus 'PASS' -UiVerifier 2
-$finalVerdictEmptyStatus = Invoke-QAFinalVerdictProbe -UiStatus '' -UiVerifier 2
+$finalVerdictEmptyStatus = Invoke-QAFinalVerdictProbe -CoreStatus '' -CoreVerifier 2
 $finalVerdictUnknownStatus = Invoke-QAFinalVerdictProbe -CoreStatus 'UNKNOWN' -CoreVerifier 0
-$finalVerdictVerifierNotRun = Invoke-QAFinalVerdictProbe -OmitUiVerifier
+$finalVerdictVerifierNotRun = Invoke-QAFinalVerdictProbe -OmitCoreVerifier
 $finalVerdictPartialMismatch = Invoke-QAFinalVerdictProbe -CoreStatus 'PARTIAL' -CoreVerifier 0
 $finalVerdictVideoBlocked = Invoke-QAFinalVerdictProbe -GameplayVideo 'BLOCKED'
 $finalVerdictCleanupBlocked = Invoke-QAFinalVerdictProbe -AccountCleanup 'NOT RUN'
@@ -332,14 +314,14 @@ $finalVerdictAllowedPartialScope = Invoke-QAFinalVerdictProbe -PartialScope $tru
 if ($finalVerdictPass.Status -ne 'PASS' -or $finalVerdictFailedCase.Status -ne 'FAIL' -or
     $finalVerdictBlockedCase.Status -ne 'BLOCKED' -or $finalVerdictNotRunCase.Status -ne 'BLOCKED' -or
     $finalVerdictPartial.Status -ne 'PARTIAL' -or $finalVerdictCoreMismatch.Status -ne 'BLOCKED' -or
-    $finalVerdictUiMismatch.Status -ne 'BLOCKED' -or $finalVerdictEmptyStatus.Status -ne 'BLOCKED' -or
+    $finalVerdictEmptyStatus.Status -ne 'BLOCKED' -or
     $finalVerdictUnknownStatus.Status -ne 'BLOCKED' -or $finalVerdictVerifierNotRun.Status -ne 'BLOCKED' -or
     $finalVerdictPartialMismatch.Status -ne 'BLOCKED' -or $finalVerdictVideoBlocked.Status -ne 'BLOCKED' -or
     $finalVerdictCleanupBlocked.Status -ne 'BLOCKED' -or $finalVerdictSuiteFailed.Status -ne 'FAIL' -or
     $finalVerdictAllowedPartialScope.Status -ne 'PARTIAL') {
     $observedVerdicts = @(
         $finalVerdictPass, $finalVerdictFailedCase, $finalVerdictBlockedCase, $finalVerdictNotRunCase,
-        $finalVerdictPartial, $finalVerdictCoreMismatch, $finalVerdictUiMismatch, $finalVerdictEmptyStatus,
+        $finalVerdictPartial, $finalVerdictCoreMismatch, $finalVerdictEmptyStatus,
         $finalVerdictUnknownStatus, $finalVerdictVerifierNotRun, $finalVerdictPartialMismatch,
         $finalVerdictVideoBlocked, $finalVerdictCleanupBlocked, $finalVerdictSuiteFailed,
         $finalVerdictAllowedPartialScope
@@ -426,16 +408,6 @@ $validation = [pscustomobject]@{
         CorruptEbmlRejected = 'PASS'
         ActualBrowserPlayback = 'NOT RUN (synthetic aggregation fixtures only)'
     }
-    UiSuiteGate = [pscustomobject]@{
-        PassingCoreAndVideo = $uiGatePass
-        PassingPartialInvestigation = $uiGatePartial
-        VerifierExitMismatchBlocked = -not $uiGateVerifierMismatch
-        VerifierExitNotRunBlocked = -not $uiGateVerifierNotRun
-        CoreFailureBlocked = -not $uiGateCoreFailure
-        CoreIncompleteBlocked = -not $uiGateCoreBlocked
-        VideoBlocked = -not $uiGateVideoBlocked
-        CoreNotRunBlocked = -not $uiGateNotRun
-    }
     FinalVerdict = [pscustomobject]@{
         NormalPass = $finalVerdictPass.Status
         RequiredCaseFailure = $finalVerdictFailedCase.Status
@@ -443,7 +415,6 @@ $validation = [pscustomobject]@{
         NotRunCase = $finalVerdictNotRunCase.Status
         ValidPartialExit3 = $finalVerdictPartial.Status
         CorePassExit2Blocked = $finalVerdictCoreMismatch.Status
-        UiPassExit2Blocked = $finalVerdictUiMismatch.Status
         EmptyUnknownOrUnrunBlocked = @(
             $finalVerdictEmptyStatus.Status,
             $finalVerdictUnknownStatus.Status,
@@ -465,5 +436,5 @@ $validationPath = Join-Path $unicodeDirectory ("powershell-validation-$RunId.jso
     ($validation | ConvertTo-Json -Depth 10),
     (New-Object System.Text.UTF8Encoding($false))
 )
-Write-Output "PowerShell $($PSVersionTable.PSVersion) BOM/parser/runbook-blocks=$($powerShellBlocks.Count)/Unicode paths/worker-probe/UI gate validation: PASS"
+Write-Output "PowerShell $($PSVersionTable.PSVersion) BOM/parser/runbook-blocks=$($powerShellBlocks.Count)/Unicode paths/worker-probe/final-verdict validation: PASS"
 Write-Output "Validation report: $validationPath"

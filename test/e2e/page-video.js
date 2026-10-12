@@ -52,7 +52,7 @@ export async function startPageVideoRecorder({ page, videoPath, validateVideo = 
   const started = now();
   if (page.url() === 'about:blank') {
     await page.goto('data:text/html,<!doctype html><html><body></body></html>', { waitUntil: 'load' });
-    await page.screenshot({ timeout: 10_000 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
   }
   const browser = page.context().browser();
   let stopTask;

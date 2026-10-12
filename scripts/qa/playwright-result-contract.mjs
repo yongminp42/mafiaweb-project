@@ -7,29 +7,21 @@ function makeCase(id, title = id) {
   return { id, title };
 }
 
-export function expectedPlaywrightCases({ profile, stage, playerCounts, capacity } = {}) {
+export function expectedPlaywrightCases({ profile, stage, playerCounts } = {}) {
   const definition = PROFILE_DEFINITIONS[profile];
   if (!definition) throw new Error(`Unsupported QA profile: ${profile}`);
-  if (!['core', 'ui'].includes(stage)) throw new Error(`Unsupported Playwright stage: ${stage}`);
+  if (stage !== 'core') throw new Error(`Unsupported Playwright stage: ${stage}`);
 
   const counts = (playerCounts?.length ? playerCounts : definition.playerCounts).map(Number);
   const cases = [];
-  if (stage === 'core') {
-    for (const count of counts) {
-      cases.push(makeCase(
-        `MVP ${count}인 핵심 게임 흐름 › 인증부터 한 사이클까지 동기화 검증`
-      ));
-    }
-    if (definition.runExtendedScenarios && counts.includes(6)) {
-      cases.push(makeCase('closing a waiting-room tab changes six players to the five-player role threshold'));
-      cases.push(makeCase('browser deadline, reconnect grace, and expired night action'));
-    }
-  } else {
-    if (definition.runChatScroll) {
-      cases.push(makeCase('waiting room omits the standalone game panel and chat scrolls without growing the page'));
-    }
-    const selectedCapacity = Number(capacity ?? definition.uiCapacity);
-    cases.push(makeCase(`waiting and started room layout (${selectedCapacity} players)`));
+  for (const count of counts) {
+    cases.push(makeCase(
+      `MVP ${count}인 핵심 게임 흐름 › 인증부터 한 사이클까지 동기화 검증`
+    ));
+  }
+  if (definition.runExtendedScenarios && counts.includes(6)) {
+    cases.push(makeCase('closing a waiting-room tab changes six players to the five-player role threshold'));
+    cases.push(makeCase('browser deadline, reconnect grace, and expired night action'));
   }
   return cases;
 }
@@ -71,13 +63,12 @@ export function evaluatePlaywrightResults({
   profile,
   stage,
   playerCounts,
-  capacity,
   suiteExitCode = 0
 } = {}) {
   const definition = PROFILE_DEFINITIONS[profile];
   if (!definition) throw new Error(`Unsupported QA profile: ${profile}`);
   const counts = (playerCounts?.length ? playerCounts : definition.playerCounts).map(Number);
-  const expected = expectedPlaywrightCases({ profile, stage, playerCounts: counts, capacity });
+  const expected = expectedPlaywrightCases({ profile, stage, playerCounts: counts });
   const actual = collectReportCases(report ?? { suites: [] });
   const expectedIds = new Set(expected.map(test => test.id));
   const actualById = new Map();
@@ -99,10 +90,8 @@ export function evaluatePlaywrightResults({
   const interrupted = requiredResults.filter(result => !['passed', 'failed', 'timedOut', 'skipped'].includes(result.status));
   const retried = requiredResults.filter(result => result.retryCount > 0);
   const invalidExpectations = requiredResults.filter(result => result.expectedStatus !== 'passed');
-  const defaultCapacity = definition.uiCapacity;
   const completeScope = counts.length === definition.playerCounts.length &&
-    counts.every((count, index) => count === definition.playerCounts[index]) &&
-    (stage !== 'ui' || Number(capacity ?? defaultCapacity) === defaultCapacity);
+    counts.every((count, index) => count === definition.playerCounts[index]);
   const runnerErrors = report?.errors ?? [];
 
   let status = 'PASS';
@@ -163,7 +152,6 @@ export async function verifyPlaywrightReport({
   profile,
   stage,
   playerCounts,
-  capacity,
   suiteExitCode
 }) {
   let report;
@@ -174,7 +162,7 @@ export async function verifyPlaywrightReport({
     inputError = error.message;
   }
   const result = report
-    ? evaluatePlaywrightResults({ report, profile, stage, playerCounts, capacity, suiteExitCode })
+    ? evaluatePlaywrightResults({ report, profile, stage, playerCounts, suiteExitCode })
     : {
       status: 'BLOCKED', profile, stage, completeScope: false,
       reason: `Playwright 구조화 결과를 읽을 수 없습니다: ${inputError}`,
@@ -199,7 +187,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       profile: options.profile,
       stage: options.stage,
       playerCounts: String(options.counts ?? '').split(',').filter(Boolean).map(Number),
-      capacity: options.capacity ? Number(options.capacity) : undefined,
       suiteExitCode: Number(options['suite-exit-code'] ?? 0)
     });
     process.stdout.write(`${JSON.stringify(result)}\n`);

@@ -42,8 +42,8 @@ body[data-room-id] .room-actions #ready { flex: 1; }
 body[data-room-id] .ready-note, body[data-room-id] .start-game-note { margin-top: 10px; padding-inline: 0; text-align: left; line-height: 1.6; }
 body[data-room-id] .chat-panel { border-radius: 10px; min-height: 550px; }
 body[data-room-id] .room-workspace .chat-panel .messages { padding: 16px !important; gap: 16px; }
-body[data-room-id] .room-workspace .chat-composer { grid-template-columns: 96px minmax(0, 1fr) auto; gap: 6px; }
-body[data-room-id] .room-workspace .chat-composer #chatChannel { grid-column: auto; width: 96px; min-width: 0; max-width: none; }
+body[data-room-id] .room-workspace .chat-composer { grid-template-columns: 108px minmax(0, 1fr) auto; gap: 7px; }
+body[data-room-id] .room-workspace .chat-composer #chatChannel { grid-column: auto; width: 100%; min-width: 108px; max-width: none; }
 body[data-room-id].night-phase .room-panel-tools .btn { color: var(--room-ink); background: var(--room-surface); border-color: var(--room-line); }
 body[data-room-id].night-phase header nav { background: var(--room-surface); }
 @media (max-width: 991.98px) {
@@ -237,9 +237,15 @@ body[data-room-id] > header, body[data-room-id] :is(.modal-content, .modal-heade
   body[data-room-id].game-in-progress #gameTimer { font-size: 22px; }
 }
 @media (max-width: 575.98px) {
-  body[data-room-id] .room-workspace .chat-composer { grid-template-columns: 92px minmax(0, 1fr) auto; gap: 5px; }
-  body[data-room-id] .room-workspace .chat-composer #chatChannel { width: 92px; font-size: 11px; }
+  body[data-room-id] .room-workspace .chat-composer { grid-template-columns: 100px minmax(0, 1fr) auto; gap: 5px; }
+  body[data-room-id] .room-workspace .chat-composer #chatChannel { width: 100%; min-width: 100px; font-size: 11px; }
   body[data-room-id] .room-workspace .chat-composer > .btn { padding-inline: 9px; font-size: 12px; }
+}
+@media (max-width: 350px) {
+  body[data-room-id] .room-workspace .chat-composer { grid-template-columns: minmax(0, 1fr) auto; }
+  body[data-room-id] .room-workspace .chat-composer #chatChannel { grid-column: 1 / -1; }
+  body[data-room-id] .room-workspace .chat-composer input.form-control { grid-column: 1; }
+  body[data-room-id] .room-workspace .chat-composer > .btn { grid-column: 2; }
 }
 @media (prefers-reduced-motion: reduce) {
   body[data-room-id] :is(header, .modal-content, .modal-header, .modal-footer, .dropdown-menu, .game-role-reveal, footer) { transition: none; }
